@@ -98,6 +98,11 @@ struct RootView: View {
             sheet = Debug.sheet(store)
             if let n = Debug.workout, store.workouts.indices.contains(n) { training = [.workout(store.workouts[n])] }
             await Debug.bring(model)
+            if CommandLine.arguments.contains("--film") {
+                for o in [1, 2, 3, 0] { NotificationCenter.default.post(name: Debug.film, object: o); try? await Task.sleep(for: .seconds(1.25)) }
+                for t in [Tab.sleep, .training, .body, .today] { withAnimation(.snappy(duration: 0.35)) { tab = t }; try? await Task.sleep(for: .seconds(1.9)) }
+            }
+            if CommandLine.arguments.contains("--server-actions") { await Debug.actions(server) }
             if let l = Debug.link { await server.link(l.0, code: l.1) }
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
             if CommandLine.arguments.contains("--from-server") {
@@ -319,6 +324,20 @@ enum Debug {
     @MainActor static func sheet(_ store: DayStore) -> How? {
         guard let a = arg("--sheet")?.split(separator: ":"), a.count == 2, let d = store.day(Int(a[1]) ?? 0) else { return nil }
         return a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : .first(2)
+    }
+    /// `--film` goes through days and tabs on its own, for the film in the README.
+    static let film = Notification.Name("film")
+    /// `--server-actions` uses every switch on the server page once and prints what happened. Ends unlinked.
+    @MainActor static func actions(_ s: ServerLink) async {
+        await s.refresh(); await s.setAccess(false); await s.refresh(); print("ACT off", s.remote?.mcp.on == false, s.problem ?? "")
+        await s.setAccess(true); await s.refresh(); print("ACT on", s.remote?.mcp.on == true)
+        for a in s.remote?.apps ?? [] { await s.revoke(a) }
+        await s.refresh(); print("ACT apps left", s.remote?.apps.count ?? -1)
+        await s.unlink(deleting: true); print("ACT linked", s.linked, s.problem ?? "")
+        await s.link("127.0.0.1:8099", code: "AAAAA-AAAAA"); print("ACT wrong code:", s.problem ?? "none")
+        await s.link("127.0.0.1:9911", code: "AAAAA-AAAAA"); print("ACT not ours:", s.problem ?? "none")
+        await s.link("127.0.0.1:1", code: "AAAAA-AAAAA"); print("ACT nobody:", s.problem ?? "none")
+        await s.link("http://example.com", code: "AAAAA-AAAAA"); print("ACT plain http:", s.problem ?? "none")
     }
     /// `--link 127.0.0.1:8099=CODE`
     static var link: (String, String)? { arg("--link")?.split(separator: "=").map(String.init).pair }

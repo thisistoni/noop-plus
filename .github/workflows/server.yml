@@ -1,0 +1,21 @@
+name: Server
+on:
+  push: {branches: [main], paths: [server/**, .github/workflows/server.yml]}
+  pull_request: {paths: [server/**]}
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm test
+        working-directory: server
+      - name: The container starts and answers
+        run: |
+          docker build -t noop-plus server
+          docker run -d --name n -p 8080:8080 -v data:/data noop-plus
+          for i in $(seq 20); do curl -sf localhost:8080/health && break; sleep 1; done
+          curl -sf localhost:8080/health
+          docker logs n

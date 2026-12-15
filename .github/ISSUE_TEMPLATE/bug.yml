@@ -1,0 +1,12 @@
+name: Something doesn't work
+description: A bug in the app or the server
+body:
+  - type: textarea
+    attributes: {label: What happened, description: And what you expected instead. A screenshot helps. Remove health data you don't want to share.}
+    validations: {required: true}
+  - type: input
+    attributes: {label: Strap, placeholder: "WHOOP 4.0, 5.0 or MG"}
+  - type: input
+    attributes: {label: iPhone and iOS version, placeholder: "iPhone 16, iOS 26.1"}
+  - type: input
+    attributes: {label: Noop+ version, placeholder: Settings, at the bottom}

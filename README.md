@@ -1,20 +1,143 @@
-# Noop+
+<p align="center"><img src="docs/hero.png" alt="Noop+ on five iPhones: training, last night's sleep, today, body and Ask"></p>
 
-Your WHOOP strap, without the subscription. Recovery, sleep, strain and every reading behind them, straight from the strap to your iPhone.
+<p align="center">
+<b>Recovery, sleep, strain and every reading behind them,<br>straight from the strap to your iPhone.</b><br><br>
+<a href="#install">Install</a> · <a href="#your-own-server">Your own server</a> · <a href="#how-the-scores-work">How the scores work</a> · <a href="#questions">Questions</a>
+</p>
 
-**In the making.** The app works, the self-hosted sync server is next.
+Noop+ is an iPhone app for WHOOP straps. It talks to the strap over Bluetooth and works everything out on the phone. No WHOOP account, no membership, no cloud you don't own.
 
-Built on the engine of [Noop](https://github.com/ryanbr/noop) by ryanbr and contributors, with a completely new app on top.
+It runs on the engine of [Noop](https://github.com/ryanbr/noop), the open-source project that worked out how to talk to these straps. The app on top is new.
 
-## Build it
+<table>
+<tr>
+<td width="34%"><img src="docs/film.gif" alt="The dots in the charts move as you go through days and tabs"></td>
+<td>
 
-You need Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+### One look in the morning
+
+Three scores, one sentence on what they mean, and what suits today. Every chart is made of dots, and they move when the day changes.
+
+- **Today**: recovery, sleep, strain, a plan, and your heart rate hour by hour
+- **Sleep**: your night in stages, what you needed and what you got
+- **Training**: live workouts with zones and routes, and a target that fits your recovery
+- **Body**: HRV, resting heart rate, breathing, skin temperature, blood oxygen and steps, next to what's normal for *you*
+- **Journal**: tap what was different yesterday, and see what it does to your recovery
+- **History**: every day you ever recorded
+
+</td>
+</tr>
+</table>
+
+## No black boxes
+
+<table>
+<tr>
+<td>
+
+Every score has an info button. It opens the real formula, filled in with your own numbers from that day.
+
+If your recovery is 87, you can see that 0.72 of it came from your HRV, 0.18 from your resting heart rate, and check the sum yourself.
+
+</td>
+<td width="34%"><img src="docs/formula.png" alt="The recovery formula with each reading, its weight and what it added"></td>
+</tr>
+</table>
+
+## Ask about your body
+
+<table>
+<tr>
+<td width="34%"><img src="docs/ask.png" alt="A question, a one-line answer, and a chart from the person's own readings"></td>
+<td>
+
+Ask a question in your own words. The answer comes first, the reason after it, with a chart drawn from your readings.
+
+You choose who answers: **Claude, ChatGPT, Gemini**, or a model on **your own machine** with Ollama or LM Studio. You use your own API key, and it stays in the iPhone's keychain.
+
+</td>
+</tr>
+</table>
+
+## Your own server
+
+<table>
+<tr>
+<td>
+
+Optional, and entirely yours. One small container keeps a copy of your history and a full backup every day.
+
+Switch on **AI access**, and Claude or ChatGPT can read your data outside the app too, over [MCP](https://modelcontextprotocol.io). Read only, and you can revoke it any time.
 
 ```sh
-scripts/build.sh              # simulator
-scripts/phone.sh <phone id>   # your iPhone, after putting your team into Config/Local.xcconfig
+curl -O https://raw.githubusercontent.com/thisistoni/noop-plus/main/server/compose.yaml
+docker compose up -d && docker compose logs
 ```
 
-## License
+The log shows a code. Enter it in the app under Settings, Your server. The [server guide](server/README.md) has the rest.
 
-[PolyForm Noncommercial 1.0.0](LICENSE), like Noop itself. Not a medical device, and not affiliated with WHOOP.
+</td>
+<td width="34%"><img src="docs/server.png" alt="The server page: synced, with a switch for AI access"></td>
+</tr>
+</table>
+
+## Install
+
+You need an iPhone with iOS 17 or later and a **WHOOP 4.0, 5.0 or MG**. Noop+ is developed on an MG.
+
+**With Feather, Sideloadly, AltStore or a similar app.** Take `Noop+.ipa` from [Releases](https://github.com/thisistoni/noop-plus/releases) once there is one, or build it yourself. You need Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+git clone https://github.com/thisistoni/noop-plus && cd noop-plus
+scripts/ipa.sh
+```
+
+**Straight from Xcode.** Put your team into `Config/Local.xcconfig`, as [`Config/App.xcconfig`](Config/App.xcconfig) explains, then run `scripts/phone.sh <your phone's id>`.
+
+Then open Noop+ and follow the first pages. Close the WHOOP app and the original Noop first, because a strap talks to one app at a time.
+
+**Already have a history?** Bring it from a Noop backup, a WHOOP export, Apple Health, Oura, Fitbit, Garmin, Mi Band, Hevy or Liftosaur. Without one, recovery starts after four nights, because it needs to learn what's normal for you.
+
+## How the scores work
+
+All of them go from 0 to 100.
+
+| | What goes in | How it adds up |
+|---|---|---|
+| **Recovery** | HRV 55%, resting heart rate 20%, sleep 15%, breathing 5%, skin temperature 5% | Each reading is compared with your own normal. A night exactly at your normal gives 58. From 67 you're recovered, below 34 you're run down. |
+| **Sleep** | Time asleep, efficiency, deep and REM sleep, regular hours | Sleeping long enough counts most. The goal is 8 hours. |
+| **Strain** | Every minute from the first heart rate zone up | Harder zones count more, and each extra point takes more work than the last. 100 is almost out of reach. |
+
+The numbers aren't WHOOP's and will differ from them. Both judge the same signals, but WHOOP doesn't publish its formulas.
+
+## Where your data goes
+
+- Your readings are stored on your iPhone.
+- If you link a server, a copy goes there.
+- If you use Ask, your question and recent readings go to the AI you picked.
+- If you connect Apple Health, readings are shared with it in both directions.
+
+That's all. There is no analytics and no account.
+
+## Questions
+
+<details><summary><b>Does it work without a WHOOP membership?</b></summary><br>Yes. The strap needs to be paired with Noop+, and nothing else.</details>
+<details><summary><b>Can I keep using the WHOOP app?</b></summary><br>Not at the same time. The strap sends its stored nights to one app, and the other one won't get them.</details>
+<details><summary><b>Is there an alarm?</b></summary><br>Not yet. On the 5.0 and MG it isn't reliable enough to wake anyone.</details>
+<details><summary><b>Android?</b></summary><br>No, but the original <a href="https://github.com/ryanbr/noop">Noop</a> has an Android app.</details>
+
+## What's in here
+
+| | |
+|---|---|
+| [`App`](App) | The interface, in SwiftUI |
+| [`Engine`](Engine) | Bluetooth, storage and scoring from Noop 12.1.0. [What was changed](Engine/CHANGES.md) |
+| [`server`](server) | The sync server and its MCP side. Node, no dependencies |
+
+`scripts/build.sh` builds for the simulator. Start the app with `--demo-seed` for made-up data. All pictures on this page show made-up data, and the answer in Ask is an example.
+
+## Thanks and license
+
+Noop+ stands on [Noop](https://github.com/ryanbr/noop) by ryanbr and its contributors. [NOTICE](Engine/NOTICE) lists the work it builds on.
+
+[PolyForm Noncommercial 1.0.0](LICENSE): free to use, change and share, but not to sell. Noop+ isn't affiliated with WHOOP and isn't a medical device.

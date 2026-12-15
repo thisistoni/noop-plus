@@ -10,3 +10,4 @@ Config/phone
 *.sqlite*
 # Design studies
 design/
+*.ipa

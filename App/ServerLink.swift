@@ -27,8 +27,14 @@ final class ServerLink: ObservableObject {
     private var token: String { Keychain.read("server") ?? "" }
     private static let sentFile = URL.applicationSupportDirectory.appending(path: "server-sent.json")
 
-    var host: String { URLComponents(string: address).map { ($0.host ?? "") + ($0.port.map { ":\($0)" } ?? "") } ?? address }
-    var atHome: Bool { address.hasPrefix("http://") }
+    var host: String {
+        #if DEBUG
+        if let h = UserDefaults.standard.string(forKey: "server.shownHost") { return h }      // for pictures
+        #endif
+        return URLComponents(string: address).map { ($0.host ?? "") + ($0.port.map { ":\($0)" } ?? "") } ?? address
+    }
+    /// Only reachable from the home network.
+    var atHome: Bool { remote?.mcp.url.hasPrefix("http://") ?? address.hasPrefix("http://") }
 
     init(store: DayStore, model: AppModel) {
         self.store = store; self.model = model

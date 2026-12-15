@@ -74,7 +74,7 @@ struct ServerView: View {
         }
         if let m = server.remote?.mcp, m.on {
             HStack(spacing: 10) {
-                Text(m.url).font(.system(size: 14, design: .monospaced)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Text(m.url).font(.system(size: 14, design: .monospaced)).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.75).textSelection(.enabled)
                 Spacer(minLength: 0)
                 Button(copied ? "Copied" : "Copy") {
                     UIPasteboard.general.string = m.url; Haptic.tick(); copied = true

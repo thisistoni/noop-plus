@@ -1,0 +1,19 @@
+name: App
+# Builds an unsigned Noop+.ipa. A tag like v0.1.0 also puts it into a draft release.
+on:
+  push: {tags: ["v*"]}
+  workflow_dispatch:
+  pull_request: {paths: [App/**, Engine/**, project.yml]}
+permissions: {contents: write}
+jobs:
+  ipa:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: scripts/ipa.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: ipa, path: Noop+.ipa, archive: true}
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: gh release create "$GITHUB_REF_NAME" Noop+.ipa --draft --generate-notes
+        env: {GH_TOKEN: "${{ github.token }}"}

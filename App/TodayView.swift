@@ -24,10 +24,15 @@ struct DayView: View {
             let s = y > 205
             if s != small { withAnimation(.easeOut(duration: 0.2)) { small = s } }
         }) { header } content: {
-            if let d = store.day(offset) { DayContent(d: d, path: $path, sheet: $sheet, openSleep: openSleep, openBody: openBody) }
+            if store.loaded, let d = store.day(offset) { DayContent(d: d, path: $path, sheet: $sheet, openSleep: openSleep, openBody: openBody).transition(.opacity) }      // no "Connect your strap" while the history is still being read
         }
         .task(id: [offset, store.version]) { if store.day(offset).map({ store.details[$0.key] == nil }) ?? false { await store.loadDetail(offset) } }
         .formulaSheet($sheet)
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: Debug.film)) { n in
+            if !fromHistory, let o = n.object as? Int { withAnimation(.snappy(duration: 0.35)) { offset = o } }
+        }
+        #endif
     }
 
     private var header: some View {
