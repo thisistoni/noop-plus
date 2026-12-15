@@ -15,7 +15,7 @@ jobs:
       - name: The container starts and answers
         run: |
           docker build -t noop-plus server
-          docker run -d --name n -p 8080:8080 -v data:/data noop-plus
+          docker run -d --name noop -p 8080:8080 -v data:/data noop-plus
           for i in $(seq 20); do curl -sf localhost:8080/health && break; sleep 1; done
           curl -sf localhost:8080/health
-          docker logs n
+          docker logs noop

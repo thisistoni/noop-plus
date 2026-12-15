@@ -69,17 +69,17 @@ Optional, and entirely yours. One small container keeps a copy of your history a
 
 Switch on **AI access**, and Claude or ChatGPT can read your data outside the app too, over [MCP](https://modelcontextprotocol.io). Read only, and you can revoke it any time.
 
+</td>
+<td width="34%"><img src="docs/server.png" alt="The server page: synced, with a switch for AI access"></td>
+</tr>
+</table>
+
 ```sh
 curl -O https://raw.githubusercontent.com/thisistoni/noop-plus/main/server/compose.yaml
 docker compose up -d && docker compose logs
 ```
 
 The log shows a code. Enter it in the app under Settings, Your server. The [server guide](server/README.md) has the rest.
-
-</td>
-<td width="34%"><img src="docs/server.png" alt="The server page: synced, with a switch for AI access"></td>
-</tr>
-</table>
 
 ## Install
 
