@@ -1,0 +1,18 @@
+# Engine
+
+Copied from [ryanbr/noop](https://github.com/ryanbr/noop) 12.1.0, commit `2a1de7609843b095505274ad6fc811757210be80`
+(PolyForm Noncommercial 1.0.0, see `LICENSE` and `NOTICE`). Non-commercial use only. Not a medical device.
+
+Left out: all screens, the Mac app, the watch app, widgets, translations, Android.
+
+Changed here:
+- `Extracted/`: small helper types copied out of upstream screen files, because the engine uses them.
+- `BLEManager`, `Commands`, `FrameRouter`: renaming a WHOOP 5.0/MG (commands 140 and 141). Confirmed on an MG, firmware 50.44.1.0.
+- `FrameRouter.commandResponsePayload`: read the length of a 5.0/MG reply where it really is. Upstream got no payload at all.
+- `BLEManager.connectCore`: no strap is contacted until the owner has picked one in this app (`noop.strapChosen`).
+- `DataBackup`: backups are made from a consistent copy instead of the live database file.
+- `AppModel.captureWorkoutSample`: live strain uses the measured resting heart rate, like the saved one.
+- `Data/WatchSessionBridge.swift`, `Data/RollingStepsAverage.swift`, `App/TabRoute.swift`: removed, they depended on old screens.
+- `BLEManager`: `phoneName` (the name iOS has stored). After a 5.0/MG rename the strap restarts if iOS still has the old name; checked on an MG, iOS takes the new name on reconnect.
+- `AppleDemoSeeder`: sleep efficiency as a fraction, like everywhere else (demo data only).
+- `WearableImporter`: Oura, Fitbit, Garmin and Mi Band files store sleep efficiency as a fraction, not as a percentage.

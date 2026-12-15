@@ -1,0 +1,234 @@
+import StrandAnalytics
+import SwiftUI
+
+/// The Sleep tab, and the same page for any past night.
+struct SleepView: View {
+    @State var offset: Int
+    var back: String?
+    @EnvironmentObject private var store: DayStore
+    @State private var sheet: How?
+    @State private var small = false
+
+    init(offset: Int = 0, back: String? = nil) { _offset = State(initialValue: offset); self.back = back }
+
+    var body: some View {
+        Page(onScroll: { y in if (y > 8) != small { withAnimation(.easeOut(duration: 0.2)) { small = y > 8 } } },
+             bar: small ? Color(hex: 0x070C28) : .clear) { header } content: {
+            if let d = store.day(offset) {
+                VStack(alignment: .leading, spacing: 0) { if let m = d.sleepMin { night(d, m) } else { empty(d) } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(alignment: .top) { sky(d).padding(.horizontal, -24).offset(y: -Self.above) }
+                if offset == 0 { tonight }
+                if d.sleepMin != nil { week(d) }
+            }
+        }
+        .background(Color.black.ignoresSafeArea())
+        .formulaSheet($sheet)
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            if let back { BackButton(back) } else { Text(store.day(offset).map { $0.offset == 0 ? "Last night" : $0.short } ?? "Last night").font(.g(17, .semi)).contentTransition(.numericText()) }
+            Spacer(minLength: 0)
+            if back == nil { step(1, "Night before", false); step(-1, "Night after", true) }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+    private func step(_ by: Int, _ l: String, _ flip: Bool) -> some View {
+        let to = offset + by, ok = to >= 0 && to <= store.oldest
+        return Button { Haptic.tick(); withAnimation(.snappy(duration: 0.35)) { offset = to } } label: { Chevron(flip: flip).frame(width: 40, height: 44) }
+            .buttonStyle(Press()).foregroundStyle(ok ? .white : Color(hex: 0x3B4760)).disabled(!ok).accessibilityLabel(l)
+    }
+
+    /// Night sky with the moon as it really stood that day.
+    private static let above: CGFloat = 520          // reaches past the header, and past a pull down
+    private func sky(_ d: Day) -> some View {
+        ZStack(alignment: .top) {
+            LinearGradient(stops: [.init(color: Color(hex: 0x111C52), location: 0), .init(color: Color(hex: 0x0A1238), location: 0.24),
+                                   .init(color: Color(hex: 0x050920), location: 0.53), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 680).padding(.top, Self.above - 120).background(alignment: .top) { Color(hex: 0x111C52).frame(height: Self.above - 119) }
+            Dots(d.key) { s in Self.stars(s, d.date) }
+                .frame(height: 390).padding(.horizontal, 12).padding(.top, Self.above - 120)
+        }
+        .frame(height: 560 + Self.above, alignment: .top).allowsHitTesting(false)
+    }
+    static func stars(_ s: CGSize, _ date: Date) -> [Dot] {
+        var seed: UInt64 = 8
+        func r() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return CGFloat(seed >> 40) / CGFloat(1 << 24) }
+        let mr: CGFloat = 38, mx = s.width - mr - 22, my: CGFloat = 178
+        var out: [Dot] = []
+        for _ in 0..<90 {
+            let x = r() * s.width, y = r() * s.height, b = r()
+            if hypot(x - mx, y - my) < mr + 12 || (y > 68 && y < 112) || (y > 120 && x < s.width * 0.72) { continue }   // clear of the moon and the figures
+            let f = Double(0.45 + 0.55 * (1 - y / s.height))
+            var c = RGB(0); c.r = 170 * f; c.g = 190 * f; c.b = 255 * f
+            out.append(Dot(x: x, y: y, r: 0.5 + b * b * 1.1, c: c, delay: Double(r()) * 0.3))
+        }
+        let age = (date.timeIntervalSince1970 / 86_400 - 10962.76).truncatingRemainder(dividingBy: 29.530588) / 29.530588 * 2 * .pi
+        for a in -6...6 { for b in -6...6 {
+            let u = Double(a) / 6.2, v = Double(b) / 6.2
+            if u * u + v * v > 1 { continue }
+            let e = sqrt(1 - v * v), lit = age < .pi ? u > e * cos(age) : u < -e * cos(age)
+            out.append(Dot(x: mx + CGFloat(u) * mr, y: my + CGFloat(v) * mr, r: lit ? 2.7 : 1.1, c: lit ? RGB(0xFFF6DE) : RGB(0x465696), delay: 0.12 + Double(a + 6) * 0.018))
+        } }
+        return out
+    }
+
+    // MARK: The night
+
+    @ViewBuilder private func night(_ d: Day, _ min: Double) -> some View {
+        let short = DayStore.need - min
+        Headline(value: d.sleepScore.map { String(Int($0.rounded())) } ?? "–", name: "Sleep score",
+                 line: d.night.map { "Asleep from \(Fmt.clock($0.start)) to \(Fmt.clock($0.end))" } ?? "Asleep for \(Fmt.span(min))",
+                 info: d.sleepScore == nil ? nil : { sheet = .sleep(d) })
+        if let n = d.night, !n.stages.isEmpty { DepthChart(n: n) }
+        let awake = d.night.map { Swift.max(0, Double($0.end - $0.start) / 60 - min) }
+        VStack(spacing: 16) {
+            HStack(alignment: .top, spacing: 0) {
+                fact(Fmt.hours(min), "Asleep")
+                fact(Fmt.hours(DayStore.need), "Needed")
+                if short > 0 { fact(length(short), "Too short") } else { fact(length(-short), "Extra") }
+            }
+            HStack(alignment: .top, spacing: 0) {
+                fact(awake.map(length), "Awake in bed")
+                fact(d.metric?.efficiency.map { "\(Int(($0 * 100).rounded()))%" }, "Efficiency")
+                fact(d.metric?.restingHr.map(String.init), "Resting bpm")
+            }
+        }
+        .padding(.top, 30).dynamicTypeSize(...DynamicTypeSize.xLarge)
+        if let m = d.metric, let l = m.lightMin, let r = m.remMin, let p = m.deepMin, l + r + p > 0 {
+            Section2("What it was made of")
+            let top = max(l + r + p, 1)
+            part("Light", l, 0, top, C.blue)
+            part("REM", r, l, top, Color(hex: 0xB9CEFF))
+            part("Deep", p, l + r, top, Color(hex: 0x3D6BE0))
+        }
+    }
+    private func length(_ m: Double) -> String { m < 59.5 ? "\(Int(m.rounded())) min" : Fmt.hours(m) }
+    private func fact(_ v: String?, _ n: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(tight: v ?? "–", -0.75).font(.g(28, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).contentTransition(.numericText())
+            Text(n).lineLimit(1).minimumScaleFactor(0.8).font(.g(15)).foregroundStyle(C.grey)
+        }
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading).accessibilityElement(children: .combine)
+    }
+    private func part(_ n: String, _ v: Double, _ from: Double, _ top: Double, _ c: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack { Text(n); Spacer(); Text(Fmt.hours(v)).monospacedDigit().contentTransition(.numericText()) }.font(.g(17, .medium))
+            GeometryReader { g in Rectangle().fill(c).frame(width: max(3, v / top * g.size.width)).offset(x: from / top * g.size.width) }.frame(height: 22)
+        }
+        .padding(.vertical, 9).accessibilityElement(children: .combine)
+    }
+
+    private func empty(_ d: Day) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(d.offset == 0 ? (store.oldest == 0 ? "Your first night shows up here." : "Last night isn’t in yet.") : "No sleep recorded that night.")
+                .font(.g(30, .medium)).tracking(-0.45)
+            Text(d.offset > 0 ? "The strap was off, or its battery was empty." : "It appears once your strap has synced.").font(.g(17)).foregroundStyle(C.sub)
+        }
+        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 270, alignment: .leading).padding(.top, 64).frame(minHeight: 190, alignment: .top)
+    }
+
+    @ViewBuilder private var tonight: some View {
+        if let w = store.usualWake {
+            Section2("Tonight")
+            HStack(spacing: 12) {
+                end("moon.fill", Color(hex: 0xFFF6DE), Fmt.clock(minutes: w - Int(DayStore.need) - 10), "In bed")
+                Line().stroke(C.blue, style: .init(lineWidth: 3.2, lineCap: .round, dash: [0.1, 9])).frame(height: 4)
+                end("sun.max.fill", Color(hex: 0xFFC46B), Fmt.clock(minutes: w), "Usual wake-up")
+            }
+            .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
+            Text("Gives you 8 hours, with 10 minutes to fall asleep.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)
+        }
+    }
+    private func end(_ i: String, _ c: Color, _ t: String, _ n: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: i).font(.system(size: 20)).foregroundStyle(c).frame(height: 24)
+            Text(tight: t, -0.5).font(.g(24, .medium)).monospacedDigit(); Text(n).font(.g(14)).foregroundStyle(C.grey)
+        }
+        .fixedSize().accessibilityElement(children: .combine)
+    }
+    private struct Line: Shape { func path(in r: CGRect) -> Path { Path { $0.move(to: .init(x: 0, y: r.midY)); $0.addLine(to: .init(x: r.maxX, y: r.midY)) } } }
+
+    // MARK: Seven nights
+
+    @ViewBuilder private func week(_ d: Day) -> some View {
+        let nights = (0...6).reversed().compactMap { store.day(d.offset + $0) }
+        // Minutes after noon the day before, so a night never wraps.
+        let span = { (x: Day) -> (Double, Double)? in
+            x.night.map { n in
+                let noon = Calendar.current.startOfDay(for: x.date).timeIntervalSince1970 - 43_200
+                return ((Double(n.start) - noon) / 60, (Double(n.end) - noon) / 60)
+            }
+        }
+        let all = nights.compactMap(span)
+        if all.count > 1 {
+            let a = floor(all.map(\.0).min()! / 60) * 60, b = ceil(all.map(\.1).max()! / 60) * 60
+            let marks = Array(stride(from: a, to: b - 60, by: (b - a) > 780 ? 240 : 180))
+            Section2("Seven nights, to the hour")
+            VStack(spacing: 0) {
+                ForEach(nights) { x in
+                    HStack(spacing: 8) {
+                        Text(Fmt.string(x.date, "EEE")).font(.g(13)).foregroundStyle(x.id == d.id ? .white : C.grey).frame(width: 34, alignment: .leading)
+                        GeometryReader { g in
+                            Capsule().fill(Color(hex: 0x141A33)).frame(height: 4).frame(maxHeight: .infinity)
+                            if let s = span(x) {
+                                Capsule().fill(x.id == d.id ? .white : C.blue).frame(width: max(8, (s.1 - s.0) / (b - a) * g.size.width), height: 10)
+                                    .frame(maxHeight: .infinity).offset(x: (s.0 - a) / (b - a) * g.size.width)
+                            }
+                        }
+                        Text(x.sleepMin.map(Fmt.hours) ?? "–").font(.g(13, .medium)).monospacedDigit().lineLimit(1).frame(width: 48, alignment: .trailing)
+                    }
+                    .frame(height: 30).accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(x.name), \(x.sleepMin.map { "slept \(Fmt.span($0))" } ?? "no sleep recorded")")
+                }
+                GeometryReader { g in
+                    ForEach(marks, id: \.self) { m in Text(Fmt.clock(minutes: Int(m) + 720)).font(.g(13)).foregroundStyle(C.grey).offset(x: (m - a) / (b - a) * g.size.width) }
+                }
+                .frame(height: 18).padding(.leading, 42).padding(.trailing, 44).padding(.top, 6).accessibilityHidden(true)
+            }
+            .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.large)
+        }
+    }
+}
+
+/// How deep the night went: the deeper the sleep, the longer the column hangs.
+private struct DepthChart: View {
+    let n: Night
+    @State private var at: Int?
+    private static let cols = 44
+    private var stages: [String] {
+        let w = Double(n.end - n.start) / Double(Self.cols)
+        return (0..<Self.cols).map { c in
+            let a = Double(n.start) + Double(c) * w, b = a + w
+            var t: [String: Double] = [:]
+            for s in n.stages { let o = min(b, Double(s.end)) - max(a, Double(s.start)); if o > 0 { t[s.stage, default: 0] += o } }
+            return t.max { $0.value < $1.value }?.key ?? "wake"
+        }
+    }
+    var body: some View {
+        let st = stages
+        Text(at.map { "\(Fmt.clock(n.start + Int((Double($0) + 0.5) * Double(n.end - n.start) / Double(Self.cols))))  \(name(st[$0]))" } ?? "Longer is deeper")
+            .font(.g(15)).foregroundStyle(at == nil ? C.grey : .white).monospacedDigit().padding(.top, 24)
+        Dots("\(n.start)\(n.end)\(st.joined())") { s in
+            st.enumerated().flatMap { c, q in
+                let m = q == "wake" ? 1 : q == "rem" ? 4 : q == "light" ? 7 : 12
+                return (0..<12).map { j in
+                    var k = RGB.blue
+                    if q == "wake" { k = .pure } else if q == "rem" { k = RGB(0xB9CEFF) } else {
+                        let f = Double(j) / 11; k.r = 150 - 89 * f; k.g = 188 - 81 * f; k.b = 255 - 23 * f
+                    }
+                    return Dot(x: (CGFloat(c) + 0.5) * s.width / 44, y: (CGFloat(j) + 0.5) * s.height / 12, r: j < m ? 2.9 : 0, c: k, delay: Double(c) * 0.009 + Double(j) * 0.012)
+                }
+            }
+        }
+        .frame(height: 142).padding(.top, 10)
+        .overlay { GeometryReader { g in
+            if let at { Rectangle().fill(.white.opacity(0.35)).frame(width: 1).position(x: (CGFloat(at) + 0.5) * g.size.width / 44, y: g.size.height / 2) }
+            Scrub { f in let v = f.map { min(Self.cols - 1, max(0, Int($0 * CGFloat(Self.cols)))) }; if v != at { if v != nil { Haptic.tick() }; at = v } }
+        } }
+        HStack { Text(Fmt.clock(n.start)); Spacer(); Text(Fmt.clock(n.end)) }.font(.g(13)).foregroundStyle(C.grey).padding(.top, 12)
+            .onChange(of: n.start) { at = nil }
+    }
+    private func name(_ s: String) -> String { s == "wake" ? "Awake" : s == "rem" ? "REM sleep" : s == "deep" ? "Deep sleep" : "Light sleep" }
+}

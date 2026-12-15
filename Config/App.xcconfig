@@ -1,0 +1,10 @@
+// Signing. Put your own values in Config/Local.xcconfig, which git ignores:
+//
+//   APP_ID = com.example.noopplus
+//   DEVELOPMENT_TEAM = ABCDE12345
+//
+APP_ID = dev.noopplus.app
+APP_GROUP_ID = group.$(APP_ID)
+SIGN_STYLE = Automatic
+SIGN_PROFILE =
+#include? "Local.xcconfig"

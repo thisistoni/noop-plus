@@ -1,0 +1,339 @@
+import Combine
+import StrandAnalytics
+import SwiftUI
+import WhoopProtocol
+import WhoopStore
+
+/// One part of the recovery score, worked out exactly as the engine does it.
+struct RecoveryTerm: Identifiable {
+    let name: String, detail: String
+    let z: Double, weight: Double            // weight is already shared out over the readings that night has
+    var adds: Double { z * weight }
+    var id: String { name }
+}
+
+struct Night {
+    let start: Int, end: Int
+    let stages: [StageSegment]
+}
+
+struct Day: Identifiable {
+    let key: String
+    let offset: Int                          // days ago
+    let date: Date
+    let metric: DailyMetric?
+    let night: Night?
+    let recovery: Int?
+    let hrvNormal: Double?
+    let hrvMorning: Double?
+    let terms: [RecoveryTerm]
+    var id: String { key }
+
+    var sleepMin: Double? { metric?.totalSleepMin.flatMap { $0 > 0 ? $0 : nil } }
+    var strain: Double? { metric?.strain }
+    var sleepScore: Double? { metric.flatMap { AnalyticsEngine.Rest.composite(daily: $0) } }
+    var isEmpty: Bool { metric == nil && night == nil }
+
+    /// "Today", "Yesterday", "Friday 11"
+    var name: String { offset == 0 ? "Today" : offset == 1 ? "Yesterday" : Fmt.string(date, "EEEE d") }
+    var short: String { offset < 2 ? name : Fmt.string(date, "EEE d") }
+}
+
+enum Fmt {
+    private static var cache: [String: DateFormatter] = [:]
+    static func string(_ d: Date, _ f: String) -> String {
+        if let c = cache[f] { return c.string(from: d) }
+        let x = DateFormatter(); x.locale = Locale(identifier: "en_GB"); x.dateFormat = f; cache[f] = x
+        return x.string(from: d)
+    }
+    static func clock(_ ts: Int) -> String { string(Date(timeIntervalSince1970: TimeInterval(ts)), "HH:mm") }
+    static func clock(minutes m: Int) -> String { let q = (m % 1440 + 1440) % 1440; return String(format: "%02d:%02d", q / 60, q % 60) }
+    static func hm(_ min: Double) -> String { let m = Int(min.rounded()); return "\(m / 60):" + String(format: "%02d", m % 60) }
+    /// "8:07 h", so a length of time never looks like a time of day.
+    static func hours(_ min: Double) -> String { hm(min) + " h" }
+    static func signed(_ v: Double, _ d: Int = 0) -> String {
+        let s = String(format: "%.\(d)f", abs(v)); return (Double(s) == 0 ? "" : v < 0 ? "−" : "+") + s
+    }
+    static func span(_ min: Double) -> String {
+        let m = Int(min.rounded()); return m < 60 ? "\(m) minutes" : m % 60 == 0 ? (m == 60 ? "1 hour" : "\(m / 60) hours") : "\(m / 60) h \(m % 60) min"
+    }
+}
+
+/// One clock hour in the day chart.
+struct Hour: Equatable {
+    enum Kind { case none, awake, sleep, deep, workout }
+    var bpm = 0, kind = Kind.none
+}
+
+/// Everything about one day that has to be read from the raw samples.
+struct DayDetail {
+    var from = 0                             // always a full hour
+    var hours = [Hour](repeating: Hour(), count: 24)
+    var low: Int?, high: Int?
+    var workouts: [WorkoutRow] = []
+    var liveStrain: Double?
+    var zones: [Double] = []                 // minutes: below zone 1, then zones 1 to 5
+    var resting = 60.0, highest = 190.0
+    var stress: Double?
+}
+
+@MainActor
+final class DayStore: ObservableObject {
+    @Published private(set) var days: [Day] = []           // index is days ago
+    @Published private(set) var details: [String: DayDetail] = [:]
+    @Published private(set) var loaded = false
+    @Published private(set) var version = 0                // changes with every rebuild
+    @Published private(set) var savedBattery: Double?
+    @Published private(set) var workouts: [Workout] = []   // newest first
+    @Published private(set) var weekZones: [Double]?       // minutes in each zone over the last seven days
+    private var zoneCache: [String: (strain: Double?, zones: [Double])] = [:]
+
+    private let model: AppModel
+    private var bag = Set<AnyCancellable>()
+    static let need = AnalyticsEngine.Rest.defaultNeedHours * 60
+
+    init(model: AppModel) {
+        self.model = model
+        model.repo.$refreshSeq.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.rebuild() }.store(in: &bag)
+        model.repo.$loaded.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.rebuild() }.store(in: &bag)
+    }
+
+    var today: Day? { days.first }
+    var baselines: ChargeBaselines.Resolved? { model.repo.chargeBaselines }
+    /// How far back there is anything to see.
+    var oldest: Int { days.last(where: { !$0.isEmpty })?.offset ?? 0 }
+    func day(_ o: Int) -> Day? { days.indices.contains(o) ? days[o] : nil }
+
+    /// Average over the 30 days before and including `o`. Needs four mornings.
+    func average(_ o: Int = 0) -> Int? {
+        let r = days.dropFirst(o).prefix(30).compactMap(\.recovery)
+        return r.count < 4 ? nil : Int((Double(r.reduce(0, +)) / Double(r.count)).rounded())
+    }
+    /// Nights with a usable HRV so far, out of the four recovery needs.
+    var nightsLearned: Int { min(4, days.prefix(21).filter { $0.metric?.avgHrv != nil }.count) }
+
+    /// The usual time of getting up, in minutes after midnight.
+    var usualWake: Int? {
+        let w = days.prefix(14).compactMap { $0.night.map { n -> Int in
+            let c = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: TimeInterval(n.end)))
+            return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        } }.sorted()
+        return w.count < 4 ? nil : Int((Double(w[w.count / 2]) / 5).rounded()) * 5
+    }
+
+    func strain(_ d: Day) -> Double? {
+        StrainScorer.effectiveEffort(live: d.offset == 0 ? details[d.key]?.liveStrain : nil, stored: d.strain)
+    }
+
+    // MARK: Days
+
+    private func rebuild() {
+        let repo = model.repo
+        let now = Date(), todayKey = Repository.logicalDayKey(now)
+        guard let today = Self.date(todayKey) else { return }
+        let first = repo.days.first(where: { $0.totalSleepMin != nil || $0.strain != nil || $0.recovery != nil })?.day
+        let back = first.flatMap(Self.date).map { Calendar.current.dateComponents([.day], from: $0, to: today).day ?? 0 } ?? 0
+        let byKey = Dictionary(repo.days.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b })
+        let sleeps = Dictionary(grouping: repo.sleeps) { Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval($0.endTs))) }
+        let tz = TimeZone.current.secondsFromGMT()
+        let hrvEpoch = Baselines.hrvBaselineEpoch(), recEpoch = Baselines.recoveryBaselineEpoch()
+        let all = repo.days
+
+        days = (0...min(max(back, 34), 730)).map { o in
+            let date = Calendar.current.date(byAdding: .day, value: -o, to: today)!, key = Repository.localDayKey(date)
+            let m = byKey[key]
+            var night: Night?
+            if let s = sleeps[key], !s.isEmpty {
+                let b = s.map { SleepStageTotals.NightBlock(start: $0.effectiveStartTs, end: $0.endTs) }
+                if let ix = SleepStageTotals.mainNightGroupIndices(b, offsetSec: tz) {
+                    let g = ix.map { s[$0] }
+                    night = Night(start: g.map(\.effectiveStartTs).min()!, end: g.map(\.endTs).max()!,
+                                  stages: g.flatMap { x in
+                                      (try? JSONDecoder().decode([StageSegment].self, from: Data((x.stagesJSON ?? "").utf8))) ?? []
+                                  }.sorted { $0.start < $1.start })
+                }
+            }
+            var terms: [RecoveryTerm] = [], normal: Double?
+            if let m, m.recovery != nil || m.avgHrv != nil, o < 120 {
+                // The engine rescores recent days against the normal it knows today, and leaves older ones as they
+                // were. Take whichever of the two this day's score was made with.
+                let then = ChargeBaselines.resolve(imported: [], own: all, anchorDay: key, hrvEpoch: hrvEpoch, recoveryEpoch: recEpoch)
+                let off = { (b: ChargeBaselines.Resolved) -> Double in
+                    let t = Self.terms(m, b)
+                    return t.isEmpty ? .infinity : abs(Self.score(t.reduce(0) { $0 + $1.adds }) - (m.recovery ?? 0))
+                }
+                let b = repo.chargeBaselines.flatMap { off($0) < off(then) ? $0 : nil } ?? then
+                normal = b.hrv.usable ? b.hrv.baseline : nil
+                if m.recovery != nil { terms = Self.terms(m, b) }
+            }
+            return Day(key: key, offset: o, date: date, metric: m, night: night,
+                       recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: terms)
+        }
+        let seen = Set(details.keys).union([todayKey])
+        loaded = repo.loaded
+        version += 1
+        Task { savedBattery = await repo.latestBattery()?.soc }
+        Task { await loadWorkouts(); await loadWeek() }
+        Task { for d in days where seen.contains(d.key) { await loadDetail(d.offset) } }
+    }
+
+    private static func date(_ key: String) -> Date? {
+        let p = key.split(separator: "-").compactMap { Int($0) }
+        return p.count == 3 ? Calendar.current.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) : nil
+    }
+
+    private static func terms(_ m: DailyMetric, _ b: ChargeBaselines.Resolved) -> [RecoveryTerm] {
+        typealias R = RecoveryScorer
+        guard let hrv = m.avgHrv, let rhr = m.restingHr, b.hrv.usable else { return [] }
+        func z(_ v: Double, _ s: BaselineState) -> Double { (v - s.baseline) / Baselines.sigma(s) }
+        func n(_ v: Double, _ d: Int = 0) -> String { String(format: "%.\(d)f", v) }
+        var t: [(String, String, Double, Double)] = [
+            ("Heart rate variability", "\(n(hrv)) ms, normally \(n(b.hrv.baseline))", z(hrv, b.hrv), R.wHRV)]
+        if b.restingHR.usable {
+            t.append(("Resting heart rate", "\(rhr) bpm, normally \(n(b.restingHR.baseline))", -z(Double(rhr), b.restingHR), R.wRHR))
+        }
+        if let s = AnalyticsEngine.Rest.composite(daily: m) ?? m.efficiency.map({ $0 * 100 }) {
+            t.append(("Sleep score", "\(n(s)), a good night is 85", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
+        }
+        if let r = m.respRateBpm, b.resp.usable {
+            t.append(("Breathing rate", "\(n(r, 1)) a minute, normally \(n(b.resp.baseline, 1))", -z(r, b.resp), R.wResp))
+        }
+        if let d = m.skinTempDevC {
+            t.append(("Skin temperature", "\(Fmt.signed(d, 1)) °C from normal", -abs(d) / R.skinTempScaleC, R.wSkinTemp))
+        }
+        let w = t.reduce(0) { $0 + $1.3 }
+        return t.map { RecoveryTerm(name: $0.0, detail: $0.1, z: $0.2, weight: $0.3 / w) }
+    }
+
+    static func score(_ z: Double) -> Double {
+        100 / (1 + exp(-RecoveryScorer.logisticK * (z - RecoveryScorer.logisticZ0)))
+    }
+
+    // MARK: One day, up close
+
+    func loadDetail(_ o: Int) async {
+        guard let d = day(o) else { return }
+        let repo = model.repo, profile = model.profile, now = Int(Date().timeIntervalSince1970)
+        var x = DayDetail()
+        // Today shows the last 24 hours. A past day starts at 22:00 the evening before, so its night is in one piece.
+        let midnight = Calendar.current.startOfDay(for: d.date)
+        x.from = o == 0 ? (now / 3600 - 23) * 3600 : Int(midnight.timeIntervalSince1970) - 7200
+        let to = o == 0 ? now : x.from + 86_400
+
+        let allRows = await repo.workoutRows(days: o + 3)
+        x.workouts = allRows.filter { $0.endTs > x.from && $0.startTs < to && Self.counts($0) }.sorted { $0.startTs < $1.startTs }
+        let buckets = await repo.hrBuckets(from: x.from, to: to, bucketSeconds: 300)
+        x.low = buckets.map(\.minBpm).min().map { Int($0.rounded()) }
+        x.high = buckets.map(\.maxBpm).max().map { Int($0.rounded()) }
+        let stages = (d.night?.stages ?? []) + (o == 0 ? [] : day(o - 1)?.night?.stages ?? [])
+        let spans = [d.night, o > 0 ? day(o - 1)?.night : nil].compactMap { $0 }
+        func over(_ a: Int, _ b: Int, _ s: Int, _ e: Int) -> Int { max(0, min(b, e) - max(a, s)) }
+        // A workout is always one block: the hour holding most of it, and any hour it fills at least half of.
+        var wHours = Set<Int>()
+        for w in x.workouts {
+            var s: [Int] = []
+            for c in 0..<24 { let a = x.from + c * 3600; s.append(over(a, a + 3600, w.startTs, w.endTs)) }
+            for c in 0..<24 where s[c] >= 1800 { wHours.insert(c) }
+            if let m = s.max(), m > 0, let c = s.firstIndex(of: m) { wHours.insert(c) }
+        }
+        for c in 0..<24 {
+            let a = x.from + c * 3600, b = a + 3600, isW = wHours.contains(c)
+            var q = buckets.filter { $0.ts >= a && $0.ts < b }
+            if !x.workouts.isEmpty {
+                let same = q.filter { h in x.workouts.contains { over(h.ts, h.ts + 300, $0.startTs, $0.endTs) >= 150 } == isW }
+                if !same.isEmpty { q = same }
+            }
+            guard !q.isEmpty else { continue }
+            x.hours[c].bpm = Int((q.map(\.bpm).reduce(0, +) / Double(q.count)).rounded())
+            let asleep = spans.map { over(a, b, $0.start, $0.end) }.reduce(0, +)
+            let deep = stages.filter { $0.stage == "deep" }.map { over(a, b, $0.start, $0.end) }.reduce(0, +)
+            x.hours[c].kind = isW ? .workout : asleep >= 1800 ? (deep * 2 > asleep ? .deep : .sleep) : .awake
+        }
+
+        // Strain counts from midnight to midnight, as the engine does.
+        let a = Int(midnight.timeIntervalSince1970), b = o == 0 ? now : a + 86_399
+        let hr = await repo.hrSamples(from: a, to: b, limit: 200_000)
+        let rest = resting(d), top = highest, sex = profile.sex
+        x.resting = rest; x.highest = top
+        let r = await Task.detached(priority: .userInitiated) { () -> (Double?, [Double]) in
+            (StrainScorer.strain(hr, maxHR: top, restingHR: rest, method: .edwards, sex: sex), Self.zoneMinutes(hr, rest: rest, top: top))
+        }.value
+        x.liveStrain = r.0; x.zones = r.1
+        if o == 0 { x.stress = await StressDayCurve.today(repo: repo)?.result.hours.last(where: \.hasData)?.level }
+        details[d.key] = x
+    }
+
+    // MARK: Workouts
+
+    /// Anything someone started themselves, and what was recognised on its own from five minutes up.
+    nonisolated static func counts(_ w: WorkoutRow) -> Bool { w.endTs - w.startTs >= (w.source == "manual" ? 60 : 300) }
+    var highest: Double { model.profile.effortHRmax ?? Double(StrainScorer.defaultMaxHR()) }
+    func resting(_ d: Day?) -> Double { d?.metric?.restingHr.map(Double.init) ?? StrainScorer.defaultRestingHR }
+
+    func loadWorkouts() async { workouts = await model.repo.workoutRows().filter(Self.counts).map(Workout.init) }
+
+    /// After a workout was saved, changed or deleted.
+    func workoutsChanged() async {
+        await loadWorkouts()
+        for d in days where details[d.key] != nil { await loadDetail(d.offset) }
+        await loadWeek()
+    }
+
+    private func loadWeek() async {
+        var sum = [Double](repeating: 0, count: 6)
+        for d in days.prefix(7) {
+            if d.offset > 0, let c = zoneCache[d.key], c.strain == d.strain { for i in 0..<6 { sum[i] += c.zones[i] }; continue }
+            let a = Int(Calendar.current.startOfDay(for: d.date).timeIntervalSince1970), rest = resting(d), top = highest
+            let hr = await model.repo.hrSamples(from: a, to: a + 86_399, limit: 200_000)
+            let z = await Task.detached(priority: .utility) { Self.zoneMinutes(hr, rest: rest, top: top) }.value
+            zoneCache[d.key] = (d.strain, z)
+            for i in 0..<6 { sum[i] += z[i] }
+        }
+        weekZones = sum
+    }
+
+    func workoutDetail(_ w: Workout) async -> WorkoutDetail {
+        let r = w.row, repo = model.repo
+        var x = WorkoutDetail()
+        x.resting = resting(days.first { $0.key == Repository.localDayKey(w.start) }); x.highest = highest
+        let b = await repo.workoutHrBuckets(from: r.startTs, to: r.endTs, source: r.source)
+        x.line = b.indices.map { i in
+            let near = b[max(0, i - 3)...min(b.count - 1, i + 3)]
+            return HeartPoint(ts: b[i].ts, bpm: near.map(\.bpm).reduce(0, +) / Double(near.count))
+        }
+        let hr = await repo.hrSamples(from: r.startTs, to: r.endTs, limit: 200_000), rest = x.resting, top = x.highest
+        if hr.count > 1 { x.zones = await Task.detached(priority: .userInitiated) { Self.zoneMinutes(hr, rest: rest, top: top) }.value }
+        if let f = await repo.workoutHeartRateRecovery(from: r.startTs, to: r.endTs, maxHR: top, source: r.source), let one = f.after1Minute {
+            x.drop = (f.endHR, one)
+        }
+        if (r.distanceM ?? 0) >= 50, let route = RouteStore.load(startTs: r.startTs, sport: r.sport) { x.route = RouteMath.decode(route.polyline) }
+        return x
+    }
+
+    /// Minutes in each strain zone, with the engine's own edges: 50 to 90 % of the way from resting to highest.
+    nonisolated static func zoneMinutes(_ hr: [HRSample], rest: Double, top: Double) -> [Double] {
+        var z = [Double](repeating: 0, count: 6)
+        guard top > rest, hr.count > 1 else { return z }
+        var prev = 0.0
+        for i in hr.indices {
+            if i + 1 < hr.count {
+                let d = abs(Double(hr[i + 1].ts - hr[i].ts))
+                prev = min(d > 0 ? d / 60 : 1 / 60, StrainScorer.maxSampleGapMin)
+            }
+            let p = (Double(hr[i].bpm) - rest) / (top - rest) * 100
+            z[p < 50 ? 0 : min(5, Int(p / 10) - 4)] += prev
+        }
+        return z
+    }
+}
+
+/// Words for the numbers.
+enum Say {
+    static func state(_ r: Int) -> String { r >= 67 ? "Recovered." : r >= 34 ? "Steady." : "Run down." }
+    static func target(_ r: Int) -> ClosedRange<Int> { r >= 67 ? 67...86 : r >= 34 ? 48...67 : 19...48 }
+    static func sport(_ s: String) -> String {
+        s == "detected" || s.isEmpty ? "Workout" : s.prefix(1).uppercased() + s.dropFirst()
+    }
+    static let zones = ["Warming up", "Light", "Steady", "Hard", "Very hard", "Max"]
+    static func load(_ s: Double) -> String { s >= 67 ? "a big day" : s >= 48 ? "moderate" : "light" }
+}

@@ -1,0 +1,12 @@
+.DS_Store
+DerivedData/
+.build/
+*.xcodeproj/
+node_modules/
+# Yours: signing, your phone, your health data
+Config/Local.xcconfig
+Config/phone
+*.noopbak
+*.sqlite*
+# Design studies
+design/

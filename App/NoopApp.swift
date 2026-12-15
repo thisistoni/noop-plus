@@ -1,0 +1,296 @@
+import SwiftUI
+import UserNotifications
+import WhoopProtocol
+
+@main
+struct NoopApp: App {
+    @StateObject private var model: AppModel
+    @StateObject private var store: DayStore
+    @StateObject private var session = Session()
+    @StateObject private var ai = AISettings()
+    @StateObject private var chat = Chat()
+    @Environment(\.scenePhase) private var phase
+
+    init() {
+        let d = UserDefaults.standard
+        if d.string(forKey: "selectedWhoopModel") == nil { d.set(WhoopModel.whoop5mg.rawValue, forKey: "selectedWhoopModel") }
+        #if DEBUG
+        Debug.beforeLaunch()
+        #endif
+        PuffinExperiment.migrateContinuousHrvOvernightDefault()
+        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+        let model = AppModel()
+        _model = StateObject(wrappedValue: model)
+        _store = StateObject(wrappedValue: DayStore(model: model))
+        SyncKeepAwake.shared.attach(to: model.live)
+        RescoreBackgroundScheduler.register(perform: { [weak model] in await model?.runDeferredRescoreIfOwed() }, onExpire: {})
+        StaleBatteryBackgroundScheduler.register(perform: { [weak model] in await model?.checkStrapNotSeen() })
+        StaleBatteryBackgroundScheduler.schedule()
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(model).environmentObject(model.ble).environmentObject(model.live)
+                .environmentObject(model.repo).environmentObject(model.profile).environmentObject(store).environmentObject(session)
+                .environmentObject(ai).environmentObject(chat)
+                .preferredColorScheme(.dark)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        }
+        .onChange(of: phase, initial: true) { _, p in
+            if p == .active {
+                model.applySmartAlarm()
+                model.ble.requestSync(.foreground)
+                Task { await model.runDeferredRescoreIfOwed() }
+            } else if p == .background, RescoreBackgroundScheduler.isRescoreOwed {
+                RescoreBackgroundScheduler.schedule()
+            }
+        }
+    }
+}
+
+struct RootView: View {
+    enum Tab: String, CaseIterable { case today, sleep, training, body, ask }
+    @State private var tab = Tab.today
+    @State private var path: [Route] = []
+    @State private var training: [Route] = []
+    @State private var bodyPath: [Route] = []
+    @State private var askPath: [Route] = []
+    @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var session: Session
+    #if DEBUG
+    @State private var sheet: How?
+    #endif
+
+    var body: some View {
+        bar
+        .sheet(isPresented: $session.choosing, onDismiss: { if model.activeWorkout != nil { session.live = true } }) { Sheet { StartSheet() } }
+        .fullScreenCover(isPresented: $session.live, onDismiss: finished) { LiveView() }
+        .alert("Not saved", isPresented: Binding(get: { session.note != nil }, set: { if !$0 { session.note = nil } })) { Button("OK") {} } message: { Text(session.note ?? "") }
+        .tint(.white)
+        #if DEBUG
+        .onAppear { path = Debug.path; tab = Debug.tab; training = Debug.training; Debug.live(model, session) }
+        .task {
+            try? await Task.sleep(for: .seconds(2.5))
+            sheet = Debug.sheet(store)
+            if let n = Debug.workout, store.workouts.indices.contains(n) { training = [.workout(store.workouts[n])] }
+            await Debug.bring(model)
+            if CommandLine.arguments.contains("--delete-newest"), let w = store.workouts.first {
+                await model.repo.deleteWorkout(w.row); await store.workoutsChanged()
+            }
+            if Debug.scroll > 0 { Debug.scrollAll(Debug.scroll) }
+        }
+        .formulaSheet($sheet)
+        #endif
+    }
+
+    /// The system's glass tab bar, with Ask on its own at the side. Before iOS 26 we draw one ourselves.
+    @ViewBuilder private var bar: some View {
+        if #available(iOS 26.1, *) {
+            TabView(selection: $tab) {
+                SwiftUI.Tab("Today", systemImage: "circle.circle", value: Tab.today) { today }
+                SwiftUI.Tab("Sleep", systemImage: "moon", value: Tab.sleep) { SleepView() }
+                SwiftUI.Tab("Training", systemImage: "bolt", value: Tab.training) { trainingPages }
+                SwiftUI.Tab("Body", systemImage: "waveform.path.ecg", value: Tab.body) { bodyPage }
+                SwiftUI.Tab(value: Tab.ask, role: .search) { askPage } label: { Label { Text("Ask") } icon: { Image(uiImage: AskGlyph.image) } }
+            }
+            .tabViewBottomAccessory(isEnabled: model.activeWorkout != nil && !session.live) {
+                if let w = model.activeWorkout { LivePill(w: w, glass: true) { session.live = true } }
+            }
+            .sensoryFeedback(.selection, trigger: tab)
+        } else {
+            ZStack(alignment: .bottom) {
+                Color.black.ignoresSafeArea()
+                page(.today) { today }
+                page(.sleep) { SleepView() }
+                page(.training) { trainingPages }
+                page(.body) { bodyPage }
+                page(.ask) { askPage }
+                VStack(spacing: 10) {
+                    if let w = model.activeWorkout, !session.live {
+                        LivePill(w: w) { session.live = true }.transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    TabBar(tab: $tab) { if tab == .today { path = [] }; if tab == .training { training = [] }; if tab == .body { bodyPath = [] } }
+                }
+                .animation(.snappy(duration: 0.3), value: model.activeWorkout == nil).ignoresSafeArea(edges: .bottom)
+            }
+        }
+    }
+    private var today: some View {
+        NavigationStack(path: $path) {
+            DayView(offset: 0, path: $path, openSleep: { withAnimation(.snappy(duration: 0.35)) { tab = .sleep } },
+                    openBody: { withAnimation(.snappy(duration: 0.35)) { tab = .body } })
+                .navigationDestination(for: Route.self) { go($0, $path) }
+        }
+    }
+    private var trainingPages: some View {
+        NavigationStack(path: $training) { TrainingView(path: $training).navigationDestination(for: Route.self) { go($0, $training) } }
+    }
+    private var bodyPage: some View {
+        NavigationStack(path: $bodyPath) { BodyView(path: $bodyPath).navigationDestination(for: Route.self) { go($0, $bodyPath) } }
+    }
+    private var askPage: some View {
+        NavigationStack(path: $askPath) { AskView(path: $askPath).navigationDestination(for: Route.self) { go($0, $askPath) } }
+    }
+
+    @ViewBuilder private func go(_ r: Route, _ path: Binding<[Route]>) -> some View {
+        switch r {
+        case .history: HistoryView(path: path)
+        case .day(let o): DayView(offset: o, fromHistory: true, path: path)
+        case .recovery(let o): RecoveryView(offset: o)
+        case .sleep(let o): SleepView(offset: o, back: store.day(o)?.short ?? "Back")
+        case .settings: SettingsView(path: path)
+        case .strap: StrapView(path: path)
+        case .connect: ConnectView(path: path)
+        case .profile: ProfileView()
+        case .bring: ImportView()
+        case .workouts: WorkoutsView(path: path)
+        case .workout(let w): WorkoutView(w: w)
+        case .signal(let s): SignalView(s: s, back: tab == .body ? "Body" : "Back")
+        case .ai: AIView()
+        case .server: Soon("Server", "")
+        }
+    }
+    /// A finished workout opens right away, in Training.
+    private func finished() {
+        guard let w = session.saved else { return }
+        session.saved = nil
+        withAnimation(.snappy(duration: 0.35)) { tab = .training }
+        training = [.workout(w)]
+        Task {
+            for _ in 0..<15 where !store.workouts.contains(where: { $0.row.startTs == w.row.startTs }) {
+                try? await Task.sleep(for: .milliseconds(200)); await store.loadWorkouts()
+            }
+            await store.workoutsChanged()
+        }
+    }
+    private func page(_ t: Tab, @ViewBuilder _ v: () -> some View) -> some View {
+        v().opacity(tab == t ? 1 : 0).allowsHitTesting(tab == t).accessibilityHidden(tab != t).animation(.easeInOut(duration: 0.22), value: tab)
+    }
+}
+
+private struct Soon: View {
+    let t: String, sub: String
+    init(_ t: String, _ sub: String) { self.t = t; self.sub = sub }
+    var body: some View { Page { HStack { Text(t).font(.g(17, .semi)); Spacer() } } content: { PageTitle("Not here yet.", sub) } }
+}
+
+private struct TabBar: View {
+    @Binding var tab: RootView.Tab
+    let again: () -> Void
+    @Namespace private var ns
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                item(.today, "Today", "circle.circle"); item(.sleep, "Sleep", "moon")
+                item(.training, "Training", "bolt"); item(.body, "Body", "waveform.path.ecg")
+            }
+            .padding(5).background(C.card, in: Capsule())
+            Button { go(.ask) } label: {
+                label("Ask", tab == .ask) { AskGlyph() }.frame(width: 64, height: 64).background(tab == .ask ? C.pill : C.card, in: Circle())
+            }
+            .buttonStyle(Press()).foregroundStyle(.white)
+        }
+        .frame(height: 64).padding(.horizontal, 14).padding(.bottom, 18).dynamicTypeSize(...DynamicTypeSize.large)
+    }
+    private func go(_ t: RootView.Tab) { Haptic.tick(); if t == tab { again() } else { withAnimation(.snappy(duration: 0.35)) { tab = t } } }
+    private func item(_ t: RootView.Tab, _ n: String, _ icon: String) -> some View {
+        Button { go(t) } label: {
+            label(n, tab == t) { Image(systemName: icon).font(.system(size: 20, weight: .medium)) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { if tab == t { Capsule().fill(C.pill).matchedGeometryEffect(id: "pill", in: ns) } }
+        }
+        .buttonStyle(Press()).foregroundStyle(tab == t ? .white : C.grey).accessibilityAddTraits(tab == t ? .isSelected : [])
+    }
+    private func label(_ n: String, _ on: Bool, @ViewBuilder _ icon: () -> some View) -> some View {
+        VStack(spacing: 2) { icon().frame(height: 24); Text(n).font(.g(12, .medium)) }
+    }
+}
+
+struct AskGlyph: View {
+    /// The same nine dots for the system's tab bar, which wants an image.
+    @MainActor static let image: UIImage = {
+        let r = ImageRenderer(content: AskGlyph()); r.scale = 3
+        return (r.uiImage ?? UIImage()).withRenderingMode(.alwaysTemplate)
+    }()
+    var body: some View {
+        Canvas { c, _ in
+            for y in 0..<3 { for x in 0..<3 {
+                let r: CGFloat = x == 1 && y == 1 ? 2.7 : (x + y) % 2 == 1 ? 1.7 : 1
+                c.fill(Path(ellipseIn: CGRect(x: 5 + CGFloat(x) * 7 - r, y: 5 + CGFloat(y) * 7 - r, width: 2 * r, height: 2 * r)), with: .color(.white))
+            } }
+        }
+        .frame(width: 24, height: 24)
+    }
+}
+
+#if DEBUG
+/// Simulator only: `--restore <file>`, `--backup <file>`, `--open history,day:3,recovery:3`, `--sheet recovery:3`, `--scroll 400`, `--tab sleep`.
+enum Debug {
+    private static func arg(_ k: String) -> String? {
+        let a = CommandLine.arguments; return a.firstIndex(of: k).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
+    }
+    static var training: [Route] { arg("--workout") == "all" ? [.workouts] : [] }
+    static var workout: Int? { arg("--workout").flatMap { Int($0) } }
+    /// `--live Running:12` starts a workout with twelve made-up minutes behind it. `--live choose` opens the list.
+    @MainActor static func live(_ model: AppModel, _ session: Session) {
+        guard let a = arg("--live")?.split(separator: ":") else { return }
+        if a[0] == "choose" { session.choosing = true; return }
+        let n = Int(Date().timeIntervalSince1970), m = a.count > 1 ? (Int(a[1]) ?? 0) * 60 : 0
+        func bpm(_ t: Int) -> Int { let x = Double(t); return Int(96 + 62 * min(1, x / 420) + 12 * sin(x / 70) + 2 * sin(x / 5)) }
+        if model.activeWorkout == nil { model.startWorkout(sport: String(a[0])) }
+        if m > 0 {
+            var w = AppModel.ActiveWorkout(start: Date(timeIntervalSince1970: Double(n - m)), sport: String(a[0]))
+            w.samples = (0..<m).map { .init(ts: n - m + $0, bpm: bpm($0)) }; w.peakHr = w.samples.map(\.bpm).max() ?? 0
+            model.activeWorkout = w
+            let hr = w.samples
+            Task { try? await model.repo.storeHandle()?.insert(Streams(hr: hr, rr: [], events: [], battery: []), deviceId: model.repo.deviceId) }
+        }
+        session.live = a.count < 3
+        if a.last == "done" { session.live = true; Task { try? await Task.sleep(for: .seconds(4)); session.finish(model) } }
+        Task { var t = m; while model.activeWorkout != nil { model.live.heartRate = bpm(t); t += 1; try? await Task.sleep(for: .seconds(1)) } }
+    }
+    @MainActor static func bring(_ model: AppModel) async {
+        guard let a = arg("--bring")?.split(separator: ":", maxSplits: 1), a.count == 2, let s = ImportSource(rawValue: String(a[0])) else { return }
+        await Importer.shared.start(s, URL(fileURLWithPath: String(a[1])), model)
+        print("BRING", Importer.shared.done as Any)
+    }
+    @MainActor static func scrollAll(_ y: CGFloat) {
+        func walk(_ v: UIView) { if let s = v as? UIScrollView { s.setContentOffset(CGPoint(x: 0, y: y - s.adjustedContentInset.top), animated: true) }; v.subviews.forEach(walk) }
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).forEach(walk)
+    }
+    static func beforeLaunch() {
+        if let f = arg("--restore") { print("RESTORE", DataBackup.restore(from: URL(fileURLWithPath: f))) }
+        if let f = arg("--backup") {
+            Task { try? await Task.sleep(for: .seconds(8)); print("BACKUP", await DataBackup.writeBackup(checkpoint: { true }, to: URL(fileURLWithPath: f))) }
+        }
+    }
+    @MainActor static func sheet(_ store: DayStore) -> How? {
+        guard let a = arg("--sheet")?.split(separator: ":"), a.count == 2, let d = store.day(Int(a[1]) ?? 0) else { return nil }
+        return a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : .first(2)
+    }
+    static var scroll: CGFloat { CGFloat(Double(arg("--scroll") ?? "") ?? 0) }
+    static var tab: RootView.Tab { RootView.Tab(rawValue: arg("--tab") ?? "") ?? .today }
+    static var path: [Route] {
+        (arg("--open") ?? "").split(separator: ",").compactMap { s in
+            let p = s.split(separator: ":"), n = p.count > 1 ? Int(p[1]) ?? 0 : 0
+            switch p[0] {
+            case "history": return .history
+            case "day": return .day(n)
+            case "recovery": return .recovery(n)
+            case "sleep": return .sleep(n)
+            case "settings": return .settings
+            case "strap": return .strap
+            case "connect": return .connect
+            case "profile": return .profile
+            case "bring": return .bring
+            case "ai": return .ai
+            case "server": return .server
+            case "signal": return Signal(rawValue: p.count > 1 ? String(p[1]) : "").map { .signal($0) }
+            default: return nil
+            }
+        }
+    }
+}
+#endif

@@ -1,0 +1,190 @@
+import SwiftUI
+import WhoopStore
+
+/// Heart rate as one calm line, in the colour of its zone.
+struct HeartLine {
+    let resting: Double, highest: Double, low: Double, high: Double
+
+    /// Where zone `i` starts, 1 to 5.
+    func edge(_ i: Int) -> Double { resting + (highest - resting) * Double(40 + i * 10) / 100 }
+    func zone(_ bpm: Double) -> Int { (1...5).last { bpm >= edge($0) } ?? 0 }
+    func y(_ v: Double, _ h: CGFloat) -> CGFloat { h - CGFloat((min(high, max(low, v)) - low) / (high - low)) * h }
+
+    private func gradient(_ h: CGFloat) -> GraphicsContext.Shading {
+        var s: [Gradient.Stop] = []
+        func at(_ v: Double, _ c: Color) { s.append(.init(color: c, location: min(1, max(0, y(v, h) / h)))) }
+        at(high, C.zones[5])
+        for i in (1...5).reversed() { at(edge(i) + 2, C.zones[i]); at(edge(i) - 2, C.zones[i - 1]) }
+        at(low, C.zones[0])
+        return .linearGradient(Gradient(stops: s), startPoint: .zero, endPoint: CGPoint(x: 0, y: h))
+    }
+
+    func draw(_ c: GraphicsContext, _ p: [CGPoint], _ h: CGFloat) {
+        guard p.count > 1 else { return }
+        var l = Path(); l.move(to: p[0])
+        for i in 1..<p.count - 1 { l.addQuadCurve(to: CGPoint(x: (p[i].x + p[i + 1].x) / 2, y: (p[i].y + p[i + 1].y) / 2), control: p[i]) }
+        l.addLine(to: p[p.count - 1])
+        var f = l; f.addLine(to: CGPoint(x: p[p.count - 1].x, y: h)); f.addLine(to: CGPoint(x: p[0].x, y: h)); f.closeSubpath()
+        var g = c; g.opacity = 0.2; g.fill(f, with: gradient(h))
+        c.fill(f, with: .linearGradient(Gradient(colors: [.clear, .black]), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+        c.stroke(l, with: gradient(h), style: .init(lineWidth: 3, lineCap: .round, lineJoin: .round))
+    }
+
+    /// Two lines to read the height by: where Steady and Very hard begin.
+    func rules(_ c: GraphicsContext, _ s: CGSize) {
+        for i in [2, 4] {
+            let v = y(edge(i), s.height)
+            c.fill(Path(CGRect(x: 0, y: v, width: s.width - 34, height: 1)), with: .color(C.line))
+            c.draw(Text("\(Int(edge(i).rounded(.up)))").font(.fixed(13, .medium)).foregroundColor(C.grey), at: CGPoint(x: s.width, y: v), anchor: .trailing)
+        }
+    }
+}
+
+struct Three: View {
+    let items: [(String, String)]
+    init(_ i: [(String, String)]) { items = i }
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(items.indices, id: \.self) { i in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tight: items[i].0, -0.7).font(.g(28, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
+                    Text(items[i].1).font(.g(15)).foregroundStyle(C.grey)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+    /// 3.42 km
+    static func km(_ m: Double) -> String { String(format: m < 99_950 ? "%.2f" : "%.0f", m / 1000) }
+    static func pace(_ s: Double?) -> String { s.map { $0 < 3600 ? "\(Int($0) / 60):" + String(format: "%02d", Int($0) % 60) : "–" } ?? "–" }
+}
+
+struct WorkoutView: View {
+    @State var w: Workout
+    @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var live: LiveState
+    @Environment(\.dismiss) private var dismiss
+    @State private var x: WorkoutDetail?
+    @State private var sheet: How?
+    @State private var renaming = false
+    @State private var deleting = false
+
+    private var mine: Bool { let k = WorkoutSource.classify(w.row.source); return k == .manual || k == .detected }
+
+    var body: some View {
+        Page { BackHeader("Back") } content: {
+            let r = w.row
+            Headline(value: r.strain.map { String(Int($0.rounded())) } ?? "–", name: "Strain",
+                     line: "\(w.name), \(w.when.lowercasedDay), \(Fmt.clock(r.startTs)) to \(Fmt.clock(r.endTs))",
+                     info: r.strain != nil && x?.zones.count == 6 ? { if let x { sheet = .workout(w, x) } } : nil)
+            if let x {
+                if x.line.count > 2 { WorkoutChart(x: x, from: r.startTs, to: r.endTs).padding(.top, 26) }
+                Three([(r.avgHr.map(String.init) ?? "–", "Average bpm"), (r.maxHr.map(String.init) ?? "–", "Highest"), w.minutes < 60 ? (String(Int(w.minutes.rounded())), "Minutes") : (Fmt.hm(w.minutes), "Hours")]).padding(.top, 28)
+                if let m = r.distanceM, m >= 50 {
+                    let onFoot = WorkoutCatalog.isOnFoot(r.sport), km = m / 1000
+                    Three([(Three.km(m), "Kilometres"),
+                           onFoot ? (Three.pace(w.minutes * 60 / km), "Per kilometre") : (String(format: "%.1f", km / (w.minutes / 60)), "Km per hour"),
+                           (r.energyKcal.map { String(Int($0.rounded())) } ?? "–", "Calories")]).padding(.top, 20)
+                } else if let k = r.energyKcal {
+                    Three([(String(Int(k.rounded())), "Calories")]).padding(.top, 20)
+                }
+                if x.route.count > 1 { Section2("Route"); RouteShape(p: x.route) }
+                if x.zones.dropFirst().reduce(0, +) >= 0.5 { Section2("Time in each zone"); ZoneBars(zones: x.zones) }
+                if let d = x.drop, d.end > d.after {
+                    Section2("After you stopped")
+                    Row("Your heart rate fell by \(d.end - d.after)", "In the first minute, from \(d.end) to \(d.after) bpm. The faster, the fitter.", first: true)
+                }
+            }
+            if mine {
+                Section2("Edit")
+                Row("Change the sport", first: true) { renaming = true }
+                Row("Delete this workout") { deleting = true }
+            }
+        }
+        .task(id: w) { x = await store.workoutDetail(w) }
+        // Right after a workout, the strap may still hold some of it.
+        .onChange(of: live.lastSyncedAt) { Task { x = await store.workoutDetail(w) } }
+        .formulaSheet($sheet)
+        .sheet(isPresented: $renaming) { Sheet { SportPicker(title: "Change the sport") { change($0) } } }
+        .alert("Delete this workout?", isPresented: $deleting) {
+            Button("Delete", role: .destructive) { Task { await model.repo.deleteWorkout(w.row); dismiss(); await store.workoutsChanged() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Your heart rate and the day’s strain stay.") }
+    }
+
+    private func change(_ sport: String) {
+        renaming = false
+        let o = w.row
+        guard sport != o.sport else { return }
+        let n = WorkoutRow(startTs: o.startTs, endTs: o.endTs, sport: sport, source: "manual", durationS: o.durationS, energyKcal: o.energyKcal, avgHr: o.avgHr,
+                           maxHr: o.maxHr, strain: o.strain, distanceM: o.distanceM, zonesJSON: o.zonesJSON, notes: o.notes, steps: o.steps)
+        Task { await model.repo.saveManualWorkout(n, replacing: o); w = Workout(row: n); await store.workoutsChanged() }
+    }
+}
+
+private struct WorkoutChart: View {
+    let x: WorkoutDetail, from: Int, to: Int
+    @State private var at: Int?
+    @State private var shown: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var calm
+
+    var body: some View {
+        let bpm = x.line.map(\.bpm)
+        let h = HeartLine(resting: x.resting, highest: x.highest, low: min(x.resting + 15, bpm.min()! - 4), high: max(bpm.max()! + 6, x.resting + (x.highest - x.resting) * 0.84))
+        VStack(alignment: .leading, spacing: 0) {
+        Text(read(h)).font(.g(17)).monospacedDigit().foregroundStyle(C.sub).frame(minHeight: 24, alignment: .leading)
+        GeometryReader { g in
+            let s = CGSize(width: g.size.width, height: g.size.height), wide = s.width - 38
+            let pts = x.line.map { CGPoint(x: CGFloat($0.ts - from) / CGFloat(max(1, to - from)) * wide, y: h.y($0.bpm, s.height)) }
+            Canvas { c, s in h.rules(c, s) }
+            Canvas { c, s in h.draw(c, pts, s.height) }
+                .mask(alignment: .leading) { Rectangle().frame(width: shown * (s.width + 8)).padding(.vertical, -8).offset(x: -4) }
+            if let at {
+                Rectangle().fill(C.faint).frame(width: 1, height: s.height + 10).position(x: pts[at].x, y: s.height / 2 - 5)
+                Circle().fill(.white).frame(width: 12, height: 12).position(pts[at])
+            }
+            Scrub { f in
+                let n = f.flatMap { f in pts.indices.min { abs(pts[$0].x - f * s.width) < abs(pts[$1].x - f * s.width) } }
+                if n != at { if n != nil { Haptic.tick() }; at = n }
+            }
+        }
+        .frame(height: 190).padding(.top, 14).accessibilityElement().accessibilityLabel("Heart rate during the workout. \(String(read(h).characters))")
+        HStack { Text(Fmt.clock(from)); Spacer(); Text(Fmt.clock((from + to) / 2)); Spacer(); Text(Fmt.clock(to)) }
+            .font(.g(13)).foregroundStyle(C.grey).monospacedDigit().padding(.trailing, 38).padding(.top, 12)
+            .onAppear { if calm { shown = 1 } else { withAnimation(.easeOut(duration: 0.8)) { shown = 1 } } }
+        }
+    }
+    private func read(_ h: HeartLine) -> AttributedString {
+        guard let at else { return AttributedString("Heart rate, in the colour of its zone") }
+        let p = x.line[at]
+        var a = AttributedString(Fmt.clock(p.ts)); a.foregroundColor = .white; a.font = .g(17, .medium)
+        var z = AttributedString("  \(Say.zones[h.zone(p.bpm)])"); z.foregroundColor = C.zones[h.zone(p.bpm)]
+        return a + z + AttributedString("  \(Int(p.bpm.rounded())) bpm")
+    }
+}
+
+/// The shape of the way you went. No map, so nothing about it leaves the phone.
+private struct RouteShape: View {
+    let p: [RouteMath.LatLng]
+    var body: some View {
+        Canvas { c, s in
+            let k = cos((p[0].lat) * .pi / 180), xs = p.map { $0.lon * k }, ys = p.map { -$0.lat }
+            let x0 = xs.min()!, x1 = xs.max()!, y0 = ys.min()!, y1 = ys.max()!
+            let f = min((s.width - 24) / max(1e-9, x1 - x0), (s.height - 24) / max(1e-9, y1 - y0))
+            let mx = (x0 + x1) / 2, my = (y0 + y1) / 2, cx: Double = s.width / 2, cy: Double = s.height / 2
+            let q: [CGPoint] = xs.indices.map { i in
+                let px: Double = cx + (xs[i] - mx) * f, py: Double = cy + (ys[i] - my) * f
+                return CGPoint(x: px, y: py)
+            }
+            var l = Path(); l.addLines(q)
+            c.stroke(l, with: .color(C.recovered), style: .init(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            func dot(_ a: CGPoint, _ col: Color) { c.fill(Path(ellipseIn: CGRect(x: a.x - 6, y: a.y - 6, width: 12, height: 12)), with: .color(col)) }
+            dot(q[0], C.ok); dot(q[q.count - 1], C.amber)
+        }
+        .frame(height: 220).accessibilityLabel("Drawing of your route")
+        HStack(spacing: 18) { key(C.ok, "Start"); key(C.amber, "Finish") }.font(.g(13)).foregroundStyle(C.grey).padding(.top, 8)
+    }
+    private func key(_ c: Color, _ t: String) -> some View { HStack(spacing: 6) { Circle().fill(c).frame(width: 8, height: 8); Text(t) } }
+}

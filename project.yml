@@ -1,0 +1,88 @@
+name: Noop
+options:
+  deploymentTarget: {iOS: "17.0"}
+  createIntermediateGroups: true
+  developmentLanguage: en
+configFiles: {Debug: Config/App.xcconfig, Release: Config/App.xcconfig}
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+packages:
+  WhoopProtocol: {path: Engine/Packages/WhoopProtocol}
+  WhoopStore: {path: Engine/Packages/WhoopStore}
+  StrandAnalytics: {path: Engine/Packages/StrandAnalytics}
+  StrandImport: {path: Engine/Packages/StrandImport}
+  StrandDesign: {path: Engine/Packages/StrandDesign}
+  OuraProtocol: {path: Engine/Packages/OuraProtocol}
+  PolarProtocol: {path: Engine/Packages/PolarProtocol}
+  ZIPFoundation: {url: "https://github.com/weichsel/ZIPFoundation.git", exactVersion: 0.9.20}
+targets:
+  Noop:
+    type: application
+    platform: iOS
+    sources: [App, Engine/Extracted, Engine/Strand, Engine/StrandiOS, Engine/StrandiOSShared]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Noop+
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AppGroupIdentifier: $(APP_GROUP_ID)
+        LSApplicationCategoryType: public.app-category.healthcare-fitness
+        UILaunchScreen: {UIColorName: Launch}
+        UIUserInterfaceStyle: Dark
+        UIAppFonts: [Anton-Regular.ttf, Geist-Light.ttf, Geist-Regular.ttf, Geist-Medium.ttf, Geist-SemiBold.ttf]
+        NSSupportsLiveActivities: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [bluetooth-central, location, fetch, processing]
+        BGTaskSchedulerPermittedIdentifiers:
+          - $(PRODUCT_BUNDLE_IDENTIFIER).debugexport
+          - $(PRODUCT_BUNDLE_IDENTIFIER).coachbrief
+          - $(PRODUCT_BUNDLE_IDENTIFIER).healthwriteback
+          - $(PRODUCT_BUNDLE_IDENTIFIER).rescore
+          - $(PRODUCT_BUNDLE_IDENTIFIER).stalebattery
+        NSBluetoothAlwaysUsageDescription: Noop+ connects to your strap over Bluetooth to read heart rate, sleep and battery.
+        NSLocationWhenInUseUsageDescription: Noop+ records your route during outdoor workouts. It stays on this iPhone.
+        NSHealthShareUsageDescription: Noop+ reads workouts, steps and weight from Apple Health.
+        NSHealthUpdateUsageDescription: Noop+ saves your strap's readings to Apple Health, only if you allow it.
+        NSMotionUsageDescription: Noop+ counts steps during a walk or run.
+        NSAppTransportSecurity: {NSAllowsLocalNetworking: true}
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    entitlements:
+      path: App/Noop.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.background-delivery: true
+        # The app group comes back with the widgets, which are all that use it.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID)
+        PRODUCT_NAME: Noop
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: $(SIGN_STYLE)
+        CODE_SIGN_IDENTITY: Apple Development
+        PROVISIONING_PROFILE_SPECIFIER: $(SIGN_PROFILE)
+    dependencies:
+      - {package: WhoopProtocol}
+      - {package: WhoopStore}
+      - {package: StrandAnalytics}
+      - {package: StrandImport}
+      - {package: StrandDesign}
+      - {package: OuraProtocol}
+      - {package: PolarProtocol}
+      - {package: ZIPFoundation}
+  NoopUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID).uitests, GENERATE_INFOPLIST_FILE: YES}}
+    dependencies: [{target: Noop}]
+schemes:
+  Noop:
+    build: {targets: {Noop: all, NoopUITests: [test]}}
+    test: {targets: [NoopUITests]}
