@@ -1,7 +1,7 @@
 import SwiftUI
 import WhoopStore
 
-enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workout(Workout), signal(Signal), ai, server }
+enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workout(Workout), signal(Signal), ai, server, health, journal }
 
 /// The home page, and the same page for any past day.
 struct DayView: View {
@@ -146,6 +146,7 @@ private struct DayContent: View {
         }
         if d.offset == 0 { plan; RightNow(d: d, openBody: openBody) }
         DayChart(d: d, path: $path)
+        if d.offset == 0, store.oldest > 0 { JournalChips(d: d) { path.append(.journal) } }
     }
 
     // MARK: The three scores

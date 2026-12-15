@@ -156,7 +156,7 @@ struct ImportView: View {
     }
 }
 
-private struct ImportSteps: View {
+struct ImportSteps: View {
     let s: ImportSource
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var importer = Importer.shared

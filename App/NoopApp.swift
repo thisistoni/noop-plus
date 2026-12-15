@@ -9,6 +9,7 @@ struct NoopApp: App {
     @StateObject private var session = Session()
     @StateObject private var ai = AISettings()
     @StateObject private var chat = Chat()
+    @StateObject private var health: HealthKitBridge
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -22,6 +23,15 @@ struct NoopApp: App {
         let model = AppModel()
         _model = StateObject(wrappedValue: model)
         _store = StateObject(wrappedValue: DayStore(model: model))
+        let health = HealthKitBridge(repo: model.repo, appleDeviceId: model.appleDeviceId, noopDeviceId: model.deviceId)
+        _health = StateObject(wrappedValue: health)
+        HealthWritebackBackgroundScheduler.register { [weak health] in
+            guard let health else { return false }
+            let ok = await health.writeBackAfterNewData()
+            if health.auth != .authorized { HealthWritebackBackgroundScheduler.cancel() }
+            return ok
+        }
+        model.healthWriteBack = { [weak health] in _ = await health?.writeBackAfterNewData() }
         SyncKeepAwake.shared.attach(to: model.live)
         RescoreBackgroundScheduler.register(perform: { [weak model] in await model?.runDeferredRescoreIfOwed() }, onExpire: {})
         StaleBatteryBackgroundScheduler.register(perform: { [weak model] in await model?.checkStrapNotSeen() })
@@ -33,7 +43,7 @@ struct NoopApp: App {
             RootView()
                 .environmentObject(model).environmentObject(model.ble).environmentObject(model.live)
                 .environmentObject(model.repo).environmentObject(model.profile).environmentObject(store).environmentObject(session)
-                .environmentObject(ai).environmentObject(chat)
+                .environmentObject(ai).environmentObject(chat).environmentObject(health)
                 .preferredColorScheme(.dark)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
@@ -42,8 +52,10 @@ struct NoopApp: App {
                 model.applySmartAlarm()
                 model.ble.requestSync(.foreground)
                 Task { await model.runDeferredRescoreIfOwed() }
-            } else if p == .background, RescoreBackgroundScheduler.isRescoreOwed {
-                RescoreBackgroundScheduler.schedule()
+                Task { await HealthLink.resume(health, model) }
+            } else if p == .background {
+                HealthWritebackBackgroundScheduler.updateSchedule(isAuthorized: health.auth == .authorized)
+                if RescoreBackgroundScheduler.isRescoreOwed { RescoreBackgroundScheduler.schedule() }
             }
         }
     }
@@ -63,8 +75,12 @@ struct RootView: View {
     @State private var sheet: How?
     #endif
 
+    @State private var welcome = false
+
     var body: some View {
         bar
+        .fullScreenCover(isPresented: $welcome) { Onboarding(step: welcomeStep) { welcome = false } }
+        .onChange(of: store.loaded, initial: true) { if Onboarding.needed(store) { welcome = true } }
         .sheet(isPresented: $session.choosing, onDismiss: { if model.activeWorkout != nil { session.live = true } }) { Sheet { StartSheet() } }
         .fullScreenCover(isPresented: $session.live, onDismiss: finished) { LiveView() }
         .alert("Not saved", isPresented: Binding(get: { session.note != nil }, set: { if !$0 { session.note = nil } })) { Button("OK") {} } message: { Text(session.note ?? "") }
@@ -76,12 +92,21 @@ struct RootView: View {
             sheet = Debug.sheet(store)
             if let n = Debug.workout, store.workouts.indices.contains(n) { training = [.workout(store.workouts[n])] }
             await Debug.bring(model)
+            if Debug.onboard != nil { welcome = true }
             if CommandLine.arguments.contains("--delete-newest"), let w = store.workouts.first {
                 await model.repo.deleteWorkout(w.row); await store.workoutsChanged()
             }
             if Debug.scroll > 0 { Debug.scrollAll(Debug.scroll) }
         }
         .formulaSheet($sheet)
+        #endif
+    }
+
+    private var welcomeStep: Int {
+        #if DEBUG
+        return Debug.onboard ?? 0
+        #else
+        return 0
         #endif
     }
 
@@ -150,6 +175,8 @@ struct RootView: View {
         case .signal(let s): SignalView(s: s, back: tab == .body ? "Body" : "Back")
         case .ai: AIView()
         case .server: Soon("Server", "")
+        case .health: HealthView()
+        case .journal: JournalView()
         }
     }
     /// A finished workout opens right away, in Training.
@@ -270,6 +297,7 @@ enum Debug {
         guard let a = arg("--sheet")?.split(separator: ":"), a.count == 2, let d = store.day(Int(a[1]) ?? 0) else { return nil }
         return a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : .first(2)
     }
+    static var onboard: Int? { arg("--onboard").flatMap { Int($0) } }
     static var scroll: CGFloat { CGFloat(Double(arg("--scroll") ?? "") ?? 0) }
     static var tab: RootView.Tab { RootView.Tab(rawValue: arg("--tab") ?? "") ?? .today }
     static var path: [Route] {
@@ -286,6 +314,8 @@ enum Debug {
             case "profile": return .profile
             case "bring": return .bring
             case "ai": return .ai
+            case "health": return .health
+            case "journal": return .journal
             case "server": return .server
             case "signal": return Signal(rawValue: p.count > 1 ? String(p[1]) : "").map { .signal($0) }
             default: return nil

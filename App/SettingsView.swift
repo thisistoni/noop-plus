@@ -8,6 +8,8 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var live: LiveState
     @EnvironmentObject private var profile: ProfileStore
+    @EnvironmentObject private var ai: AISettings
+    @EnvironmentObject private var health: HealthKitBridge
     @EnvironmentObject private var store: DayStore
     @State private var busy: String?
     @State private var alert: Note?
@@ -21,8 +23,10 @@ struct SettingsView: View {
             Row("Strap", live.connected ? "\(live.advertisingName ?? "WHOOP"), connected" : "Not connected",
                 value: (live.batteryPct ?? store.savedBattery).map { "\(Int($0.rounded()))%" } ?? "") { path.append(.strap) }
             Row("Profile", "\(profile.age) years, \(Int(profile.heightCm)) cm, \(Int(profile.weightKg)) kg") { path.append(.profile) }
+            Row("AI for Ask", ai.ready ? "\(ai.brain.name), \(ai.model?.name ?? "")" : "Not connected") { path.append(.ai) }
             Section2("Your data")
             Row("Bring your history", "From WHOOP, Apple Health, Oura, Fitbit, Garmin", first: true) { path.append(.bring) }
+            Row("Apple Health", health.auth == .authorized ? "Connected" : "Not connected") { path.append(.health) }
             Row("Import a Noop backup", busy ?? "A .noopbak file, from this or the original Noop") {
                 if store.oldest > 0 || store.today?.isEmpty == false { confirmImport = true } else { run { await DataBackup.runImport() } }
             }
@@ -64,10 +68,18 @@ struct SettingsView: View {
 }
 
 struct ProfileView: View {
-    @EnvironmentObject private var p: ProfileStore
     var body: some View {
         Page { BackHeader("Settings") } content: {
             PageTitle("Profile", "Sets your heart rate zones, and with them your strain.").padding(.bottom, 14)
+            ProfileFields()
+        }
+    }
+}
+
+struct ProfileFields: View {
+    @EnvironmentObject private var p: ProfileStore
+    var body: some View {
+        VStack(spacing: 0) {
             Row(title: "Date of birth") {
                 DatePicker("", selection: $p.dateOfBirth, in: ProfileStore.dateOfBirthRange, displayedComponents: .date).labelsHidden().tint(C.blue)
             }
@@ -215,12 +227,7 @@ struct ConnectView: View {
         }
     }
     private func connect(_ s: (uuid: String, name: String, rssi: Int)) {
-        model.stopWhoopScan()
-        UserDefaults.standard.set(true, forKey: "noop.strapChosen")
-        let m = kind == .whoop4 ? "4.0" : "5.0 MG", now = Int(Date().timeIntervalSince1970)
-        model.registerDevice(PairedDevice(id: "whoop-\(s.uuid)", brand: "WHOOP", model: m, nickname: s.name, peripheralId: s.uuid, sourceKind: .liveBLE,
-                                          capabilities: WhoopLiveCapabilities.metrics(forModel: m), status: .paired, addedAt: now, lastSeenAt: now), makeActive: true)
-        model.scan(model: kind)
+        StrapLink.connect(model, s, kind)
         path.removeLast()
     }
 }
