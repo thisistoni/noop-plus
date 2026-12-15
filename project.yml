@@ -49,6 +49,7 @@ targets:
         NSHealthShareUsageDescription: Noop+ reads workouts, steps and weight from Apple Health.
         NSHealthUpdateUsageDescription: Noop+ saves your strap's readings to Apple Health, only if you allow it.
         NSMotionUsageDescription: Noop+ counts steps during a walk or run.
+        NSLocalNetworkUsageDescription: Noop+ talks to your own server if it runs in your home network.
         NSAppTransportSecurity: {NSAllowsLocalNetworking: true}
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

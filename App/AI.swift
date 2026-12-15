@@ -124,8 +124,8 @@ enum Wire {
         }
     }
 
-    /// "192.168.1.5:11434" becomes "http://192.168.1.5:11434/v1". Plain http never leaves the local network.
-    static func base(_ s: String) throws -> String {
+    /// "192.168.1.5:11434" becomes "http://192.168.1.5:11434". Plain http never leaves the local network.
+    static func address(_ s: String, like example: String) throws -> URLComponents {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         while t.hasSuffix("/") { t.removeLast() }
         guard !t.isEmpty else { throw AIError("Enter the address of your server first.") }
@@ -133,12 +133,16 @@ enum Wire {
             let h = URLComponents(string: "http://" + t)?.host ?? ""
             t = (AIProvider.isPrivateLANOrLoopback(h) ? "http://" : "https://") + t
         }
-        guard var c = URLComponents(string: t), let h = c.host, !h.isEmpty, c.scheme == "http" || c.scheme == "https" else {
-            throw AIError("That address isn’t valid. It looks like http://192.168.1.5:11434.")
+        guard let c = URLComponents(string: t), let h = c.host, !h.isEmpty, c.scheme == "http" || c.scheme == "https" else {
+            throw AIError("That address isn’t valid. It looks like \(example).")
         }
         if c.scheme == "http", !AIProvider.isPrivateLANOrLoopback(h) { throw AIError("Use https for a server outside of your own network.") }
+        return c
+    }
+    static func base(_ s: String) throws -> String {
+        var c = try address(s, like: "http://192.168.1.5:11434")
         if c.path.isEmpty { c.path = "/v1" }
-        return c.string ?? t
+        return c.string ?? s
     }
 
     private static func request(_ b: Brain, _ url: String, key: String, body: [String: Any]? = nil) throws -> URLRequest {

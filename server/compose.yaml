@@ -1,0 +1,10 @@
+services:
+  noop-plus:
+    build: https://github.com/thisistoni/noop-plus.git#main:server
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    volumes: ["noop-plus:/data"]
+    # environment:
+    #   PUBLIC_URL: https://noop.example.com   # only if the address isn't recognised on its own
+volumes:
+  noop-plus:

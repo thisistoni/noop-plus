@@ -45,6 +45,8 @@
 	<string>Noop+ reads workouts, steps and weight from Apple Health.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Noop+ saves your strap's readings to Apple Health, only if you allow it.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Noop+ talks to your own server if it runs in your home network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Noop+ records your route during outdoor workouts. It stays on this iPhone.</string>
 	<key>NSMotionUsageDescription</key>

@@ -10,6 +10,7 @@ struct NoopApp: App {
     @StateObject private var ai = AISettings()
     @StateObject private var chat = Chat()
     @StateObject private var health: HealthKitBridge
+    @StateObject private var server: ServerLink
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -22,7 +23,9 @@ struct NoopApp: App {
         UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
         let model = AppModel()
         _model = StateObject(wrappedValue: model)
-        _store = StateObject(wrappedValue: DayStore(model: model))
+        let store = DayStore(model: model)
+        _store = StateObject(wrappedValue: store)
+        _server = StateObject(wrappedValue: ServerLink(store: store, model: model))
         let health = HealthKitBridge(repo: model.repo, appleDeviceId: model.appleDeviceId, noopDeviceId: model.deviceId)
         _health = StateObject(wrappedValue: health)
         HealthWritebackBackgroundScheduler.register { [weak health] in
@@ -43,16 +46,18 @@ struct NoopApp: App {
             RootView()
                 .environmentObject(model).environmentObject(model.ble).environmentObject(model.live)
                 .environmentObject(model.repo).environmentObject(model.profile).environmentObject(store).environmentObject(session)
-                .environmentObject(ai).environmentObject(chat).environmentObject(health)
+                .environmentObject(ai).environmentObject(chat).environmentObject(health).environmentObject(server)
                 .preferredColorScheme(.dark)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
+        .onChange(of: store.version) { server.soon() }
         .onChange(of: phase, initial: true) { _, p in
             if p == .active {
                 model.applySmartAlarm()
                 model.ble.requestSync(.foreground)
                 Task { await model.runDeferredRescoreIfOwed() }
                 Task { await HealthLink.resume(health, model) }
+                server.soon()
             } else if p == .background {
                 HealthWritebackBackgroundScheduler.updateSchedule(isAuthorized: health.auth == .authorized)
                 if RescoreBackgroundScheduler.isRescoreOwed { RescoreBackgroundScheduler.schedule() }
@@ -72,6 +77,7 @@ struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: Session
     #if DEBUG
+    @EnvironmentObject private var server: ServerLink
     @State private var sheet: How?
     #endif
 
@@ -92,6 +98,12 @@ struct RootView: View {
             sheet = Debug.sheet(store)
             if let n = Debug.workout, store.workouts.indices.contains(n) { training = [.workout(store.workouts[n])] }
             await Debug.bring(model)
+            if let l = Debug.link { await server.link(l.0, code: l.1) }
+            if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
+            if CommandLine.arguments.contains("--from-server") {
+                await server.refresh()
+                if let b = server.remote?.backups.first { print("FROM SERVER", await server.restore(b), server.problem ?? "") }
+            }
             if Debug.onboard != nil { welcome = true }
             if CommandLine.arguments.contains("--delete-newest"), let w = store.workouts.first {
                 await model.repo.deleteWorkout(w.row); await store.workoutsChanged()
@@ -174,7 +186,7 @@ struct RootView: View {
         case .workout(let w): WorkoutView(w: w)
         case .signal(let s): SignalView(s: s, back: tab == .body ? "Body" : "Back")
         case .ai: AIView()
-        case .server: Soon("Server", "")
+        case .server: ServerView()
         case .health: HealthView()
         case .journal: JournalView()
         }
@@ -195,12 +207,6 @@ struct RootView: View {
     private func page(_ t: Tab, @ViewBuilder _ v: () -> some View) -> some View {
         v().opacity(tab == t ? 1 : 0).allowsHitTesting(tab == t).accessibilityHidden(tab != t).animation(.easeInOut(duration: 0.22), value: tab)
     }
-}
-
-private struct Soon: View {
-    let t: String, sub: String
-    init(_ t: String, _ sub: String) { self.t = t; self.sub = sub }
-    var body: some View { Page { HStack { Text(t).font(.g(17, .semi)); Spacer() } } content: { PageTitle("Not here yet.", sub) } }
 }
 
 private struct TabBar: View {
@@ -253,6 +259,7 @@ struct AskGlyph: View {
 }
 
 #if DEBUG
+private extension Array where Element == String { var pair: (String, String)? { count == 2 ? (self[0], self[1]) : nil } }
 /// Simulator only: `--restore <file>`, `--backup <file>`, `--open history,day:3,recovery:3`, `--sheet recovery:3`, `--scroll 400`, `--tab sleep`.
 enum Debug {
     private static func arg(_ k: String) -> String? {
@@ -278,6 +285,22 @@ enum Debug {
         if a.last == "done" { session.live = true; Task { try? await Task.sleep(for: .seconds(4)); session.finish(model) } }
         Task { var t = m; while model.activeWorkout != nil { model.live.heartRate = bpm(t); t += 1; try? await Task.sleep(for: .seconds(1)) } }
     }
+    /// `--demo-heart` gives the last three days of the demo a made-up heart rate, so the day charts have something to show.
+    @MainActor static func heart(_ model: AppModel, _ store: DayStore) async {
+        let now = Int(Date().timeIntervalSince1970), from = now - 3 * 86_400
+        var hr: [HRSample] = []
+        for t in stride(from: from, to: now, by: 20) {
+            let x = Double(t), h = Calendar.current.component(.hour, from: Date(timeIntervalSince1970: x))
+            let asleep = store.days.prefix(4).contains { $0.night.map { t >= $0.start && t <= $0.end } ?? false }
+            var v = asleep ? 54 + 4 * sin(x / 5400) : 74 + 9 * sin(x / 2900) + 5 * sin(x / 611) + (h >= 12 && h < 14 ? 8 : 0)
+            if let w = store.workouts.prefix(20).first(where: { t >= $0.row.startTs && t <= $0.row.endTs }) {
+                let p = Double(t - w.row.startTs); v = 92 + 52 * min(1, p / 500) + 13 * sin(p / 190)
+            }
+            hr.append(HRSample(ts: t, bpm: Int(v + 2.5 * sin(x / 37))))
+        }
+        _ = try? await model.repo.storeHandle()?.insert(Streams(hr: hr, rr: [], events: [], battery: []), deviceId: model.repo.deviceId)
+        await model.repo.refresh()
+    }
     @MainActor static func bring(_ model: AppModel) async {
         guard let a = arg("--bring")?.split(separator: ":", maxSplits: 1), a.count == 2, let s = ImportSource(rawValue: String(a[0])) else { return }
         await Importer.shared.start(s, URL(fileURLWithPath: String(a[1])), model)
@@ -297,6 +320,8 @@ enum Debug {
         guard let a = arg("--sheet")?.split(separator: ":"), a.count == 2, let d = store.day(Int(a[1]) ?? 0) else { return nil }
         return a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : .first(2)
     }
+    /// `--link 127.0.0.1:8099=CODE`
+    static var link: (String, String)? { arg("--link")?.split(separator: "=").map(String.init).pair }
     static var onboard: Int? { arg("--onboard").flatMap { Int($0) } }
     static var scroll: CGFloat { CGFloat(Double(arg("--scroll") ?? "") ?? 0) }
     static var tab: RootView.Tab { RootView.Tab(rawValue: arg("--tab") ?? "") ?? .today }

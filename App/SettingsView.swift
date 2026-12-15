@@ -11,6 +11,7 @@ struct SettingsView: View {
     @EnvironmentObject private var ai: AISettings
     @EnvironmentObject private var health: HealthKitBridge
     @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var server: ServerLink
     @State private var busy: String?
     @State private var alert: Note?
     @State private var confirmImport = false
@@ -27,13 +28,14 @@ struct SettingsView: View {
             Section2("Your data")
             Row("Bring your history", "From WHOOP, Apple Health, Oura, Fitbit, Garmin", first: true) { path.append(.bring) }
             Row("Apple Health", health.auth == .authorized ? "Connected" : "Not connected") { path.append(.health) }
+            Row("Your server", server.linked ? "Syncing to \(server.host)" : "Sync a copy to your own machine") { path.append(.server) }
             Row("Import a Noop backup", busy ?? "A .noopbak file, from this or the original Noop") {
                 if store.oldest > 0 || store.today?.isEmpty == false { confirmImport = true } else { run { await DataBackup.runImport() } }
             }
             Row("Export a backup", "One file with everything") {
                 run { await DataBackup.runExport(checkpoint: { await model.repo.checkpointForBackup() }) }
             }
-            Text("Everything stays on this iPhone.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 10)
+            Text(server.linked ? "Stored on this iPhone, with a copy on your server." : "Stored on this iPhone.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 10)
             Section2("About")
             Row("Version", "Built on Noop by ryanbr, for non-commercial use",
                 value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", first: true)

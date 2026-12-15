@@ -310,6 +310,15 @@ private struct DayChart: View {
     @EnvironmentObject private var store: DayStore
     @State private var at: Int?
 
+    /// Names above the workouts. Those too close for two names share one.
+    private func labels(_ x: DayDetail) -> [(at: Double, text: String)] {
+        var groups: [[(at: Double, name: String)]] = []
+        for w in x.workouts {
+            let w = (at: (Double(w.startTs + w.endTs) / 2 - Double(x.from)) / 3600, name: Say.sport(w.sport))
+            if let l = groups.last?.last, w.at - l.at < 5 { groups[groups.count - 1].append(w) } else { groups.append([w]) }
+        }
+        return groups.map { g in (g.map(\.at).reduce(0, +) / Double(g.count), g.count == 1 ? g[0].name : "\(g.count) workouts") }
+    }
     private func level(_ bpm: Int) -> Int { bpm == 0 ? 0 : min(12, max(1, Int((Double(bpm - 41) / 8.5).rounded()))) }
 
     var body: some View {
@@ -331,11 +340,10 @@ private struct DayChart: View {
             if let at {
                 Rectangle().fill(C.faint).frame(width: 1, height: g.size.height + 8).position(x: (CGFloat(at) + 0.5) * g.size.width / 24, y: g.size.height / 2 - 4)
             }
-            ForEach(Array(x.workouts.enumerated()), id: \.offset) { _, w in
-                let c = (Double(w.startTs + w.endTs) / 2 - Double(x.from)) / 3600
-                let col = min(23, max(0, Int(c))), top = x.hours[max(0, col - 1)...min(23, col + 1)].filter { $0.kind == .workout }.map { level($0.bpm) }.max() ?? 1
-                Text(Say.sport(w.sport)).font(.g(13, .semi)).foregroundStyle(C.amber).fixedSize()
-                    .position(x: min(0.9, max(0.1, c / 24)) * g.size.width, y: CGFloat(12 - top) * g.size.height / 12 - 12)
+            ForEach(Array(labels(x).enumerated()), id: \.offset) { _, l in
+                let col = min(23, max(0, Int(l.at))), top = x.hours[max(0, col - 1)...min(23, col + 1)].filter { $0.kind == .workout }.map { level($0.bpm) }.max() ?? 1
+                Text(l.text).font(.g(13, .semi)).foregroundStyle(C.amber).fixedSize()
+                    .position(x: min(0.9, max(0.1, l.at / 24)) * g.size.width, y: CGFloat(12 - top) * g.size.height / 12 - 12)
             }
             Scrub { f in
                 let n = f.map { min(23, max(0, Int($0 * 24))) }
