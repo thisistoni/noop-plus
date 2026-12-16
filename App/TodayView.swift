@@ -361,6 +361,11 @@ private struct DayChart: View {
         } else { touched = nil }
         zoom = z
     }
+    private var title: String {
+        if zoom == .day { return d.offset == 0 ? "Last 24 hours" : "That day" }
+        if d.offset == 0, from >= last(zoom) { return ["", "Last 6 hours", "Last hour", "Last 10 minutes"][zoom.rawValue] }
+        return "\(Fmt.clock(from)) to \(Fmt.clock(from + zoom.length))"
+    }
     private func move(_ by: Int) { Haptic.tick(); at = nil; touched = nil; from = min(last(zoom), max(first, from + by * zoom.length)) }
     private func arrow(_ by: Int, _ l: String) -> some View {
         let ok = by < 0 ? from > first : from < last(zoom)
@@ -386,7 +391,15 @@ private struct DayChart: View {
     var body: some View {
         let x = x, w = w, n = w.zoom.columns, sc = scale(w)
         HStack(alignment: .lastTextBaseline, spacing: 0) {
-            Section2(zoom == .day ? (d.offset == 0 ? "Last 24 hours" : "That day") : "\(Fmt.clock(from)) to \(Fmt.clock(from + zoom.length))").monospacedDigit()
+            Button { go(Zoom(rawValue: zoom.rawValue + 1) ?? .day) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Section2(title).fixedSize().monospacedDigit().contentTransition(.numericText())
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(C.grey)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(Press()).accessibilityIdentifier("dayZoom").accessibilityHint("Changes the time frame")
+            Spacer(minLength: 0)
             HStack(spacing: 0) { arrow(-1, "Earlier"); arrow(1, "Later") }
                 .padding(.vertical, -12).padding(.trailing, -12).opacity(zoom == .day ? 0 : 1).disabled(zoom == .day).accessibilityHidden(zoom == .day)
         }
@@ -424,17 +437,6 @@ private struct DayChart: View {
             }
         }
         .frame(height: 18).padding(.top, 12).dynamicTypeSize(...DynamicTypeSize.large).accessibilityHidden(true)
-        HStack(spacing: 0) {
-            ForEach(Zoom.allCases, id: \.self) { z in
-                Button { go(z) } label: {
-                    Text(z.name).font(.g(15, .semi)).foregroundStyle(z == zoom ? .white : C.grey).frame(maxWidth: .infinity).frame(height: 36)
-                        .background { if z == zoom { Capsule().fill(C.card) } }.frame(height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(Press()).accessibilityAddTraits(z == zoom ? .isSelected : [])
-            }
-        }
-        .padding(.top, 10).dynamicTypeSize(...DynamicTypeSize.large)
-        Text("Bright is the average, faint the highest.").font(.g(13)).foregroundStyle(C.grey).padding(.top, 6)
         }
 
         VStack(spacing: 0) {

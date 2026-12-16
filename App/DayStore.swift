@@ -79,7 +79,6 @@ enum Zoom: Int, CaseIterable {
     var step: Int { [3600, 900, 150, 20][rawValue] }
     var columns: Int { self == .tenMinutes ? 30 : 24 }
     var length: Int { step * columns }
-    var name: String { ["24 h", "6 h", "1 h", "10 min"][rawValue] }
     /// Columns between two times on the axis.
     var tick: Int { self == .tenMinutes ? 6 : 4 }
 }
