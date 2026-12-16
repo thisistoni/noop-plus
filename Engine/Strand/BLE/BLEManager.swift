@@ -1187,6 +1187,13 @@ public final class BLEManager: NSObject, ObservableObject {
         }
     }
 
+    /// Noop addition. When Bluetooth restarts itself, iOS invalidates every CBPeripheral the app holds, and
+    /// connecting with an old one fails at once with `invalidParameters`, forever. Asking by identifier returns
+    /// the valid object, which is the same one when nothing happened.
+    private func currentHandle(_ p: CBPeripheral) -> CBPeripheral {
+        central.state == .poweredOn ? central.retrievePeripherals(withIdentifiers: [p.identifier]).first ?? p : p
+    }
+
     /// Hand the reconnect to CoreBluetooth: `central.connect` has NO timeout, so it stays outstanding and iOS
     /// wakes the app when the strap advertises again, including while SUSPENDED — the whole point. Same call
     /// `connectFromSystem`'s targeted path already makes: no new outbound command, nothing written to the
@@ -1207,7 +1214,7 @@ public final class BLEManager: NSObject, ObservableObject {
             if let id = preferredPeripheralUUID { return central.retrievePeripherals(withIdentifiers: [id]).first }
             return peripheral
         }()
-        guard let p = target else {
+        guard let p = target.map(currentHandle) else {
             // #1539: while the bond-loop pause is latched this must stay PASSIVE. The scanning fallback is
             // active radio work, which is precisely what the pause exists to stop, so with no cached
             // peripheral to park against there is nothing safe to do here — the foreground probe remains
@@ -5869,6 +5876,14 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             // leave .unknown/.resetting alone — they're transient and the next state update resolves them.
             // Android already surfaces all three (WhoopBleClient: no-LE / off / permission), so this brings
             // iOS+macOS up to that parity rather than adding a new behaviour.
+            // Noop addition: when the radio goes away, iOS can end the link without ever calling
+            // didDisconnectPeripheral. Without this teardown the app still believed it was connected, and the
+            // next link skipped the handshake and the history sync.
+            if central.state == .resetting || central.state == .poweredOff, state.connected, let p = peripheral {
+                log("Bluetooth went away while connected — closing the link")
+                clientHelloWriteAt = nil   // the radio dropped it, the strap refused nothing
+                self.centralManager(central, didDisconnectPeripheral: p, error: nil)
+            }
             switch central.state {
             case .unauthorized:
                 // #391 (design from digitalerdude's #407): CoreBluetooth on macOS can transiently report
@@ -5910,9 +5925,11 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         }
         // Bootstrap the async store once on first poweredOn (idempotent if already set).
         Task { @MainActor in await bootstrapStore() }
-        if let p = restoredPeripheral {
+        if let p = restoredPeripheral.map(currentHandle) {
+            restoredPeripheral = p
+            if p !== peripheral { preparePeripheral(p) }
             log("poweredOn with restored peripheral — reconnecting \(p.identifier)")
-            if p.state != .connected {
+            if p.state != .connected || !state.connected {
                 connectRestored(p, reason: "poweredOn")
             } else {
                 discoverPrimaryServices(on: p)
@@ -6548,6 +6565,16 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         // coming to re-arm it. Re-park it here, floored, so the instantly-failing shape this callback warns
         // about above cannot hot-loop. Inert when the pause is not latched (the gate checks it).
         standingConnectWhilePausedIfDue()
+        // Noop addition: iOS keeps refusing this handle, so retrying it cannot work. Find the strap again instead.
+        if (error as? CBError)?.code == .invalidParameters, failedConnectAttempts >= 3,
+           central.state == .poweredOn, !intentionalDisconnect, !autoReconnectPausedForBondLoop {
+            log("iOS no longer accepts this strap handle — searching for the strap again")
+            failedConnectAttempts = 0
+            standingConnectAt = nil
+            restoredPeripheral = nil
+            startScan(for: selectedModel, allowFallback: false)
+            return
+        }
         scheduleReconnect()
     }
 
