@@ -19,14 +19,14 @@ struct HeartLine {
         return .linearGradient(Gradient(stops: s), startPoint: .zero, endPoint: CGPoint(x: 0, y: h))
     }
 
-    func draw(_ c: GraphicsContext, _ p: [CGPoint], _ h: CGFloat) {
+    func draw(_ c: GraphicsContext, _ p: [CGPoint], _ h: CGFloat, on back: Color = .black) {
         guard p.count > 1 else { return }
         var l = Path(); l.move(to: p[0])
         for i in 1..<p.count - 1 { l.addQuadCurve(to: CGPoint(x: (p[i].x + p[i + 1].x) / 2, y: (p[i].y + p[i + 1].y) / 2), control: p[i]) }
         l.addLine(to: p[p.count - 1])
         var f = l; f.addLine(to: CGPoint(x: p[p.count - 1].x, y: h)); f.addLine(to: CGPoint(x: p[0].x, y: h)); f.closeSubpath()
         var g = c; g.opacity = 0.2; g.fill(f, with: gradient(h))
-        c.fill(f, with: .linearGradient(Gradient(colors: [.clear, .black]), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+        c.fill(f, with: .linearGradient(Gradient(colors: [back.opacity(0), back]), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
         c.stroke(l, with: gradient(h), style: .init(lineWidth: 3, lineCap: .round, lineJoin: .round))
     }
 
@@ -56,8 +56,6 @@ struct Three: View {
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
     /// 3.42 km
-    static func km(_ m: Double) -> String { String(format: m < 99_950 ? "%.2f" : "%.0f", m / 1000) }
-    static func pace(_ s: Double?) -> String { s.map { $0 < 3600 ? "\(Int($0) / 60):" + String(format: "%02d", Int($0) % 60) : "–" } ?? "–" }
 }
 
 struct WorkoutView: View {
@@ -65,6 +63,7 @@ struct WorkoutView: View {
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var live: LiveState
+    @State private var moving: Draft?
     @Environment(\.dismiss) private var dismiss
     @State private var x: WorkoutDetail?
     @State private var sheet: How?
@@ -84,8 +83,8 @@ struct WorkoutView: View {
                 Three([(r.avgHr.map(String.init) ?? "–", "Average bpm"), (r.maxHr.map(String.init) ?? "–", "Highest"), w.minutes < 60 ? (String(Int(w.minutes.rounded())), "Minutes") : (Fmt.hm(w.minutes), "Hours")]).padding(.top, 28)
                 if let m = r.distanceM, m >= 50 {
                     let onFoot = WorkoutCatalog.isOnFoot(r.sport), km = m / 1000
-                    Three([(Three.km(m), "Kilometres"),
-                           onFoot ? (Three.pace(w.minutes * 60 / km), "Per kilometre") : (String(format: "%.1f", km / (w.minutes / 60)), "Km per hour"),
+                    Three([(UnitText.far(m), UnitText.farName),
+                           onFoot ? (UnitText.pace(w.minutes * 60 / km), UnitText.paceName) : (UnitText.speed(m / (w.minutes * 60)), UnitText.speedName),
                            (r.energyKcal.map { String(Int($0.rounded())) } ?? "–", "Calories")]).padding(.top, 20)
                 } else if let k = r.energyKcal {
                     Three([(String(Int(k.rounded())), "Calories")]).padding(.top, 20)
@@ -100,6 +99,7 @@ struct WorkoutView: View {
             if mine {
                 Section2("Edit")
                 Row("Change the sport", first: true) { renaming = true }
+                Row("Change the time") { moving = Draft(kind: .edit, start: w.start, end: Date(timeIntervalSince1970: Double(w.row.endTs)), sport: w.row.sport, old: w.row) }
                 Row("Delete this workout") { deleting = true }
             }
         }
@@ -107,6 +107,7 @@ struct WorkoutView: View {
         // Right after a workout, the strap may still hold some of it.
         .onChange(of: live.lastSyncedAt) { Task { x = await store.workoutDetail(w) } }
         .formulaSheet($sheet)
+        .sheet(item: $moving) { d in Sheet { DraftSheet(d: d) { w = $0 } } }
         .sheet(isPresented: $renaming) { Sheet { SportPicker(title: "Change the sport") { change($0) } } }
         .alert("Delete this workout?", isPresented: $deleting) {
             Button("Delete", role: .destructive) { Task { await model.repo.deleteWorkout(w.row); dismiss(); await store.workoutsChanged() } }
@@ -120,11 +121,12 @@ struct WorkoutView: View {
         guard sport != o.sport else { return }
         let n = WorkoutRow(startTs: o.startTs, endTs: o.endTs, sport: sport, source: "manual", durationS: o.durationS, energyKcal: o.energyKcal, avgHr: o.avgHr,
                            maxHr: o.maxHr, strain: o.strain, distanceM: o.distanceM, zonesJSON: o.zonesJSON, notes: o.notes, steps: o.steps)
+        if let way = RouteStore.load(startTs: o.startTs, sport: o.sport) { RouteStore.store(way, startTs: n.startTs, sport: sport) }
         Task { await model.repo.saveManualWorkout(n, replacing: o); w = Workout(row: n); await store.workoutsChanged() }
     }
 }
 
-private struct WorkoutChart: View {
+struct WorkoutChart: View {
     let x: WorkoutDetail, from: Int, to: Int
     @State private var at: Int?
     @State private var shown: CGFloat = 0
@@ -141,7 +143,7 @@ private struct WorkoutChart: View {
             Canvas { c, s in h.rules(c, s) }
             Canvas { c, s in h.draw(c, pts, s.height) }
                 .mask(alignment: .leading) { Rectangle().frame(width: shown * (s.width + 8)).padding(.vertical, -8).offset(x: -4) }
-            if let at {
+            if let at, pts.indices.contains(at) {
                 Rectangle().fill(C.faint).frame(width: 1, height: s.height + 10).position(x: pts[at].x, y: s.height / 2 - 5)
                 Circle().fill(.white).frame(width: 12, height: 12).position(pts[at])
             }
@@ -157,7 +159,7 @@ private struct WorkoutChart: View {
         }
     }
     private func read(_ h: HeartLine) -> AttributedString {
-        guard let at else { return AttributedString("Heart rate, in the colour of its zone") }
+        guard let at, x.line.indices.contains(at) else { return AttributedString("Heart rate, in the colour of its zone") }
         let p = x.line[at]
         var a = AttributedString(Fmt.clock(p.ts)); a.foregroundColor = .white; a.font = .g(17, .medium)
         var z = AttributedString("  \(Say.zones[h.zone(p.bpm)])"); z.foregroundColor = C.zones[h.zone(p.bpm)]

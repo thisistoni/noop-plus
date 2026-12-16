@@ -111,9 +111,12 @@ final class DayStore: ObservableObject {
     @Published private(set) var savedBattery: Double?
     @Published private(set) var workouts: [Workout] = []   // newest first
     @Published private(set) var weekZones: [Double]?       // minutes in each zone over the last seven days
+    private var thenCache: [String: (Int, ChargeBaselines.Resolved)] = [:]
     private var zoneCache: [String: (strain: Double?, zones: [Double])] = [:]
 
-    private let model: AppModel
+    @Published var found: Draft?                           // looks like a workout, not saved yet
+
+    let model: AppModel
     private var bag = Set<AnyCancellable>()
     static let need = AnalyticsEngine.Rest.defaultNeedHours * 60
     /// First the coming night, then the night of each day, newest first.
@@ -172,8 +175,11 @@ final class DayStore: ObservableObject {
         let tz = TimeZone.current.secondsFromGMT()
         let hrvEpoch = Baselines.hrvBaselineEpoch(), recEpoch = Baselines.recoveryBaselineEpoch()
         let all = repo.days
+        // What a day was measured against only changes when an earlier day does.
+        var sum = Hasher(), sums: [String: Int] = [:]
+        for m in all { sums[m.day] = { var h = sum; h.combine(hrvEpoch); h.combine(recEpoch); return h.finalize() }(); sum.combine(m.day); sum.combine(m.avgHrv); sum.combine(m.restingHr); sum.combine(m.respRateBpm); sum.combine(m.recovery); sum.combine(m.skinTempDevC) }
 
-        days = (0...min(max(back, 34), 730)).map { o in
+        days = (0...min(max(back, 34), 3660)).map { o in
             let date = Calendar.current.date(byAdding: .day, value: -o, to: today)!, key = Repository.localDayKey(date)
             let m = byKey[key]
             var night: Night?, naps: [Night] = []
@@ -190,7 +196,9 @@ final class DayStore: ObservableObject {
             if let m, m.recovery != nil || m.avgHrv != nil, o < 120 {
                 // The engine rescores recent days against the normal it knows today, and leaves older ones as they
                 // were. Take whichever of the two this day's score was made with.
-                let then = ChargeBaselines.resolve(imported: [], own: all, anchorDay: key, hrvEpoch: hrvEpoch, recoveryEpoch: recEpoch)
+                let mark = sums[key] ?? 0
+                let then = thenCache[key].flatMap { $0.0 == mark ? $0.1 : nil } ?? ChargeBaselines.resolve(imported: [], own: all, anchorDay: key, hrvEpoch: hrvEpoch, recoveryEpoch: recEpoch)
+                thenCache[key] = (mark, then)
                 let off = { (b: ChargeBaselines.Resolved) -> Double in
                     let t = Self.terms(m, b)
                     return t.isEmpty ? .infinity : abs(Self.score(t.reduce(0) { $0 + $1.adds }) - (m.recovery ?? 0))

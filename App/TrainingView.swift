@@ -32,6 +32,7 @@ struct WorkoutDetail {
     @Published var choosing = false
     @Published var live = false
     @Published var note: String?
+    @Published var draft: Draft?
     var saved: Workout?
 
     func start(_ model: AppModel) { if model.activeWorkout != nil { live = true } else { choosing = true } }
@@ -71,6 +72,17 @@ struct TrainingView: View {
             if !store.workouts.isEmpty {
                 Section2("Recent")
                 ForEach(Array(store.workouts.prefix(5).enumerated()), id: \.element.id) { i, w in WorkoutLine(w: w, first: i == 0) { path.append(.workout(w)) } }
+            }
+            if let l = store.load {
+                Section2("Training load")
+                Button { Haptic.tick(); path.append(.load) } label: {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack { VStack(alignment: .leading, spacing: 1) { Text(l.title).font(.g(17)); Text(l.line).font(.g(15)).foregroundStyle(C.grey) }; Spacer(); Chevron(flip: true).foregroundStyle(C.faint) }
+                        LoadChart(l: l)
+                    }
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(Press())
             }
             if let z = store.weekZones, z.dropFirst().reduce(0, +) >= 1 {
                 Section2("Time in each zone, last 7 days")
@@ -203,6 +215,10 @@ struct StartSheet: View {
             Text("Start a workout").font(.g(20, .medium)).tracking(-0.2).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
             ForEach(Array(usual.enumerated()), id: \.element.name) { i, s in Row(s.name, s.sub, first: i == 0) { go(s.name) } }
             Row("Something else", "Pick from the full list") { withAnimation(.snappy) { all = true } }
+            Row("Add one you’ve already done", "Your strap has the heart rate for it") {
+                session.choosing = false
+                Task { try? await Task.sleep(for: .milliseconds(450)); session.draft = Draft(kind: .new, start: Date().addingTimeInterval(-5400), end: Date().addingTimeInterval(-1800), sport: usual.first?.name ?? "Strength") }
+            }
         }
     }
     private func go(_ s: String) {

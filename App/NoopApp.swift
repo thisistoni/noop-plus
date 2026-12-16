@@ -11,6 +11,7 @@ struct NoopApp: App {
     @StateObject private var chat = Chat()
     @StateObject private var health: HealthKitBridge
     @StateObject private var server: ServerLink
+    @UIApplicationDelegateAdaptor(Delegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -20,11 +21,13 @@ struct NoopApp: App {
         Debug.beforeLaunch()
         #endif
         PuffinExperiment.migrateContinuousHrvOvernightDefault()
-        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
         let model = AppModel()
         _model = StateObject(wrappedValue: model)
         let store = DayStore(model: model)
         _store = StateObject(wrappedValue: store)
+        Alerts.shared.attach(model, store)
+        LockScreen.shared.attach(model, store)
+        OpenPlace.act = { if $0 == .moments { AppModel.shared?.markMoment() }; Door.shared.go($0) }
         _server = StateObject(wrappedValue: ServerLink(store: store, model: model))
         let health = HealthKitBridge(repo: model.repo, appleDeviceId: model.appleDeviceId, noopDeviceId: model.deviceId)
         _health = StateObject(wrappedValue: health)
@@ -51,9 +54,10 @@ struct NoopApp: App {
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .onChange(of: store.version) { server.soon() }
+        // For the whole workout, also when its page is closed or the phone is locked.
+        .onChange(of: model.activeWorkout != nil) { _, on in on ? model.startRealtimeHR() : model.stopRealtimeHR() }
         .onChange(of: phase, initial: true) { _, p in
             if p == .active {
-                model.applySmartAlarm()
                 model.ble.requestSync(.foreground)
                 Task { await model.runDeferredRescoreIfOwed() }
                 Task { await HealthLink.resume(health, model) }
@@ -69,6 +73,7 @@ struct NoopApp: App {
 struct RootView: View {
     enum Tab: String, CaseIterable { case today, sleep, training, body, ask }
     @State private var tab = Tab.today
+    @State private var before = Tab.today          // where Ask goes back to
     @State private var path: [Route] = []
     @State private var training: [Route] = []
     @State private var bodyPath: [Route] = []
@@ -82,13 +87,24 @@ struct RootView: View {
     #endif
 
     @State private var welcome = false
+    @ObservedObject private var door = Door.shared
 
     var body: some View {
+        content
+        #if DEBUG
+            .overlay { if CommandLine.arguments.contains("--faces") { Faces() } }
+        #endif
+    }
+    private var content: some View {
         bar
         .fullScreenCover(isPresented: $welcome) { Onboarding(step: welcomeStep) { welcome = false } }
         .onChange(of: store.loaded, initial: true) { if Onboarding.needed(store) { welcome = true } }
         .sheet(isPresented: $session.choosing, onDismiss: { if model.activeWorkout != nil { session.live = true } }) { Sheet { StartSheet() } }
         .fullScreenCover(isPresented: $session.live, onDismiss: finished) { LiveView() }
+        .sheet(item: $session.draft) { d in Sheet { DraftSheet(d: d) { w in if d.kind != .edit { withAnimation(.snappy(duration: 0.35)) { tab = .training }; training = [.workout(w)] } } } }
+        .onChange(of: tab) { old, _ in if old != .ask { before = old } }
+        .onOpenURL { door.go($0) }
+        .onChange(of: door.open, initial: true) { if let p = door.open { door.open = nil; enter(p) } }
         .alert("Not saved", isPresented: Binding(get: { session.note != nil }, set: { if !$0 { session.note = nil } })) { Button("OK") {} } message: { Text(session.note ?? "") }
         .tint(.white)
         #if DEBUG
@@ -102,9 +118,13 @@ struct RootView: View {
                 for o in [1, 2, 3, 0] { NotificationCenter.default.post(name: Debug.film, object: o); try? await Task.sleep(for: .seconds(1.25)) }
                 for t in [Tab.sleep, .training, .body, .today] { withAnimation(.snappy(duration: 0.35)) { tab = t }; try? await Task.sleep(for: .seconds(1.9)) }
             }
+            if CommandLine.arguments.contains("--film-ask") { tab = .ask; try? await Task.sleep(for: .seconds(2.5)); NotificationCenter.default.post(name: Debug.film, object: -1) }
             if CommandLine.arguments.contains("--server-actions") { await Debug.actions(server) }
             if let l = Debug.link { await server.link(l.0, code: l.1) }
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
+            if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
+            if let p = Debug.place { door.go(p) }
+            if let k = Debug.draft { session.draft = k }
             if CommandLine.arguments.contains("--from-server") {
                 await server.refresh()
                 if let b = server.remote?.backups.first { print("FROM SERVER", await server.restore(b), server.problem ?? "") }
@@ -150,10 +170,10 @@ struct RootView: View {
                 page(.body) { bodyPage }
                 page(.ask) { askPage }
                 VStack(spacing: 10) {
-                    if let w = model.activeWorkout, !session.live {
+                    if let w = model.activeWorkout, !session.live, tab != .ask {
                         LivePill(w: w) { session.live = true }.transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    TabBar(tab: $tab) { if tab == .today { path = [] }; if tab == .training { training = [] }; if tab == .body { bodyPath = [] } }
+                    if tab != .ask { TabBar(tab: $tab) { if tab == .today { path = [] }; if tab == .training { training = [] }; if tab == .body { bodyPath = [] } }.transition(.move(edge: .bottom).combined(with: .opacity)) }
                 }
                 .animation(.snappy(duration: 0.3), value: model.activeWorkout == nil).ignoresSafeArea(edges: .bottom)
             }
@@ -173,7 +193,7 @@ struct RootView: View {
         NavigationStack(path: $bodyPath) { BodyView(path: $bodyPath).navigationDestination(for: Route.self) { go($0, $bodyPath) } }
     }
     private var askPage: some View {
-        NavigationStack(path: $askPath) { AskView(path: $askPath).navigationDestination(for: Route.self) { go($0, $askPath) } }
+        NavigationStack(path: $askPath) { AskView(path: $askPath, active: tab == .ask, close: { withAnimation(.snappy(duration: 0.35)) { tab = before } }).navigationDestination(for: Route.self) { go($0, $askPath).toolbar(.hidden, for: .tabBar) } }
     }
 
     @ViewBuilder private func go(_ r: Route, _ path: Binding<[Route]>) -> some View {
@@ -193,8 +213,37 @@ struct RootView: View {
         case .ai: AIView()
         case .server: ServerView()
         case .health: HealthView()
-        case .journal: JournalView()
+        case .journal: JournalView(path: path)
+        case .habits: HabitsView()
+        case .chats: ChatsView()
+        case .week(let n): WeekView(back: n, path: path)
+        case .moments: MomentsView()
+        case .alerts: AlertsView()
+        case .share: ShareHeartView()
+        case .load: LoadView()
+        case .fitness: FitnessView()
+        case .ecg: EcgView(path: path)
+        case .ecgOne(let e): EcgOneView(e: e)
+        case .breathe: BreatheView()
+        case .stress: StressView()
         }
+    }
+    private func enter(_ p: Place) {
+        if p != .workout { session.live = false }
+        session.choosing = false
+        withAnimation(.snappy(duration: 0.35)) {
+            switch p {
+            case .sleep: tab = .sleep
+            case .training, .workout: tab = .training; training = []
+            case .body, .ecg, .breathe: tab = .body; bodyPath = p == .ecg ? [.ecg] : p == .breathe ? [.breathe] : []
+            case .ask: tab = .ask
+            default: tab = .today; path = [.recovery: [.recovery(0)], .week: [.week(1)], .strap: [.strap], .moments: [.moments], .notifications: [.settings, .alerts]][p] ?? []
+            }
+        }
+        if p == .workout {
+            if let s = door.sport, model.activeWorkout == nil { door.sport = nil; model.startWorkout(sport: s); session.live = true } else { door.sport = nil; session.start(model) }
+        }
+        if p == .detected { Task { for _ in 0..<20 where store.found == nil { if store.loaded { await store.lookForWorkout() }; try? await Task.sleep(for: .milliseconds(400)) }; session.draft = store.found } }
     }
     /// A finished workout opens right away, in Training.
     private func finished() {
@@ -264,6 +313,27 @@ struct AskGlyph: View {
 }
 
 #if DEBUG
+/// `--faces` shows the widgets in their real sizes.
+private struct Faces: View {
+    var body: some View {
+        let g = Glance.load() ?? .sample, old = { var g = Glance.sample; g.day = "2020-01-01"; g.until = 0; return g.at(Date()) }()
+        let s = WorkoutAttributes.ContentState(bpm: 148, zone: 4, strain: 42, since: Date().addingTimeInterval(-1934), far: "5.42 km"), p = WorkoutAttributes.ContentState(bpm: 96, zone: 1, strain: 42, paused: 1934)
+        ScrollView {
+            VStack(spacing: 12) {
+                HStack(spacing: 12) { box(158, 158) { ScoresFace(g: g, f: .systemSmall) }; box(158, 158) { HeartFace(g: .sample, f: .systemSmall) } }
+                box(338, 158) { ScoresFace(g: g, f: .systemMedium) }
+                box(338, 158) { HeartFace(g: g, f: .systemMedium) }
+                HStack(spacing: 12) { box(158, 158) { ScoresFace(g: old, f: .systemSmall) }; VStack { box(160, 72, 4) { ScoresFace(g: g, f: .accessoryRectangular) }; box(160, 72, 4) { HeartFace(g: g, f: .accessoryRectangular) } } }
+                LockFace(sport: "Running", s: s, stale: false).background(.black, in: RoundedRectangle(cornerRadius: 24)).frame(width: 360)
+                LockFace(sport: "Strength", s: p, stale: false).background(.black, in: RoundedRectangle(cornerRadius: 24)).frame(width: 360)
+            }
+            .frame(maxWidth: .infinity).padding(.top, 10)
+        }
+        .background(Color(hex: 0x3A4A60).ignoresSafeArea())
+    }
+    private func box(_ w: CGFloat, _ h: CGFloat, _ pad: CGFloat = 16, @ViewBuilder _ v: () -> some View) -> some View { v().padding(pad).frame(width: w, height: h).background(.black, in: RoundedRectangle(cornerRadius: 22)) }
+}
+
 private extension Array where Element == String { var pair: (String, String)? { count == 2 ? (self[0], self[1]) : nil } }
 /// Simulator only: `--restore <file>`, `--backup <file>`, `--open history,day:3,recovery:3`, `--sheet recovery:3`, `--scroll 400`, `--tab sleep`.
 enum Debug {
@@ -290,6 +360,13 @@ enum Debug {
         if a.last == "done" { session.live = true; Task { try? await Task.sleep(for: .seconds(4)); session.finish(model) } }
         Task { var t = m; while model.activeWorkout != nil { model.live.heartRate = bpm(t); t += 1; try? await Task.sleep(for: .seconds(1)) } }
     }
+    static var place: Place? { arg("--go").flatMap(Place.init) }
+    static var draft: Draft? { arg("--draft") == "new" ? Draft(kind: .new, start: Date().addingTimeInterval(-11_400), end: Date().addingTimeInterval(-7_200), sport: "Strength") : nil }
+    /// `--demo-live` pretends a strap is there and sends a heart rate.
+    @MainActor static func connected(_ m: AppModel) {
+        m.live.connected = true; m.live.encryptedBond = true; m.live.batteryPct = 80
+        Task { var t = 0.0; while true { m.live.heartRate = Int(71 + 5 * sin(t / 9)); t += 1; try? await Task.sleep(for: .seconds(1)) } }
+    }
     /// `--demo-heart` gives the last three days of the demo a made-up heart rate, so the day charts have something to show.
     @MainActor static func heart(_ model: AppModel, _ store: DayStore) async {
         let now = Int(Date().timeIntervalSince1970), from = now - 3 * 86_400
@@ -301,6 +378,7 @@ enum Debug {
             if let w = store.workouts.prefix(20).first(where: { t >= $0.row.startTs && t <= $0.row.endTs }) {
                 let p = Double(t - w.row.startTs); v = 92 + 52 * min(1, p / 500) + 13 * sin(p / 190)
             }
+            if CommandLine.arguments.contains("--demo-found"), t > now - 10_800, t < now - 7_800 { let p = Double(t - now + 10_800); v = 88 + 60 * min(1, p / 400) + 9 * sin(p / 150) }
             hr.append(HRSample(ts: t, bpm: Int(v + 2.5 * sin(x / 37))))
         }
         _ = try? await model.repo.storeHandle()?.insert(Streams(hr: hr, rr: [], events: [], battery: []), deviceId: model.repo.deviceId)
@@ -366,6 +444,17 @@ enum Debug {
             case "health": return .health
             case "journal": return .journal
             case "server": return .server
+            case "week": return .week(n)
+            case "moments": return .moments
+            case "alerts": return .alerts
+            case "share": return .share
+            case "load": return .load
+            case "fitness": return .fitness
+            case "ecg": return .ecg
+            case "breathe": return .breathe
+            case "stress": return .stress
+            case "habits": return .habits
+            case "chats": return .chats
             case "signal": return Signal(rawValue: p.count > 1 ? String(p[1]) : "").map { .signal($0) }
             default: return nil
             }

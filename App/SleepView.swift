@@ -207,7 +207,7 @@ struct SleepView: View {
 }
 
 /// How deep the night went: the deeper the sleep, the longer the column hangs.
-private struct DepthChart: View {
+struct DepthChart: View {
     let n: Night
     @State private var at: Int?
     private static let cols = 44

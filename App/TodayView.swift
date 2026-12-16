@@ -1,7 +1,7 @@
 import SwiftUI
 import WhoopStore
 
-enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workout(Workout), signal(Signal), ai, server, health, journal }
+enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workout(Workout), signal(Signal), ai, server, health, journal, week(Int), moments, alerts, share, load, fitness, ecg, ecgOne(Ecg), breathe, stress, habits, chats }
 
 /// The home page, and the same page for any past day.
 struct DayView: View {
@@ -30,7 +30,7 @@ struct DayView: View {
         .formulaSheet($sheet)
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: Debug.film)) { n in
-            if !fromHistory, let o = n.object as? Int { withAnimation(.snappy(duration: 0.35)) { offset = o } }
+            if !fromHistory, let o = n.object as? Int, o >= 0 { withAnimation(.snappy(duration: 0.35)) { offset = o } }
         }
         #endif
     }
@@ -147,11 +147,12 @@ private struct DayContent: View {
         scores
         headline
         if store.oldest == 0, d.isEmpty {
-            Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others") { path.append(.settings) }.padding(.top, 24)
+            Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others") { path.append(.bring) }.padding(.top, 24)
         }
-        if d.offset == 0 { plan; RightNow(d: d, openBody: openBody) }
+        if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) }
         DayChart(d: d, path: $path)
-        if d.offset == 0, store.oldest > 0 { JournalChips(d: d) { path.append(.journal) } }
+        if store.oldest > 0, d.offset < 60 { JournalChips(d: d) { path.append(.journal) } }
+        if d.offset == 0, store.oldest > 0 { Row("Moments", "Mark something about right now") { path.append(.moments) } }
     }
 
     // MARK: The three scores
@@ -249,8 +250,9 @@ private struct DayContent: View {
         if target != nil || bed != nil {
             Section2("Today’s plan")
             if let t = target, let r = d.recovery {
-                Row(title: r >= 67 ? "Train hard" : r >= 34 ? "Train moderately" : "Keep it light",
-                    sub: r < 34 ? "Stay under a strain of \(t.upperBound)" : "A strain of \(t.lowerBound) to \(t.upperBound) suits today", first: true,
+                let done = r >= 34 && (strain ?? 0) >= Double(t.lowerBound)
+                Row(title: done ? "You’ve done enough" : r >= 67 ? "Train hard" : r >= 34 ? "Train moderately" : "Keep it light",
+                    sub: done ? "Anything more is up to you" : r < 34 ? "Stay under a strain of \(t.upperBound)" : "A strain of \(t.lowerBound) to \(t.upperBound) suits today", first: true,
                     action: { session.start(model) }) {
                     Text(model.activeWorkout == nil ? "Start" : "Open").font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(C.card, in: Capsule())
                 }
@@ -290,7 +292,8 @@ private struct RightNow: View {
     var body: some View {
         Section2("Right now")
         HStack(alignment: .top, spacing: 0) {
-            item(live.connected ? (model.bpm ?? live.heartRate).map(String.init) : nil, "Heart rate")
+            let bpm = live.connected ? model.bpm ?? live.heartRate : nil
+            item(bpm.map(String.init), "Heart rate", beat: bpm)
             item(store.details[d.key]?.stress.map { $0 < 1 ? "Low" : $0 < 2 ? "Medium" : "High" }, "Stress")
             Button { Haptic.tick(); openBody() } label: { item(body_, "Body") }.buttonStyle(Press())
         }
@@ -299,9 +302,12 @@ private struct RightNow: View {
     private var body_: String? {
         store.latest(.hrv).map { $0.day.offset < 2 } ?? false && store.normal(.hrv) != nil ? (store.unusualNow().isEmpty ? "Normal" : "Unusual") : nil
     }
-    private func item(_ v: String?, _ n: String) -> some View {
+    private func item(_ v: String?, _ n: String, beat: Int?? = .none) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(tight: v ?? "–", -0.6).font(.g(26, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
+            HStack(spacing: 9) {
+                Text(tight: v ?? "–", -0.6).font(.g(26, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
+                if let beat { Beat(bpm: beat, size: 24) }
+            }
             Text(n).font(.g(15)).foregroundStyle(C.grey)
         }
         .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
@@ -313,6 +319,8 @@ private struct DayChart: View {
     let d: Day
     @Binding var path: [Route]
     @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var model: AppModel
+    @State private var open: Marked?
     @State private var at: Int?
     @State private var zoom = Zoom.day
     @State private var from = 0                  // where the zoomed-in part starts
@@ -320,6 +328,7 @@ private struct DayChart: View {
     @State private var touched: Int?             // the time last looked at, so zooming in goes there
     private static let axis: CGFloat = 34
 
+    private var marks: [Date] { model.moments.filter { $0.timeIntervalSince1970 >= Double(x.from) && $0.timeIntervalSince1970 < Double(x.from + 86_400) && x.from > 0 }.sorted() }
     private var x: DayDetail { store.details[d.key] ?? DayDetail() }
     private var w: HeartWindow { zoom == .day ? x.heart : near ?? x.heart }
 
@@ -422,6 +431,10 @@ private struct DayChart: View {
                 Text(l.text).font(.g(13, .semi)).foregroundStyle(C.amber).fixedSize()
                     .position(x: min(0.9, max(0.1, l.at / Double(n))) * width, y: CGFloat(12 - top) * g.size.height / 12 - 12)
             }
+            ForEach(marks, id: \.self) { m in
+                let p = (m.timeIntervalSince1970 - Double(w.from)) / Double(w.zoom.length)
+                if p >= 0, p < 1 { Circle().stroke(.white, lineWidth: 1.6).frame(width: 7, height: 7).position(x: p * width, y: g.size.height + 5) }
+            }
             Scrub { f in
                 let v = f.map { min(n - 1, max(0, Int($0 * CGFloat(n)))) }
                 if let v { touched = w.from + v * w.zoom.step + w.zoom.step / 2 }
@@ -444,6 +457,7 @@ private struct DayChart: View {
                 Row(Say.sport(w.sport), "\(when(w.startTs))\(Fmt.clock(w.startTs)) to \(Fmt.clock(w.endTs))",
                     value: w.strain.map { String(Int($0.rounded())) } ?? "", dot: C.amber) { path.append(.workout(Workout(row: w))) }
             }
+            ForEach(marks, id: \.self) { m in MomentRow(at: m) { open = Marked(at: m) } }
             if x.workouts.isEmpty { Row("No workout", d.offset == 0 ? "In the last 24 hours" : "", dot: C.faint) }
             if let m = d.sleepMin, let n = d.night {
                 Row("Slept \(Fmt.hours(m))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", dot: C.blue) { path.append(.sleep(d.offset)) }
@@ -453,6 +467,7 @@ private struct DayChart: View {
             }
         }
         .padding(.top, 14)
+        .sheet(item: $open) { m in Sheet { MomentSheet(mark: m) } }
         .onChange(of: d.key) { at = nil; touched = nil; zoom = .day; near = nil }
         #if DEBUG
         .task {

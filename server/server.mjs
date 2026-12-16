@@ -12,7 +12,7 @@ import { KINDS, clean, code, hash, now, openStore } from './store.mjs'
 const HOUR = 3600, DAY = 24 * HOUR, MAX_BACKUP = 4 * 2 ** 30, MAX_PIECE = 64 * 2 ** 20
 class Stop extends Error { constructor(status, text, body) { super(text); this.status = status; this.body = body } }
 const same = (a, b) => { const x = Buffer.from(hash(a)), y = Buffer.from(hash(b)); return timingSafeEqual(x, y) }
-const isLocal = h => /^([\w-]+(:\d+)?$|.*\.local|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[)/.test(h)
+const isLocal = h => /^([\w-]+|[\w.-]+\.local|127(\.\d+){3}|10(\.\d+){3}|192\.168(\.\d+){2}|169\.254(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|\[[\da-f:]+\])(:\d+)?$/i.test(h)
 
 export function makeServer(store, { publicUrl = process.env.PUBLIC_URL } = {}) {
   /** This server's address as seen from outside. Proxies often hide that they speak https, so only local addresses count as http. */
@@ -23,12 +23,14 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL } = {}) {
     return (isLocal(h) ? 'http://' : 'https://') + h
   }
 
-  // Ten wrong codes in ten minutes, then it waits. With 50 bits that leaves guessing hopeless.
-  let wrong = []
-  const guess = ok => {
-    wrong = wrong.filter(t => t > now() - 600)
-    if (wrong.length >= 10) throw new Stop(429, 'Too many wrong codes. Try again in ten minutes.')
-    if (!ok) wrong.push(now())
+  // Ten wrong codes in ten minutes from one address, or a hundred in all, then it waits. With 50 bits that leaves guessing hopeless.
+  // Linking a phone and signing an AI app in count on their own, so a stranger at one door can't close the other.
+  const wrong = { link: [], ai: [] }
+  const guess = (door, q, ok) => {
+    const l = wrong[door] = wrong[door].filter(x => x.at > now() - 600)
+    const who = String(q.headers['cf-connecting-ip'] ?? q.headers['x-forwarded-for'] ?? q.socket.remoteAddress ?? '').split(',')[0].trim().slice(0, 60)
+    if (l.length >= 100 || l.filter(x => x.who === who).length >= 10) throw new Stop(429, 'Too many wrong codes. Try again in ten minutes.')
+    if (!ok) l.push({ at: now(), who })
     return ok
   }
 
@@ -171,7 +173,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL } = {}) {
       if (x.error) return send(r, x.to, { error: x.error, state: p.state, iss: base(q) })
       const again = t => html(r, 400, pages.authorize(x.app.name, new URL(x.to).hostname, Object.fromEntries(FIELDS.filter(k => p[k] != null).map(k => [k, p[k]])), t), new URL(x.to).origin)
       const c = JSON.parse(store.meta('ai-code') ?? 'null')
-      try { if (!guess(!!c && c.expires > now() && same(c.hash, hash(clean(p.code))))) return again('That code isn’t right, or it’s older than ten minutes. Get a new one in Noop+.') }
+      try { if (!guess('ai', q, !!c && c.expires > now() && same(c.hash, hash(clean(p.code))))) return again('That code isn’t right, or it’s older than ten minutes. Get a new one in Noop+.') }
       catch (e) { return again(e.message) }
       store.setMeta('ai-code', null)
       store.run('UPDATE app SET approved = 1 WHERE id = ?', x.app.id)
@@ -216,7 +218,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL } = {}) {
       if (key === 'GET /robots.txt') { r.writeHead(200, { 'content-type': 'text/plain' }); return r.end('User-agent: *\nDisallow: /\n') }
       if (key === 'POST /api/link') {
         const b = await readJson(q), c = store.meta('code')
-        if (!guess(!!c && same(clean(c), clean(b.code)))) throw new Stop(403, 'That code isn’t right.')
+        if (!guess('link', q, !!c && same(clean(c), clean(b.code)))) throw new Stop(403, 'That code isn’t right.')
         store.setMeta('code', null)
         return json(r, 200, { token: store.issue('phone', { name: String(b.name ?? 'iPhone').slice(0, 60) }), epoch: store.meta('epoch') })
       }

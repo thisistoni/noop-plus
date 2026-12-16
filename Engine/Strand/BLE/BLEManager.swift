@@ -3774,6 +3774,7 @@ public final class BLEManager: NSObject, ObservableObject {
     private func finishBroadcastHrWrite() {
         guard let report = broadcastHrGateReport else { return }
         broadcastHrGateReport = nil
+        state.sharing = report.verdict == .confirmed
         log("Broadcast HR (#1061):\n\(report.render())")
     }
 
@@ -4404,6 +4405,9 @@ public final class BLEManager: NSObject, ObservableObject {
             || command == .toggleLabradorRawSave || command == .toggleLabradorFiltered
     }
 
+    /// Noop+: every ECG packet, about one a second, for the recording page.
+    var onEcg: ((LabradorR17) -> Void)?
+
     /// True while a probe run is listening. Guards the per-frame triage so it costs nothing otherwise.
     private var ecgProbeArmed: Bool { ecgProbeDeadline != nil }
 
@@ -4740,6 +4744,7 @@ public final class BLEManager: NSObject, ObservableObject {
     private func noteEcgProbeCandidate(_ frame: [UInt8]) {
         guard frame.count >= 12, let packet = Whoop5Ecg.r17FromFrame(frame) else { return }
         ecgProbePacketsSeen += 1
+        onEcg?(packet)
         // A TERMINAL frame is kept even past the cap, and ends the run on a grace period rather than on
         // the frame itself. Both halves come from #891: the result, average HR and reason mask populate
         // only on that frame, so the old flat cap kept seconds 1 to 12 and discarded the one frame that

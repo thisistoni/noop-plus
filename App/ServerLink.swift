@@ -93,8 +93,11 @@ final class ServerLink: ObservableObject {
     func sync() async {
         guard linked, working == nil, store.loaded else { return }
         working = "Syncing"; problem = nil
-        let bg = UIApplication.shared.beginBackgroundTask()
-        defer { working = nil; UIApplication.shared.endBackgroundTask(bg) }
+        var bg = UIBackgroundTaskIdentifier.invalid
+        let end = { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid } }
+        // When iOS won't wait any longer, stop instead of being stopped. The rest goes out next time.
+        bg = UIApplication.shared.beginBackgroundTask { [weak self] in self?.waiting?.cancel(); end() }
+        defer { working = nil; end() }
         do {
             if store.oldest > 0 || store.today?.isEmpty == false { try await push() }
             let r: Remote = try await call("GET", "/api/state")
@@ -225,7 +228,7 @@ final class ServerLink: ObservableObject {
             try? FileManager.default.removeItem(at: to); try FileManager.default.moveItem(at: f, to: to)
             defer { try? FileManager.default.removeItem(at: to) }
             working = "Putting it in place"
-            switch DataBackup.restore(from: to) {
+            switch await Task.detached(priority: .userInitiated, operation: { DataBackup.restore(from: to) }).value {
             case .imported: Self.forget(); return true
             case .failure(let m): throw AIError(m)
             case .restoreTooLarge: throw AIError("This backup is too large to restore here.")

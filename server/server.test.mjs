@@ -163,3 +163,19 @@ test('guessing codes is cut short, deleting leaves nothing', async () => {
   const st = (await call('GET', '/api/state', { token: phone })).j; assert.deepEqual(st.records, {}); assert.deepEqual(st.backups, [])
   await call('DELETE', '/api/link', { token: phone }); assert.equal((await call('GET', '/api/state', { token: phone })).status, 401)
 })
+
+test('wrong codes at one door leave the other open, and other addresses too', async () => {
+  const server = makeServer(store, {}); await new Promise(r => server.listen(0, '127.0.0.1', r))
+  const link = (who, code = 'WRONG-WRONG') => fetch(`http://127.0.0.1:${server.address().port}/api/link`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': who }, body: JSON.stringify({ code }) }).then(r => r.status)
+  for (let i = 0; i < 10; i++) assert.equal(await link('1.1.1.1'), 403)
+  assert.equal(await link('1.1.1.1'), 429)
+  assert.equal(await link('2.2.2.2', store.linkCode()), 200)
+  server.closeAllConnections(); server.close()
+})
+
+test('only real home addresses count as local', async () => {
+  const at = async host => { const r = await call('GET', '/.well-known/oauth-protected-resource/mcp', { headers: { 'x-forwarded-host': host } }); return JSON.stringify(r.j ?? r.t) }
+  store.setMeta('mcp', 'on')
+  for (const h of ['noop.local', '192.168.1.5:8080', 'localhost:8080', '10.0.0.2']) assert.ok((await at(h)).includes('http://' + h), h)
+  for (const h of ['10.evil.com', 'a.local.evil.com', '127.0.0.1.evil.com', 'noop.example.com']) assert.ok((await at(h)).includes('https://' + h), h)
+})

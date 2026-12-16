@@ -28,8 +28,30 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>noopplus</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>INAlternativeAppNames</key>
+	<array>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Noop</string>
+		</dict>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Noop Plus</string>
+		</dict>
+	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.healthcare-fitness</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -53,6 +75,8 @@
 	<string>Noop+ counts steps during a walk or run.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>SharedKeychain</key>
+	<string>$(AppIdentifierPrefix)$(APP_ID).shared</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Anton-Regular.ttf</string>
@@ -60,6 +84,33 @@
 		<string>Geist-Regular.ttf</string>
 		<string>Geist-Medium.ttf</string>
 		<string>Geist-SemiBold.ttf</string>
+	</array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>figure.run</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Start a workout</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>workout</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>circle.grid.3x3.fill</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Ask</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>ask</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>mappin</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Mark a moment</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>moments</string>
+		</dict>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

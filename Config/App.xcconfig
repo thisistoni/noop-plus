@@ -7,4 +7,5 @@ APP_ID = dev.noopplus.app
 APP_GROUP_ID = group.$(APP_ID)
 SIGN_STYLE = Automatic
 SIGN_PROFILE =
+SIGN_PROFILE_WIDGETS =
 #include? "Local.xcconfig"

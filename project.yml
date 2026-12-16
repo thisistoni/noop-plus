@@ -23,7 +23,7 @@ targets:
   Noop:
     type: application
     platform: iOS
-    sources: [App, Engine/Extracted, Engine/Strand, Engine/StrandiOS, Engine/StrandiOSShared]
+    sources: [App, Shared, Widgets/Faces.swift, Engine/Extracted, Engine/Strand, Engine/StrandiOS, Engine/StrandiOSShared]
     info:
       path: App/Info.plist
       properties:
@@ -31,6 +31,13 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AppGroupIdentifier: $(APP_GROUP_ID)
+        SharedKeychain: $(AppIdentifierPrefix)$(APP_ID).shared
+        CFBundleURLTypes: [{CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER), CFBundleURLSchemes: [noopplus]}]
+        UIApplicationShortcutItems:
+          - {UIApplicationShortcutItemType: workout, UIApplicationShortcutItemTitle: Start a workout, UIApplicationShortcutItemIconSymbolName: figure.run}
+          - {UIApplicationShortcutItemType: ask, UIApplicationShortcutItemTitle: Ask, UIApplicationShortcutItemIconSymbolName: circle.grid.3x3.fill}
+          - {UIApplicationShortcutItemType: moments, UIApplicationShortcutItemTitle: Mark a moment, UIApplicationShortcutItemIconSymbolName: mappin}
+        INAlternativeAppNames: [{INAlternativeAppName: Noop}, {INAlternativeAppName: Noop Plus}]
         LSApplicationCategoryType: public.app-category.healthcare-fitness
         UILaunchScreen: {UIColorName: Launch}
         UIUserInterfaceStyle: Dark
@@ -58,7 +65,8 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.background-delivery: true
-        # The app group comes back with the widgets, which are all that use it.
+        # Its own items first, so nothing already saved moves. The second one is shared with the widgets.
+        keychain-access-groups: [$(AppIdentifierPrefix)$(APP_ID), $(AppIdentifierPrefix)$(APP_ID).shared]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID)
@@ -69,6 +77,7 @@ targets:
         CODE_SIGN_IDENTITY: Apple Development
         PROVISIONING_PROFILE_SPECIFIER: $(SIGN_PROFILE)
     dependencies:
+      - {target: NoopWidgets}
       - {package: WhoopProtocol}
       - {package: WhoopStore}
       - {package: StrandAnalytics}
@@ -77,6 +86,32 @@ targets:
       - {package: OuraProtocol}
       - {package: PolarProtocol}
       - {package: ZIPFoundation}
+  NoopWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared, App/Fonts]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Noop+
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        SharedKeychain: $(AppIdentifierPrefix)$(APP_ID).shared
+        UIAppFonts: [Anton-Regular.ttf, Geist-Light.ttf, Geist-Regular.ttf, Geist-Medium.ttf, Geist-SemiBold.ttf]
+        NSExtension: {NSExtensionPointIdentifier: com.apple.widgetkit-extension}
+    entitlements:
+      path: Widgets/Widgets.entitlements
+      properties:
+        keychain-access-groups: [$(AppIdentifierPrefix)$(APP_ID).shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID).widgets
+        PRODUCT_NAME: NoopWidgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: $(SIGN_STYLE)
+        CODE_SIGN_IDENTITY: Apple Development
+        PROVISIONING_PROFILE_SPECIFIER: $(SIGN_PROFILE_WIDGETS)
   NoopUITests:
     type: bundle.ui-testing
     platform: iOS

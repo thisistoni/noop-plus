@@ -8,6 +8,7 @@ enum AskContext {
     static func build(_ store: DayStore, _ model: AppModel) async -> String {
         let p = model.profile, now = Date()
         var t = rules + "\n\n# Now\n\(Fmt.string(now, "EEEE, yyyy-MM-dd HH:mm"))\n"
+        if let k = store.today?.key, k != Glance.key(now) { t += "It's after midnight, so the app still counts this as \(k). That row is today, and its night is last night.\n" }
         t += "Person: \(p.age) years, \(p.sex), \(Int(p.heightCm)) cm, \(Int(p.weightKg)) kg. Highest heart rate \(Int(store.highest)) bpm.\n"
         if let r = store.today?.recovery { let a = Say.target(r); t += "Strain that suits today: \(r < 34 ? "under \(a.upperBound)" : "\(a.lowerBound) to \(a.upperBound)").\n" }
         if let w = store.usualWake { t += "Usually gets up at \(Fmt.clock(minutes: w)).\n" }
@@ -50,6 +51,19 @@ enum AskContext {
             t += "\n# Workouts, newest first\nstart,sport,minutes,strain,average_bpm,highest_bpm\n"
             for x in w.prefix(60) { t += "\(Fmt.string(x.start, "yyyy-MM-dd HH:mm")),\(x.name),\(Int(x.minutes)),\(int(x.row.strain)),\(x.row.avgHr.map(String.init) ?? ""),\(x.row.maxHr.map(String.init) ?? "")\n" }
         }
+        let marks = model.moments.filter { $0 > now.addingTimeInterval(-21 * 86_400) }
+        if !marks.isEmpty {
+            t += "\n# Moments they marked\n"
+            for m in marks.suffix(40) { let n = Moments.shared.note(m); t += "\(Fmt.string(m, "yyyy-MM-dd HH:mm")) \(n.isEmpty ? "no note" : n)\n" }
+        }
+        if let l = store.load { t += "\nTraining load: \(l.title). \(l.line)\n" }
+        if let f = store.fitness() { t += "Fitness age: \(Int(f.age.rounded()))\(f.vo2.map { ", VO2 max about \(Int($0.rounded()))" } ?? "").\n" }
+        for o in [0, 1] {
+            guard let d = store.day(o) else { continue }
+            await store.loadDetail(o)
+            guard let h = store.details[d.key]?.heart, h.low != nil else { continue }
+            t += "\nAverage heart rate per hour, \(h.zoom.columns) hours from \(Fmt.string(Date(timeIntervalSince1970: Double(h.from)), "yyyy-MM-dd HH:mm")): " + h.columns.map { $0.bpm > 0 ? "\($0.bpm)" : "-" }.joined(separator: " ") + "\n"
+        }
         return t
     }
     private static func int(_ v: Double?) -> String { v.map { String(Int($0.rounded())) } ?? "" }
@@ -61,7 +75,15 @@ enum AskContext {
     How to answer:
     - The first line is the answer itself: one or two short plain sentences, at most 14 words together. The app shows it large.
     - Then an empty line, then at most three short sentences with the reason, using their real numbers with units, for example "6:45 h" or "52 ms". Compare with their own normal.
-    - If a picture of their data helps, add one line on its own: CHART <metric> <from date> <to date> MARK <date> <date>. Metrics: recovery, sleep_hours, sleep_score, strain, hrv, resting_hr, breathing, skin_temp, steps. Dates as yyyy-MM-dd. MARK is optional and highlights the days your answer is about. Seven days is usually right, thirty at most. The app draws it from the stored readings, so don't repeat the values as a list.
+    - If a picture of their data makes the answer clearer, add exactly one CHART line on its own. The app draws it from the stored readings, so don't repeat the values as a list. Skip it for questions about what a word means or what to do. Pick the kind that proves your point:
+      CHART days <metric> <from> <to> MARK <date> <date>   one metric day by day. 7 days is usually right, 30 at most. MARK is optional and highlights the days your answer is about.
+      CHART weeks <metric> <from> <to>   weekly averages. For trends over more than a month.
+      CHART split <metric> <from> <to> "<name>" <date> <date> <date>   the average of the listed days against all other days in between. For "does X affect Y". The name says what the listed days have in common, in two or three words. List every such day, at least three.
+      CHART pair <metric> <metric> <from> <to>   one dot per day, the first metric across, the second up. For whether two readings go together, at least 14 days.
+      CHART night <date>   how deep they slept through the night they woke up from on that date.
+      CHART heart <date>   heart rate hour by hour on that date.
+      CHART workout <date> <HH:mm>   heart rate during the workout that started then.
+      Metrics: recovery, sleep_hours, sleep_score, deep_sleep, rem_sleep, strain, hrv, resting_hr, breathing, skin_temp, steps. Dates as yyyy-MM-dd.
     - End with two lines, each starting with NEXT: and a short question the person could ask next.
     - Answer in the language of the question. Keep the words CHART, MARK and NEXT: as they are.
     - Plain text only. No markdown, no lists, no emoji, no headings.
@@ -97,30 +119,46 @@ struct Answer {
 }
 
 struct ChartSpec: Equatable {
-    enum Metric: String { case recovery, sleep_hours, sleep_score, strain, hrv, resting_hr, breathing, skin_temp, steps }
-    let metric: Metric, from: String, to: String, marks: Set<String>
+    enum Kind: String { case days, weeks, split, pair, night, heart, workout }
+    enum Metric: String { case recovery, sleep_hours, sleep_score, deep_sleep, rem_sleep, strain, hrv, resting_hr, breathing, skin_temp, steps }
+    var kind = Kind.days
+    var metric = Metric.recovery, other: Metric?
+    var from = "", to = "", marks: Set<String> = []
+    var name = "", time = ""
 
-    /// "CHART sleep_hours 2026-12-08 2026-12-14 MARK 2026-12-10"
+    /// "CHART split recovery 2026-11-16 2026-12-14 "Late coffee" 2026-12-02 2026-12-08 2026-12-10". Without a kind it's days.
     init?(_ l: String) {
-        let w = l.split(whereSeparator: { " ,".contains($0) }).map(String.init)
-        guard w.count >= 4, let m = Metric(rawValue: w[1].lowercased()) else { return nil }
-        let dates = w.dropFirst(2).filter { $0.range(of: "^\\d{4}-\\d{2}-\\d{2}$", options: .regularExpression) != nil }
-        guard dates.count >= 2 else { return nil }
-        metric = m; from = min(dates[0], dates[1]); to = max(dates[0], dates[1]); marks = Set(dates.dropFirst(2))
+        var l = l.replacingOccurrences(of: "“", with: "\"").replacingOccurrences(of: "”", with: "\"")
+        if let a = l.firstIndex(of: "\""), let b = l.lastIndex(of: "\""), a < b { name = String(l[l.index(after: a)..<b]); l.removeSubrange(a...b) }
+        let w = l.split(whereSeparator: { " ,".contains($0) }).map(String.init).dropFirst()
+        kind = w.first.flatMap { Kind(rawValue: $0.lowercased()) } ?? .days
+        let m = w.compactMap { Metric(rawValue: $0.lowercased()) }
+        let dates = w.filter { $0.range(of: "^\\d{4}-\\d{2}-\\d{2}$", options: .regularExpression) != nil }
+        time = w.first { $0.range(of: "^\\d{1,2}:\\d{2}$", options: .regularExpression) != nil } ?? ""
+        guard let d = dates.first else { return nil }
+        from = d; to = d
+        if [.night, .heart, .workout].contains(kind) { return }
+        guard let first = m.first, dates.count >= 2 else { return nil }
+        metric = first; other = m.dropFirst().first
+        from = min(dates[0], dates[1]); to = max(dates[0], dates[1]); marks = Set(dates.dropFirst(2))
+        if kind == .pair, other == nil { kind = .days }
+        if kind == .split, marks.count < 3 { kind = .days }
     }
-    var title: String {
-        switch metric {
-        case .recovery: "Recovery"; case .sleep_hours: "Time asleep"; case .sleep_score: "Sleep score"; case .strain: "Strain"
+    var title: String { Self.title(metric) }
+    static func title(_ m: Metric) -> String {
+        switch m {
+        case .recovery: "Recovery"; case .sleep_hours: "Time asleep"; case .sleep_score: "Sleep score"; case .strain: "Strain"; case .deep_sleep: "Deep sleep"; case .rem_sleep: "REM sleep"
         case .hrv: "Heart rate variability, ms"; case .resting_hr: "Resting heart rate, bpm"; case .breathing: "Breathing rate, per min"
-        case .skin_temp: "Skin temperature, °C"; case .steps: "Steps"
+        case .skin_temp: "Skin temperature, \(UnitText.temperatureName)"; case .steps: "Steps"
         }
     }
-    var signal: Signal? { switch metric { case .hrv: .hrv; case .resting_hr: .rhr; case .breathing: .resp; case .skin_temp: .temp; case .steps: .steps; default: nil } }
-    func text(_ v: Double) -> String { metric == .sleep_hours ? Fmt.hours(v) : signal?.text(v) ?? "\(Int(v.rounded()))" }
-    @MainActor func value(_ d: Day, _ s: DayStore) -> Double? {
-        switch metric {
+    private static func signal(_ m: Metric) -> Signal? { switch m { case .hrv: .hrv; case .resting_hr: .rhr; case .breathing: .resp; case .skin_temp: .temp; case .steps: .steps; default: nil } }
+    func text(_ v: Double, _ m: Metric? = nil) -> String { let m = m ?? metric; return [.sleep_hours, .deep_sleep, .rem_sleep].contains(m) ? Fmt.hours(v) : Self.signal(m)?.text(v) ?? "\(Int(v.rounded()))" }
+    @MainActor func value(_ d: Day, _ s: DayStore, _ m: Metric? = nil) -> Double? {
+        switch m ?? metric {
         case .recovery: d.recovery.map(Double.init); case .sleep_hours: d.sleepMin; case .sleep_score: d.sleepScore; case .strain: s.strain(d)
-        default: signal.flatMap { s.value($0, d) }
+        case .deep_sleep: d.metric?.deepMin; case .rem_sleep: d.metric?.remMin
+        default: Self.signal(m ?? metric).flatMap { s.value($0, d) }
         }
     }
 }

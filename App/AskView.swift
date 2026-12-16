@@ -1,23 +1,55 @@
 import SwiftUI
 
-/// The conversation. It stays on this phone, and only the AI that was picked gets to see it.
+/// The conversations. They stay on this phone, and only the AI that was picked gets to see them.
 @MainActor
 final class Chat: ObservableObject {
     struct Turn: Codable, Identifiable { var id = UUID(); let q: String; var a = ""; var done = false; var problem: String? }
+    struct Talk: Codable, Identifiable { var id = UUID(); var at = Date(); var turns: [Turn] }
     @Published private(set) var turns: [Turn] = []
+    @Published private(set) var talks: [Talk] = []         // newest first
     @Published private(set) var busy = false
+    private var talk = UUID()
     private var job: Task<Void, Never>?
     private var context: (made: Date, text: String)?
-    private static let file = URL.applicationSupportDirectory.appending(path: "ask.json")
+    private static let file = URL.applicationSupportDirectory.appending(path: "chats.json"), old = URL.applicationSupportDirectory.appending(path: "ask.json")
 
     init() {
-        if let d = try? Data(contentsOf: Self.file), let t = try? JSONDecoder().decode([Turn].self, from: d) { turns = t }
+        if let d = try? Data(contentsOf: Self.file), let t = try? JSONDecoder().decode([Talk].self, from: d) { talks = t }
+        else if let d = try? Data(contentsOf: Self.old), let t = try? JSONDecoder().decode([Turn].self, from: d), !t.isEmpty {
+            talks = [Talk(at: (try? Self.old.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date(), turns: t)]; write()
+        }
+        #if DEBUG
+        // `--demo-chats 3` shows the fourth of these, so the charts can be checked without an AI.
+        if let i = CommandLine.arguments.firstIndex(of: "--demo-chats"), let n = Int(CommandLine.arguments[i + 1]) {
+            func k(_ o: Int) -> String { Glance.key(Date().addingTimeInterval(Double(-o) * 86_400)) }
+            let a = [("Why was I a bit low yesterday?", "Your HRV was low, and you slept less than you needed.\n\nIt was 46 ms, and 52 to 78 ms is normal for you. You slept 6:12 h. Both pull recovery down.\nCHART days recovery \(k(6)) \(k(0)) MARK \(k(1))\nNEXT: What lowers my HRV?\nNEXT: Can I train hard today?"),
+                     ("Does late coffee hurt my recovery?", "It might. Your recovery was a little lower after it.\n\nThat’s 8 days against 22, so it’s a hint and not proof.\nCHART split recovery \(k(30)) \(k(0)) \"After late coffee\" \(k(3)) \(k(8)) \(k(11)) \(k(17)) \(k(22))\nNEXT: And alcohol?"),
+                     ("Do I recover better when I sleep longer?", "Yes, longer nights go with higher recovery for you.\n\nThe best mornings came after more than 7:30 h.\nCHART pair sleep_hours recovery \(k(60)) \(k(0))\nNEXT: How long should I sleep?"),
+                     ("How did I sleep last night?", "Well. You were deeply asleep early on.\n\nMost of your deep sleep came in the first three hours.\nCHART night \(k(0))"),
+                     ("What did my heart do yesterday?", "It went up once, during your workout.\n\nThe rest of the day was calm.\nCHART heart \(k(1))"),
+                     ("How was my last run?", "Steady, mostly in zone 3.\n\nYour heart rate stayed even after the first ten minutes.\nCHART workout \(k(1)) 18:00"),
+                     ("Is my HRV getting better?", "It has stayed about the same.\n\nThe weekly average moved by only 4 ms in four months.\nCHART weeks hrv \(k(120)) \(k(0))")]
+            talks = a.enumerated().map { Talk(at: Date().addingTimeInterval(Double(-$0) * 70_000), turns: [Turn(q: $1.0, a: $1.1, done: true)]) }
+            if talks.indices.contains(n) { talk = talks[n].id; turns = talks[n].turns }
+            return
+        }
+        #endif
+        // Right after closing the app you go on where you were. Later it starts fresh.
+        if let t = talks.first, Date().timeIntervalSince(t.at) < 1800 { talk = t.id; turns = t.turns }
+    }
+    private func write() {
+        try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+        if (try? JSONEncoder().encode(talks).write(to: Self.file, options: [.atomic, .completeFileProtection])) != nil { try? FileManager.default.removeItem(at: Self.old) }
     }
     private func save() {
-        try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(turns).write(to: Self.file, options: [.atomic, .completeFileProtection])
+        guard !turns.isEmpty else { return }
+        talks.removeAll { $0.id == talk }; talks.insert(Talk(id: talk, turns: turns), at: 0); talks = Array(talks.prefix(300)); write()
     }
-    func clear() { job?.cancel(); busy = false; context = nil; withAnimation(.snappy(duration: 0.3)) { turns = [] }; try? FileManager.default.removeItem(at: Self.file) }
+    /// Ends what's running and keeps what's there.
+    private func leave() { job?.cancel(); job = nil; busy = false; if let i = turns.indices.last, !turns[i].done { turns[i].done = true; if turns[i].a.isEmpty { turns[i].problem = "Stopped." }; save() } }
+    func new() { leave(); withAnimation(.snappy(duration: 0.3)) { turns = []; talk = UUID() } }
+    func open(_ t: Talk) { guard t.id != talk else { return }; leave(); talk = t.id; turns = t.turns }
+    func delete(_ t: Talk) { if t.id == talk { job?.cancel(); job = nil; busy = false; turns = []; talk = UUID() }; talks.removeAll { $0.id == t.id }; write() }
     func stop() { job?.cancel() }
     func again(_ ai: AISettings, _ store: DayStore, _ model: AppModel) { if let q = turns.popLast()?.q { ask(q, ai, store, model) } }
 
@@ -25,8 +57,8 @@ final class Chat: ObservableObject {
         guard !busy, let m = ai.model else { return }
         // Enough of the conversation to follow up on.
         let before = turns.suffix(8).filter { $0.done && !$0.a.isEmpty }.flatMap { [Wire.Message(mine: true, text: $0.q), .init(mine: false, text: $0.a)] }
-        turns.append(Turn(q: q)); busy = true
-        let i = turns.count - 1, brain = ai.brain, key = ai.key, address = ai.address
+        let t = Turn(q: q); turns.append(t); busy = true
+        let brain = ai.brain, key = ai.key, address = ai.address
         job = Task {
             if context.map({ Date().timeIntervalSince($0.made) > 1200 }) ?? true { context = (Date(), await AskContext.build(store, model)) }
             var all = "", ended = false, problem: String?
@@ -38,14 +70,15 @@ final class Chat: ObservableObject {
             // Answers arrive in lumps. Let the words out at an even pace.
             var out = 0
             while !Task.isCancelled, !(ended && out >= all.count) {
-                if out < all.count {
+                if out < all.count, let i = turns.firstIndex(where: { $0.id == t.id }) {
                     out = min(all.count, out + max(2, (all.count - out) / 14))
                     turns[i].a = String(all.prefix(out))
                 }
                 try? await Task.sleep(for: .milliseconds(33))
             }
             read.cancel()
-            guard turns.indices.contains(i), turns[i].q == q else { return }
+            // Gone if someone opened another chat meanwhile.
+            guard let i = turns.firstIndex(where: { $0.id == t.id }), !turns[i].done else { return }
             if Task.isCancelled, turns[i].a.isEmpty { problem = "Stopped." }
             withAnimation(.snappy(duration: 0.3)) { turns[i].done = true; turns[i].problem = problem; busy = false }
             save()
@@ -55,13 +88,18 @@ final class Chat: ObservableObject {
 
 struct AskView: View {
     @Binding var path: [Route]
+    var active = true
+    var close: () -> Void = {}
     @EnvironmentObject private var ai: AISettings
     @EnvironmentObject private var chat: Chat
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var model: AppModel
     @State private var text = ""
     @State private var tall: CGFloat = 600
+    @State private var open = false          // the round Ask button grows into the text field
     @FocusState private var typing: Bool
+    @ObservedObject private var door = Door.shared
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -74,7 +112,7 @@ struct AskView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 24).opacity(open ? 1 : 0).offset(y: open || calm ? 0 : 14)
             }
             .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
             .background(GeometryReader { g in Color.clear.onChange(of: g.size.height - g.safeAreaInsets.top - g.safeAreaInsets.bottom, initial: true) { _, h in if !typing { tall = max(200, g.size.height - 20) } } })
@@ -83,11 +121,19 @@ struct AskView: View {
                 Task { try? await Task.sleep(for: .milliseconds(60)); withAnimation(.snappy(duration: 0.45)) { proxy.scrollTo(id, anchor: .top) } }
             }
             .onAppear { if let id = chat.turns.last?.id { proxy.scrollTo(id, anchor: .top) } }
+            .onChange(of: chat.turns.first?.id) { if let id = chat.turns.last?.id { proxy.scrollTo(id, anchor: .top) } }
             .safeAreaInset(edge: .top, spacing: 0) { header.frame(height: 52).padding(.horizontal, 24).background(Color.black.ignoresSafeArea(edges: .top)) }
             .safeAreaInset(edge: .bottom, spacing: 0) { if ai.ready { field } }
         }
-        .background(.black).foregroundStyle(.white).toolbar(.hidden, for: .navigationBar)
+        .background(.black).foregroundStyle(.white).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
+        .overlay(alignment: .leading) {
+            // The same swipe from the edge that goes back everywhere else.
+            Color.clear.frame(width: 18).contentShape(Rectangle()).padding(.top, 60).padding(.bottom, 110).gesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.width > 60 { leave() } }).accessibilityHidden(true)
+        }
+        .onChange(of: active, initial: true) { withAnimation(calm ? nil : active ? .spring(duration: 0.5, bounce: 0.16).delay(0.04) : nil) { open = active } }
+        .onChange(of: door.question, initial: true) { asked() }.onChange(of: ai.ready) { asked() }
         #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: Debug.film)) { if $0.object as? Int == -1 { leave() } }
         .task { if let b = UserDefaults.standard.string(forKey: "ask.testBrain").flatMap(Brain.init) { ai.brain = b }
             if let k = UserDefaults.standard.string(forKey: "ask.testKey") { await ai.check(key: k, address: UserDefaults.standard.string(forKey: "ask.testAddress")) } }
         .task { if let q = UserDefaults.standard.string(forKey: "ask.testQuestion"), !q.isEmpty { try? await Task.sleep(for: .seconds(3)); send(q) } }
@@ -95,19 +141,34 @@ struct AskView: View {
     }
 
     private var header: some View {
-        HStack {
-            if chat.turns.isEmpty || !ai.ready { Text("Ask").font(.g(17, .semi)) } else {
-                Button { Haptic.tick(); chat.clear() } label: { HStack(spacing: 7) { Chevron(size: 18); Text("New question").font(.g(17, .semi)) }.frame(height: 44) }.buttonStyle(Press())
-            }
-            Spacer()
+        HStack(spacing: 0) {
+            Button(action: leave) { Chevron(size: 18).frame(width: 44, height: 44, alignment: .leading) }.buttonStyle(Press()).accessibilityLabel("Close Ask")
+            Spacer(minLength: 0)
             if ai.ready {
                 Button { Haptic.tick(); path.append(.ai) } label: {
-                    HStack(spacing: 6) { Text(ai.model?.name ?? "").lineLimit(1); Chevron(flip: true, size: 12) }.font(.g(15)).foregroundStyle(C.grey).frame(height: 44)
+                    HStack(spacing: 6) { Text(ai.model?.name ?? "").lineLimit(1); Chevron(flip: true, size: 11) }.font(.g(15)).foregroundStyle(C.grey).frame(height: 44)
                 }
                 .buttonStyle(Press()).accessibilityLabel("AI model, \(ai.model?.name ?? "")")
             }
+            Spacer(minLength: 0)
+            let some = !chat.turns.isEmpty
+            icon("clock.arrow.circlepath", "Your chats", !chat.talks.isEmpty) { path.append(.chats) }
+            icon("square.and.pencil", "New chat", some) { chat.new() }.padding(.trailing, -8)
         }
+        .dynamicTypeSize(...DynamicTypeSize.large)
     }
+    /// Always in its place, only faint while there's nothing to do.
+    private func icon(_ n: String, _ l: String, _ on: Bool, _ go: @escaping () -> Void) -> some View {
+        Button { Haptic.tick(); typing = false; go() } label: { Image(systemName: n).font(.system(size: 18, weight: .medium)).frame(width: 40, height: 44) }
+            .buttonStyle(Press()).foregroundStyle(on ? .white : C.pill).disabled(!on).accessibilityLabel(l)
+    }
+    /// The field folds back into the round button, then the tab bar returns.
+    private func leave() {
+        Haptic.tick(); typing = false
+        withAnimation(calm ? nil : .spring(duration: 0.28, bounce: 0)) { open = false }
+        Task { try? await Task.sleep(for: .milliseconds(calm ? 0 : 170)); close() }
+    }
+    private func asked() { if ai.ready, let q = door.question, !chat.busy { door.question = nil; if !q.isEmpty { chat.new(); send(q) } } }
 
     private var connect: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -139,21 +200,27 @@ struct AskView: View {
     }
 
     private var field: some View {
-        HStack(spacing: 8) {
-            TextField("Ask about your body", text: $text, axis: .vertical).lineLimit(1...4).font(.g(17)).focused($typing).submitLabel(.send)
-                .padding(.leading, 20).padding(.vertical, 12)
+        HStack(alignment: .bottom, spacing: 0) {
+            TextField("Ask about your body", text: $text, axis: .vertical).lineLimit(1...6).font(.g(17)).focused($typing).submitLabel(.send)
+                .padding(.leading, 20).padding(.vertical, 17).frame(maxWidth: open ? .infinity : 0).opacity(open ? 1 : 0)
                 .onChange(of: text) { if text.contains("\n") { text = text.replacingOccurrences(of: "\n", with: ""); go() } }
             Button { Haptic.tick(); if chat.busy { chat.stop() } else { go() } } label: {
-                Image(systemName: chat.busy ? "stop.fill" : "arrow.up").font(.system(size: chat.busy ? 15 : 19, weight: .semibold)).contentTransition(.symbolEffect(.replace))
-                    .frame(width: 44, height: 44).background(.white, in: Circle()).foregroundStyle(.black)
+                ZStack {
+                    Circle().fill(.white.opacity(open ? (!chat.busy && empty ? 0.14 : 1) : 0))
+                    AskGlyph().opacity(open ? 0 : 1)
+                    Image(systemName: chat.busy ? "stop.fill" : "arrow.up").font(.system(size: chat.busy ? 15 : 19, weight: .semibold)).contentTransition(.symbolEffect(.replace))
+                        .foregroundStyle(!chat.busy && empty ? C.grey : .black).opacity(open ? 1 : 0)
+                }
+                .frame(width: 44, height: 44)
             }
-            .buttonStyle(Press()).disabled(!chat.busy && empty).opacity(!chat.busy && empty ? 0.35 : 1).padding(6)
-            .accessibilityLabel(chat.busy ? "Stop" : "Send")
+            .buttonStyle(Press()).disabled(!chat.busy && empty).padding(6).accessibilityLabel(chat.busy ? "Stop" : "Send")
         }
-        .background(C.card, in: RoundedRectangle(cornerRadius: 28)).padding(.horizontal, 14).padding(.top, 8).padding(.bottom, below)
+        .background(C.card, in: RoundedRectangle(cornerRadius: 28)).overlay { RoundedRectangle(cornerRadius: 28).stroke(.white.opacity(typing ? 0.16 : 0.07), lineWidth: 1) }
+        .contentShape(Rectangle()).onTapGesture { typing = true }
+        .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 14).padding(.top, 8).padding(.bottom, typing ? 10 : 4)
         .background(LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .center).ignoresSafeArea())
+        .animation(.easeOut(duration: 0.2), value: empty)
     }
-    private var below: CGFloat { if #available(iOS 26.1, *) { 10 } else { typing ? 10 : 92 } }
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private func go() { let q = text.trimmingCharacters(in: .whitespacesAndNewlines); guard !q.isEmpty, !chat.busy else { return }; text = ""; send(q) }
     private func send(_ q: String) { typing = false; chat.ask(q, ai, store, model) }
@@ -195,70 +262,6 @@ private struct TurnView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 24)
-    }
-}
-
-/// The picture under an answer, always drawn from what's stored on this phone.
-private struct AnswerChart: View {
-    let c: ChartSpec
-    @EnvironmentObject private var store: DayStore
-    @State private var on = false
-    @Environment(\.accessibilityReduceMotion) private var calm
-
-    var body: some View {
-        let days = store.days.filter { $0.key >= c.from && $0.key <= c.to }.reversed().suffix(31).map { $0 }
-        let v = days.map { c.value($0, store) }, known = v.compactMap { $0 }
-        if !known.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) { Text(c.title).font(.g(15, .semi)); Spacer(); Text(scale).font(.g(15)).foregroundStyle(C.grey) }
-            if days.count <= 10, c.metric != .skin_temp { bars(days, v, known) } else { line(days, v, known) }
-            }
-        }
-    }
-    /// Red only where the reading itself is a bad one.
-    private func bad(_ v: Double?) -> Bool { v.map { c.metric == .recovery ? $0 < 34 : c.metric == .sleep_hours ? $0 < 420 : false } ?? false }
-    private var scale: String {
-        switch c.metric { case .sleep_hours: "Full bar is 8 hours"; case .recovery, .sleep_score, .strain: "Out of 100"; default: "" }
-    }
-    private func bars(_ days: [Day], _ v: [Double?], _ known: [Double]) -> some View {
-        let top: Double = switch c.metric { case .sleep_hours: 480; case .recovery, .sleep_score, .strain: 100; default: known.max()! }
-        return VStack(spacing: 7) {
-            ForEach(Array(days.enumerated()), id: \.element.id) { i, d in
-                let m = c.marks.contains(d.key), red = bad(v[i])
-                HStack(spacing: 12) {
-                    Text(d.offset == 0 ? "Today" : Fmt.string(d.date, "EEE")).foregroundStyle(m ? (red ? C.runDownText : C.amber) : C.grey).frame(width: 46, alignment: .leading)
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Rectangle().fill(C.card)
-                            Rectangle().fill(m ? (red ? C.runDown : C.amber) : C.recovered).frame(width: on ? g.size.width * min(1, (v[i] ?? 0) / top) : 0)
-                        }
-                    }
-                    .frame(height: 22)
-                    Text(v[i].map(c.text) ?? "–").foregroundStyle(m ? (red ? C.runDownText : C.amber) : .white).frame(width: 58, alignment: .trailing)
-                }
-                .animation(calm ? nil : .spring(duration: 0.6).delay(Double(i) * 0.05), value: on).accessibilityElement(children: .combine)
-            }
-        }
-        .font(.g(15, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).padding(.top, 14).dynamicTypeSize(...DynamicTypeSize.large)
-        .onAppear { on = true }
-    }
-    @ViewBuilder private func line(_ days: [Day], _ v: [Double?], _ known: [Double]) -> some View {
-        let lo = known.min()!, hi = max(known.max()!, lo + 0.01), n = CGFloat(max(1, days.count - 1))
-        let p = v.enumerated().compactMap { i, x in x.map { (i, $0) } }
-        GeometryReader { g in
-            Dots("\(c.from)\(c.to)\(c.metric)", under: { x, _, live in
-                var l = Path(); l.addLines(live); x.stroke(l, with: .color(C.pill), style: .init(lineWidth: 2, lineJoin: .round))
-            }) { s in
-                p.map { i, x in
-                    let m = c.marks.contains(days[i].key)
-                    return Dot(x: CGFloat(i) * (s.width - 52) / n, y: s.height - CGFloat((x - lo) / (hi - lo)) * s.height, r: m ? 6 : 3.4, c: m ? (bad(x) ? .red : .amber) : .slate, delay: Double(i) * 0.02)
-                }
-            }
-            ForEach([(hi, 0.0), (lo, 1.0)], id: \.1) { Text(c.text($0.0)).font(.g(13, .medium)).foregroundStyle(C.grey).fixedSize().position(x: g.size.width - 16, y: $0.1 * g.size.height) }
-        }
-        .frame(height: 160).padding(.top, 20).monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large)
-        .accessibilityElement().accessibilityLabel("\(c.title), between \(c.text(lo)) and \(c.text(hi))")
-        HStack { Text(days.first!.short); Spacer(); Text(days.last!.short).padding(.trailing, 40) }.font(.g(13)).foregroundStyle(C.grey).padding(.top, 12)
     }
 }
 
@@ -368,7 +371,7 @@ struct AIView: View {
                 } else if let u = ai.brain.keyPage {
                     Link(destination: u) { Row("Get a key from \(ai.brain.company)", "Opens their website", value: "") }.buttonStyle(Press())
                 }
-                Row("What it gets to see", "Your question, your readings of the last 30 days, weekly averages before that, your workouts, journal, age, sex, height and weight")
+                Row("What it gets to see", "Your question, your readings of the last 30 days, weekly averages before that, your workouts, journal and moments, age, sex, height and weight")
                 if ai.ready { Row("Remove this key", "Ask stops working with \(ai.brain.name) until you add another") { withAnimation(.snappy) { ai.remove(); key = ""; address = "" } } }
             }
             .padding(.top, 22)
@@ -414,5 +417,33 @@ private struct ModelList: View {
             }
         }
         .task { await ai.check() }
+    }
+}
+
+/// Everything asked before, newest first.
+struct ChatsView: View {
+    @EnvironmentObject private var chat: Chat
+    @Environment(\.dismiss) private var dismiss
+    @State private var find = ""
+    var body: some View {
+        let f = find.trimmingCharacters(in: .whitespaces).lowercased()
+        let hits = f.isEmpty ? chat.talks : chat.talks.filter { $0.turns.contains { $0.q.lowercased().contains(f) || $0.a.lowercased().contains(f) } }
+        Page { BackHeader("Ask") } content: {
+            PageTitle("Your chats", "Stored on this iPhone.").padding(.bottom, 14)
+            if chat.talks.count > 6 {
+                TextField("Search", text: $find).font(.g(17)).autocorrectionDisabled().padding(.horizontal, 18).frame(height: 52).background(C.card, in: RoundedRectangle(cornerRadius: 18)).padding(.bottom, 8)
+            }
+            LazyVStack(spacing: 0) {
+                ForEach(Array(hits.enumerated()), id: \.element.id) { i, t in
+                    Row(t.turns.first?.q ?? "", when(t.at) + (t.turns.count > 1 ? ", \(t.turns.count) questions" : ""), first: i == 0) { chat.open(t); dismiss() }
+                        .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { withAnimation(.snappy) { chat.delete(t) } } }
+                }
+            }
+            if hits.isEmpty { Text("Nothing found.").font(.g(17)).foregroundStyle(C.grey) } else { Text("Hold a chat to delete it.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 14) }
+        }
+    }
+    private func when(_ d: Date) -> String {
+        let c = Calendar.current
+        return c.isDateInToday(d) ? "Today, \(Fmt.string(d, "HH:mm"))" : c.isDateInYesterday(d) ? "Yesterday" : Fmt.string(d, c.isDate(d, equalTo: Date(), toGranularity: .year) ? "EEEE d MMMM" : "d MMMM yyyy")
     }
 }

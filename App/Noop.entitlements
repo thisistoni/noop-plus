@@ -6,5 +6,10 @@
 	<true/>
 	<key>com.apple.developer.healthkit.background-delivery</key>
 	<true/>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(APP_ID)</string>
+		<string>$(AppIdentifierPrefix)$(APP_ID).shared</string>
+	</array>
 </dict>
 </plist>

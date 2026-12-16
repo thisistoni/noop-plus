@@ -735,7 +735,6 @@ final class AppModel: ObservableObject {
         #if os(iOS)
         // The deferred pass is the one that finally produces today's score, and it runs with no UI
         // attached — so publish the snapshot here too, for the same reason the post-offload path does.
-        await WidgetSnapshot.publish(from: self)
         // Apple Health too. The post-offload write-back ran BEFORE this pass (the offload deferred its
         // re-score here), so it published the store as it stood then: last night's sleep and vitals were
         // not scored yet and only reached Health on some later foreground. This is the first moment they
@@ -775,7 +774,6 @@ final class AppModel: ObservableObject {
         // never rewrite the shared App-Group snapshot or call WidgetCenter.reloadAllTimelines — the
         // widget kept showing yesterday's numbers. Publishing here, on the real "new data landed"
         // signal, pushes the fresh snapshot to the home-screen widget without needing a foreground.
-        await WidgetSnapshot.publish(from: self)
         // #1021: same reasoning as the widget publish above, for Apple Health. The only automatic
         // write-back ran on scenePhase == .active, in the same block that KICKS this offload - so it
         // raced the data it was meant to publish and last night's sleep reached Health an app-open late.
@@ -2089,8 +2087,7 @@ final class AppModel: ObservableObject {
             healthAlert = nil
         }
         if healthAlert != nil, previous == nil {
-            // Notifications retain their established copy contract; Home renders the semantic result.
-            IllnessNotifier.post(result.copy)
+            // Noop+: the app posts its own notification (App/Alerts.swift).
         }
     }
 

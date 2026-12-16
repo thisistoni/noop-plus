@@ -12,6 +12,7 @@ struct SettingsView: View {
     @EnvironmentObject private var health: HealthKitBridge
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var server: ServerLink
+    @ObservedObject private var alerts = Alerts.shared
     @State private var busy: String?
     @State private var alert: Note?
     @State private var confirmImport = false
@@ -23,8 +24,9 @@ struct SettingsView: View {
             PageTitle("Settings").padding(.bottom, 14)
             Row("Strap", live.connected ? "\(live.advertisingName ?? "WHOOP"), connected" : "Not connected",
                 value: (live.batteryPct ?? store.savedBattery).map { "\(Int($0.rounded()))%" } ?? "") { path.append(.strap) }
-            Row("Profile", "\(profile.age) years, \(Int(profile.heightCm)) cm, \(Int(profile.weightKg)) kg") { path.append(.profile) }
+            Row("Profile", "\(profile.age) years, \(UnitText.height(profile.heightCm)), \(UnitText.weight(profile.weightKg))") { path.append(.profile) }
             Row("AI for Ask", ai.ready ? "\(ai.brain.name), \(ai.model?.name ?? "")" : "Not connected") { path.append(.ai) }
+            Row("Notifications", alerts.allowed == true ? Alert.allCases.filter(alerts.on).count.formatted() + " of \(Alert.allCases.count) on" : "Off") { path.append(.alerts) }
             Section2("Your data")
             Row("Bring your history", "From WHOOP, Apple Health, Oura, Fitbit, Garmin", first: true) { path.append(.bring) }
             Row("Apple Health", health.auth == .authorized ? "Connected" : "Not connected") { path.append(.health) }
@@ -34,6 +36,13 @@ struct SettingsView: View {
             }
             Row("Export a backup", "One file with everything") {
                 run { await DataBackup.runExport(checkpoint: { await model.repo.checkpointForBackup() }) }
+            }
+            Row("Export for a spreadsheet", "Days, nights and workouts as CSV files") {
+                busy = "Working…"
+                Task {
+                    let r = await CsvExport.run(repo: model.repo); busy = nil
+                    switch r { case .exported: alert = Note(title: "Exported.", text: "Numbers, Excel and Google Sheets can open it."); case .failure(let m): alert = Note(title: "That didn’t work.", text: m); case .cancelled: break }
+                }
             }
             Text(server.linked ? "Stored on this iPhone, with a copy on your server." : "Stored on this iPhone.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 10)
             Section2("About")
@@ -80,13 +89,18 @@ struct ProfileView: View {
 
 struct ProfileFields: View {
     @EnvironmentObject private var p: ProfileStore
+    @AppStorage(UnitPrefs.systemKey) private var system = ""
+    private var imperial: Bool { UnitText.imperial }
     var body: some View {
         VStack(spacing: 0) {
             Row(title: "Date of birth") {
                 DatePicker("", selection: $p.dateOfBirth, in: ProfileStore.dateOfBirthRange, displayedComponents: .date).labelsHidden().tint(C.blue)
             }
-            step("Height", "\(Int(p.heightCm)) cm") { p.heightCm = min(230, max(120, p.heightCm + $0)) }
-            step("Weight", "\(Int(p.weightKg)) kg") { p.weightKg = min(250, max(30, p.weightKg + $0)) }
+            Row(title: "Units") {
+                Picker("Units", selection: Binding(get: { UnitText.imperial }, set: { system = $0 ? "imperial" : "metric" })) { Text("Metric").tag(false); Text("Imperial").tag(true) }.tint(.white)
+            }
+            step("Height", UnitText.height(p.heightCm)) { p.heightCm = min(230, max(120, p.heightCm + $0 * (imperial ? 2.54 : 1))) }
+            step("Weight", UnitText.weight(p.weightKg)) { p.weightKg = min(250, max(30, p.weightKg + $0 * (imperial ? 0.45359 : 1))) }
             Row(title: "Sex") {
                 Picker("Sex", selection: $p.sex) { Text("Male").tag("male"); Text("Female").tag("female"); Text("Nonbinary").tag("nonbinary") }.tint(.white)
             }
@@ -119,6 +133,8 @@ struct StrapView: View {
     @EnvironmentObject private var live: LiveState
     @EnvironmentObject private var store: DayStore
     @State private var renaming = false
+    @AppStorage(PuffinExperiment.broadcastHrKey) private var sharing = false
+    @AppStorage("workout.zoneBuzz") private var zoneBuzz = false
 
     private var pct: Double? { live.batteryPct ?? store.savedBattery }
     private var chosen: Bool { UserDefaults.standard.bool(forKey: "noop.strapChosen") }
@@ -150,7 +166,11 @@ struct StrapView: View {
                 Row("Name", "Also shown in your iPhone’s Bluetooth settings", value: live.advertisingName ?? "–", first: true) { renaming = true }
                 Row("Model", value: UserDefaults.standard.string(forKey: "selectedWhoopModel") ?? "WHOOP")
                 Row("Last synced", live.backfilling ? "Reading its history now" : "", value: synced)
-                Row("Buzz the strap", "To check it’s listening") { model.buzzStrapOnce() }
+                Row("Find your strap", "Makes it buzz") { model.buzzStrapOnce() }
+                Section2("What it can do")
+                DoubleTap(b: model.behavior)
+                Toggle2("Buzz in workouts", "When you reach a new heart rate zone", on: zoneBuzz) { zoneBuzz = $0 }
+                Row("Share your heart rate", "With Hevy, gym machines and bike computers", value: sharing ? "On" : "Off") { path.append(.share) }
             }
             Button(chosen ? "Change strap" : "Connect a strap") { Haptic.tick(); path.append(.connect) }.buttonStyle(Big(quiet: chosen)).padding(.top, 26)
         }
@@ -161,6 +181,39 @@ struct StrapView: View {
         guard let t = live.lastSyncedAt else { return "Not yet" }
         let m = Int((Date().timeIntervalSince1970 - t) / 60)
         return m < 1 ? "Just now" : m < 60 ? "\(m) min ago" : Fmt.string(Date(timeIntervalSince1970: t), "EEE HH:mm")
+    }
+}
+
+private struct DoubleTap: View {
+    @ObservedObject var b: BehaviorStore
+    var body: some View {
+        Row(title: "Double tap", sub: "Tap the strap twice, firmly", first: true) {
+            Picker("Double tap", selection: $b.doubleTapAction) { Text("Nothing").tag(MacActionKind.none); Text("Marks a moment").tag(MacActionKind.markMoment); Text("Buzzes the time").tag(MacActionKind.hapticClock) }.tint(.white)
+        }
+    }
+}
+
+/// The strap can send its heart rate like any chest strap, straight to other apps and machines.
+struct ShareHeartView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var live: LiveState
+    @AppStorage(PuffinExperiment.broadcastHrKey) private var on = false
+    var body: some View {
+        Page { BackHeader("Strap") } content: {
+            PageTitle("Share your heart rate", "Your strap then works like a chest strap for other apps and machines, while Noop+ keeps recording.").padding(.bottom, 14)
+            Toggle2("Share it", status, on: on, first: true) { v in on = v; live.sharing = nil; model.ble.setBroadcastHr(v) }.disabled(!live.connected).opacity(live.connected ? 1 : 0.4)
+            Section2("In Hevy")
+            Row("1. Open Profile, then Settings", first: true)
+            Row("2. Integrations, then Wearable Sensor")
+            Row("3. Pick \(live.advertisingName ?? "your strap")", "Your heart rate shows at the top right during a workout")
+            Section2("Anywhere else")
+            Text("Look for a heart rate sensor or Bluetooth monitor in the app’s settings, or on the machine. Garmin, Wahoo, Zwift and most gym machines know it.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    private var status: String {
+        if !live.connected { return "Connect your strap first" }
+        guard on else { return "" }
+        return live.sharing == nil ? "Telling your strap" : live.sharing! ? "Your strap confirmed it" : "Your strap didn’t confirm it. Try once more"
     }
 }
 

@@ -369,6 +369,8 @@ public final class LiveState: ObservableObject {
     /// SET_ADVERTISING_NAME_HARVARD ack, or a local validation message from BLEManager.renameStrap.
     /// Surfaced under the rename field; overwritten by the next attempt.
     @Published public var renameStatus: String? = nil
+    /// Noop+: whether the strap confirmed that it shares its heart rate. nil until it answered.
+    @Published public var sharing: Bool? = nil
     /// #592: the read-only extended-battery probe result (raw hex + payload triage + capture diff), or a
     /// `" waiting"` sentinel while a probe is in flight; nil otherwise. Drives the Devices result dialog so
     /// a capture is readable/copyable without a full log export. BLEManager writes it; cleared on disconnect

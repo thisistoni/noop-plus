@@ -149,13 +149,13 @@ enum BatteryNotifier {
         d.set(result.newFullAlerted, forKey: fullAlertedKey)
         if result.fireLow {
             post(identifier: "battery-low",
-                 title: String(localized: "Low battery"),
-                 body: String(localized: "Recharge your WHOOP before tonight."))
+                 title: String(localized: "Strap battery is low"),
+                 body: String(localized: "Charge it before tonight."))
         }
         if result.fireFull {
             post(identifier: "battery-full",
-                 title: String(localized: "Strap fully charged"),
-                 body: String(localized: "Your WHOOP is at 100%."))
+                 title: String(localized: "Strap is charged"),
+                 body: String(localized: "You can put it back on."))
         }
         // #514: the strap has dropped below 100% — pull the stale "fully charged" note (delivered
         // banner + any still-pending request) so it can't linger after the cell discharges.
@@ -181,8 +181,8 @@ enum BatteryNotifier {
         d.set(result.newAlerted, forKey: runtimeAlertedKey)
         if result.fire {
             post(identifier: "battery-runtime",
-                 title: String(localized: "Strap battery low"),
-                 body: String(localized: "\(BatteryEstimator.label(hours: remainingHours)) left on your WHOOP — recharge tonight."))
+                 title: String(localized: "Strap battery is low"),
+                 body: String(localized: "\(BatteryEstimator.label(hours: remainingHours)) left. Charge it tonight."))
         }
     }
 
@@ -221,8 +221,8 @@ enum BatteryNotifier {
         guard decision.fire, let lastSocPct, let lastTsSec else { return }
         let age = StaleBatteryAlertPolicy.ageLabel(decision.ageSeconds)
         post(identifier: "battery-stale",
-             title: String(localized: "WHOOP last seen low"),
-             body: String(localized: "\(lastSocPct)% when NOOP last heard from it, \(age) ago. Charge it before tonight."),
+             title: String(localized: "Strap battery was low"),
+             body: String(localized: "\(lastSocPct)% when Noop+ last heard from it, \(age) ago. Charge it before tonight."),
              interruptionLevel: .timeSensitive)
         // Persisted AFTER posting, keyed on the reading, so a failed post retries on the next wake.
         d.set(lastTsSec, forKey: staleAlertedTsKey)
@@ -237,8 +237,8 @@ enum BatteryNotifier {
         d.set(result.newAlerted, forKey: criticalAlertedKey)
         if result.fire {
             post(identifier: "battery-critical",
-                 title: String(localized: "Charge your WHOOP now"),
-                 body: String(localized: "\(pct)% left. The strap stops recording near 10% — it won't capture tonight unless you charge it."),
+                 title: String(localized: "Charge your strap now"),
+                 body: String(localized: "\(pct)% left. It stops recording near 10%, so it would miss tonight."),
                  interruptionLevel: .timeSensitive)
         }
     }
@@ -268,8 +268,8 @@ enum BatteryNotifier {
         d.set(result.newAlerted, forKey: bedtimeAlertedKey)
         if result.fire, let runway = result.runway {
             post(identifier: "battery-bedtime",
-                 title: String(localized: "Won't last the night"),
-                 body: String(localized: "\(BatteryEstimator.label(hours: runway.usableHours)) of recording left, but tonight needs about \(BatteryEstimator.label(hours: runway.requiredHours)). Charge before bed."),
+                 title: String(localized: "Your strap won’t last the night"),
+                 body: String(localized: "\(BatteryEstimator.label(hours: runway.usableHours)) left, and tonight needs about \(BatteryEstimator.label(hours: runway.requiredHours)). Charge it before bed."),
                  interruptionLevel: .timeSensitive)
         }
     }

@@ -17,11 +17,11 @@ enum Signal: String, CaseIterable, Identifiable {
         }
     }
     var unit: String {
-        switch self { case .hrv: "ms"; case .rhr: "bpm"; case .resp: "per min"; case .temp: "°C"; case .ox: "%"; case .steps: "" }
+        switch self { case .hrv: "ms"; case .rhr: "bpm"; case .resp: "per min"; case .temp: UnitText.temperatureName; case .ox: "%"; case .steps: "" }
     }
     func text(_ v: Double) -> String {
         switch self {
-        case .temp: Fmt.signed(v, 1)
+        case .temp: Fmt.signed(UnitText.temperature(v), 1)
         case .resp: String(format: "%.1f", v)
         case .steps: Int(v.rounded()).formatted(.number.grouping(.automatic).locale(Locale(identifier: "en_US")))
         default: "\(Int(v.rounded()))"
@@ -87,6 +87,8 @@ extension DayStore {
             return Normal(middle: v[v.count / 2], low: v[v.count / 10], high: v[min(v.count - 1, v.count * 9 / 10)])
         }
     }
+    /// Days a month's chart covers: all 30 once they exist, and before that only those there are, so it always fills the width.
+    var span30: Int { min(30, max(7, (days.prefix(30).last { d in Signal.allCases.contains { value($0, d) != nil } }?.offset ?? 0) + 1)) }
     func unusual(_ s: Signal, _ v: Double) -> Bool { s != .steps && normal(s).map { !$0.holds(v) } ?? false }
 
     /// The strap's readings from the newest night that are outside of their normal range.
@@ -97,12 +99,21 @@ extension DayStore {
 
 struct BodyView: View {
     @Binding var path: [Route]
+    @EnvironmentObject private var ble: BLEManager
+    /// Stays once a strap with electrodes was there, so the row doesn't come and go with the connection.
+    @AppStorage("ecg.seen") private var seen = false
+    private var ecg: Bool {
+        #if DEBUG
+        if CommandLine.arguments.contains("--demo-live") { return true }
+        #endif
+        return seen || ble.isWhoop5MG
+    }
     @EnvironmentObject private var store: DayStore
 
     var body: some View {
         let shown = Signal.allCases.filter { store.latest($0) != nil }
         Page {
-            HStack { Text("Body").font(.g(17, .semi)); Spacer(); if !shown.isEmpty { Text("Last 30 days").font(.g(15)).foregroundStyle(C.grey) } }
+            HStack { Text("Body").font(.g(17, .semi)); Spacer(); if !shown.isEmpty { Text("Last \(store.span30) days").font(.g(15)).foregroundStyle(C.grey) } }
         } content: {
             if shown.isEmpty {
                 PageTitle("Learning what’s normal for you.", "Readings start after the first night with your strap on.").padding(.bottom, 14)
@@ -111,6 +122,11 @@ struct BodyView: View {
                 PageTitle(title, line).padding(.bottom, 16)
                 ForEach(shown) { s in SignalRow(s: s) { path.append(.signal(s)) } }
             }
+            Section2("Heart and mind")
+            Row("Fitness age", store.fitness() == nil ? "After four nights" : "And your VO₂ max", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true) { path.append(.fitness) }
+            Row("Stress", "Through the day") { path.append(.stress) }
+            Row("Breathe", "Calm down, with the strap as your guide") { path.append(.breathe) }
+            if ecg { Row("ECG", "40 seconds, right on the strap") { path.append(.ecg) } }
         }
     }
     private var title: String {
@@ -161,11 +177,11 @@ private struct SignalRow: View {
         }
     }
     private var line: some View {
-        let p = (0..<30).compactMap { i -> (Int, Double)? in store.day(29 - i).flatMap { store.value(s, $0) }.map { (i, $0) } }
+        let n = store.span30, p = (0..<n).compactMap { i -> (Int, Double)? in store.day(n - 1 - i).flatMap { store.value(s, $0) }.map { (i, $0) } }
         let (lo, hi) = span(s, p.map(\.1), store.normal(s)), last = p.last?.0
         return Dots(p.map { "\($0.0):\($0.1)" }) { z in
             p.map { i, v in
-                Dot(x: 3 + CGFloat(i) * (z.width - 7) / 29, y: z.height - CGFloat((v - lo) / (hi - lo)) * z.height, r: i == last ? 5 : 2.4,
+                Dot(x: 3 + CGFloat(i) * (z.width - 7) / CGFloat(n - 1), y: z.height - CGFloat((v - lo) / (hi - lo)) * z.height, r: i == last ? 5 : 2.4,
                     c: store.unusual(s, v) ? .amber : i == last ? .pure : .mid, delay: Double(i) * 0.012)
             }
         }
@@ -211,7 +227,7 @@ struct SignalView: View {
                 }
                 .padding(.top, 34).padding(.bottom, 6)
                 if let n = store.normal(s) {
-                    Row(s == .ox ? "Usual for adults" : "Usual range", "The grey area in the chart", value: s == .temp ? "\(s.text(n.low)) to \(s.text(n.high)) °C" : "\(s.text(n.low)) to \(s.text(n.high))", first: true)
+                    Row(s == .ox ? "Usual for adults" : "Usual range", "The grey area in the chart", value: s == .temp ? "\(s.text(n.low)) to \(s.text(n.high)) \(s.unit)" : "\(s.text(n.low)) to \(s.text(n.high))", first: true)
                 } else {
                     Row("Usual range", "Needs four \(s == .steps ? "days" : "nights")", value: "–", first: true)
                 }
@@ -243,15 +259,17 @@ private struct SignalChart: View {
     @State private var at: Int?
 
     /// One dot a day. The year is drawn as weekly averages, so it stays a line you can follow.
+    private var count: Int { days == 30 ? store.span30 : days == 7 ? 7 : min(52, max(8, store.oldest / 7 + 1)) }
     private var points: [(i: Int, v: Double, day: Day)] {
-        if days <= 30 { return (0..<days).compactMap { i in store.day(days - 1 - i).flatMap { d in store.value(s, d).map { (i, $0, d) } } } }
-        return (0..<52).compactMap { w in
-            let ds = (0..<7).compactMap { store.day((51 - w) * 7 + $0) }, v = ds.compactMap { store.value(s, $0) }
+        if days <= 30 { return (0..<count).compactMap { i in store.day(count - 1 - i).flatMap { d in store.value(s, d).map { (i, $0, d) } } } }
+        let all = count
+        return (0..<all).compactMap { w in
+            let ds = (0..<7).compactMap { store.day((all - 1 - w) * 7 + $0) }, v = ds.compactMap { store.value(s, $0) }
             return v.isEmpty ? nil : (w, v.reduce(0, +) / Double(v.count), ds.last!)
         }
     }
     var body: some View {
-        let p = points, n = store.normal(s), n1 = CGFloat(days <= 30 ? days - 1 : 51), (lo, hi) = span(s, p.map(\.v), n)
+        let p = points, n = store.normal(s), n1 = CGFloat(count - 1), (lo, hi) = span(s, p.map(\.v), n)
         let sel = at.flatMap { a in p.first { $0.i == a } }
         HStack {
             Text(days == 365 ? "Average each week" : s == .steps ? "Each day" : "Each night").font(.g(15, .semi))
@@ -290,7 +308,7 @@ private struct SignalChart: View {
         }
         .frame(height: 210).padding(.top, 20).monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large)
         .accessibilityElement().accessibilityLabel("\(s.name) over time, between \(s.text(p.map(\.v).min() ?? 0)) and \(s.text(p.map(\.v).max() ?? 0)) \(s.unit)")
-        HStack { Text(days == 7 ? "6 days ago" : days == 30 ? "29 days ago" : "A year ago"); Spacer(); Text("Today").padding(.trailing, 18) }
+        HStack { Text(days <= 30 ? "\(count - 1) days ago" : count == 52 ? "A year ago" : "\(count) weeks ago"); Spacer(); Text("Today").padding(.trailing, 18) }
             .font(.g(13)).foregroundStyle(C.grey).padding(.top, 12)
             .onChange(of: days) { at = nil }
     }

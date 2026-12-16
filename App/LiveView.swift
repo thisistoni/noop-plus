@@ -12,7 +12,6 @@ struct LiveView: View {
         // Kept on screen while the page closes, after the engine has let go of it.
         Group { if let w = model.activeWorkout { page(w) } else { Color.black } }
             .background(Color.black.ignoresSafeArea()).foregroundStyle(.white)
-            .onAppear { model.startRealtimeHR() }.onDisappear { model.stopRealtimeHR() }
     }
 
     private func page(_ w: AppModel.ActiveWorkout) -> some View {
@@ -68,8 +67,8 @@ private struct Distance: View {
     let w: AppModel.ActiveWorkout
     var body: some View {
         let on = gps.pointCount > 1, t = w.elapsed()
-        Three([(on ? Three.km(gps.distanceM) : "–", "Kilometres"),
-               onFoot ? (on ? Three.pace(gps.paceSecPerKm) : "–", "Per kilometre") : (on && t > 0 ? String(format: "%.1f", gps.distanceM / t * 3.6) : "–", "Km per hour"),
+        Three([(on ? UnitText.far(gps.distanceM) : "–", UnitText.farName),
+               onFoot ? (on ? UnitText.pace(gps.paceSecPerKm) : "–", UnitText.paceName) : (on && t > 0 ? UnitText.speed(gps.distanceM / t) : "–", UnitText.speedName),
                ("", "")])
     }
 }
