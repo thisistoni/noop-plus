@@ -118,7 +118,6 @@ private struct WeekChart: View {
         let d = (0..<7).reversed().map { store.day($0) }
         let v = d.map { $0.flatMap { store.strain($0) }.map { Int($0.rounded()) } }
         let aim = store.today?.recovery.flatMap { $0 >= 34 ? Say.target($0).lowerBound : nil } ?? 0
-        let most = v.compactMap { $0 }.max() ?? 0
         VStack(spacing: 0) {
             GeometryReader { g in
                 Dots(v.map { $0 ?? -1 } + [aim]) { s in
@@ -126,7 +125,7 @@ private struct WeekChart: View {
                         (0..<92).map { k in
                             let on = k < (v[c] ?? 0), room = c == 6 && !on && k < aim
                             return Dot(x: x(c, s.width) + (CGFloat(k % 4) - 1.5) * 8.8, y: s.height - CGFloat(k / 4) * s.height / 23, r: on ? 3.7 : room ? 2 : k < 4 ? 1.3 : 0,
-                                       c: on ? (c == 6 || v[c] == most ? .amber : .slate) : room ? .aim : .dim, delay: Double(k / 4) * 0.014 + Double(c) * 0.03)
+                                       c: on ? (c == 6 ? .amber : .slate) : room ? .aim : .dim, delay: Double(k / 4) * 0.014 + Double(c) * 0.03)
                         }
                     }
                 }

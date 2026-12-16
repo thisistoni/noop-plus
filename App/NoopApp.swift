@@ -27,6 +27,7 @@ struct NoopApp: App {
         _store = StateObject(wrappedValue: store)
         Alerts.shared.attach(model, store)
         LockScreen.shared.attach(model, store)
+        EcgRecorder.tidy(model)
         OpenPlace.act = { if $0 == .moments { AppModel.shared?.markMoment() }; Door.shared.go($0) }
         _server = StateObject(wrappedValue: ServerLink(store: store, model: model))
         let health = HealthKitBridge(repo: model.repo, appleDeviceId: model.appleDeviceId, noopDeviceId: model.deviceId)
@@ -54,8 +55,6 @@ struct NoopApp: App {
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .onChange(of: store.version) { server.soon() }
-        // For the whole workout, also when its page is closed or the phone is locked.
-        .onChange(of: model.activeWorkout != nil) { _, on in on ? model.startRealtimeHR() : model.stopRealtimeHR() }
         .onChange(of: phase, initial: true) { _, p in
             if p == .active {
                 model.ble.requestSync(.foreground)
@@ -225,7 +224,7 @@ struct RootView: View {
         case .ecg: EcgView(path: path)
         case .ecgOne(let e): EcgOneView(e: e)
         case .breathe: BreatheView()
-        case .stress: StressView()
+        case .stress: StressView(path: path)
         }
     }
     private func enter(_ p: Place) {

@@ -13,7 +13,7 @@ struct AnswerChart: View {
         case .weeks: weekly
         case .split: split
         case .pair: pair
-        case .night: if let d = day, let n = d.night, !n.stages.isEmpty { VStack(alignment: .leading, spacing: 0) { head("Night to \(d.name.lowercasedDay)", Fmt.hours(n.asleepMin)); DepthChart(n: n) } }
+        case .night: if let d = day, let n = d.night, !n.stages.isEmpty { VStack(alignment: .leading, spacing: 0) { head(d.offset == 0 ? "Last night" : "Night to \(d.name.lowercasedDay)", Fmt.hours(n.asleepMin)); DepthChart(n: n) } }
         case .heart: if let d = day { HeartDay(d: d) }
         case .workout: if let w = workout { WorkoutPicture(w: w) }
         }

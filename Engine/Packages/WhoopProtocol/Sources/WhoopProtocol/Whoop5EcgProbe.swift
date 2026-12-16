@@ -234,7 +234,7 @@ public enum Whoop5EcgProbe {
     /// zero, and not a reading that failed to complete.
     public enum Window {
         public static let selectOrStop = 30
-        public static let capture = 60
+        public static let capture = 90
         public static let terminalGrace = 10
     }
 

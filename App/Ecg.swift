@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 import WhoopProtocol
@@ -30,7 +31,7 @@ struct Ecg: Codable, Identifiable, Hashable {
     @Published private(set) var bpm: Int?
     private(set) var samples: [Int16] = []
     private(set) var first = Date()          // when the first packet came, so the line can run smoothly behind it
-    private var best: [Int] = [], watch: Task<Void, Never>?, tried = false, last = Date(), began = Date()
+    private var best: [Int] = [], watch: Task<Void, Never>?, tried = false, heard = false, last = Date(), began = Date()
     private weak var model: AppModel?
     private var left = true
 
@@ -42,14 +43,14 @@ struct Ecg: Codable, Identifiable, Hashable {
     }
     private func begin() {
         guard let m = model else { return }
-        samples = []; best = []; progress = 0; bpm = nil; touching = true; began = Date(); last = Date(); step = .starting
+        samples = []; best = []; heard = false; progress = 0; bpm = nil; touching = true; began = Date(); last = Date(); step = .starting
         m.ble.onEcg = { [weak self] p in Task { @MainActor in self?.take(p) } }
         watch?.cancel()
         watch = Task { [weak self] in
             // The strap has to know the wrist, or the line is upside down. It remembers, so that's only sent when it changes.
             let key = "ecg.wrist." + (m.live.advertisingName ?? ""), want = self?.left == true ? 2 : 1
             if UserDefaults.standard.integer(forKey: key) != want {
-                m.ble.ecgSelectWrist(want == 2 ? .left : .right); UserDefaults.standard.set(want, forKey: key)
+                m.ble.ecgSelectWrist(want == 2 ? .left : .right)
                 try? await Task.sleep(for: .seconds(1))
             }
             if Task.isCancelled { return }
@@ -57,10 +58,12 @@ struct Ecg: Codable, Identifiable, Hashable {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self, !Task.isCancelled else { return }
-                if samples.isEmpty, Date().timeIntervalSince(began) > 9 { if tried { fail("Your strap didn’t send anything. Make sure it’s a WHOOP MG and close the WHOOP app.") } else { await unlock() }; return }
+                if heard { UserDefaults.standard.set(want, forKey: key) }
+                if !heard, Date().timeIntervalSince(began) > 9 { if tried { fail("Your strap didn’t send anything. Make sure it’s a WHOOP MG and close the WHOOP app.") } else { await unlock() }; return }
                 if !m.live.connected { fail("The strap lost its connection."); return }
-                if !samples.isEmpty, Date().timeIntervalSince(last) > 8 { fail("The recording stopped. Try again and keep your fingers still."); return }
-                if Date().timeIntervalSince(began) > 75 { samples.count >= 2500 ? finish(nil) : fail("There wasn’t enough contact. Press a little firmer."); return }
+                if heard, samples.isEmpty, Date().timeIntervalSince(began) > 30 { fail("Nothing to read yet. Touch both sides of the clasp and keep your fingers there."); return }
+                if heard, Date().timeIntervalSince(last) > 8 { samples.count >= 2500 ? finish(nil) : fail("The recording stopped. Try again and keep your fingers still."); return }
+                if Date().timeIntervalSince(began) > 80 { samples.count >= 2500 ? finish(nil) : fail("There wasn’t enough contact. Press a little firmer."); return }
             }
         }
     }
@@ -74,7 +77,7 @@ struct Ecg: Codable, Identifiable, Hashable {
     }
     private func take(_ p: LabradorR17) {
         guard step == .starting || step == .running else { return }
-        last = Date(); touching = p.presence
+        heard = true; last = Date(); touching = p.presence
         if p.presence || !samples.isEmpty {
             if samples.isEmpty { first = Date(); withAnimation(.snappy) { step = .running }; Haptic.tick() }
             samples += p.samples
@@ -98,6 +101,14 @@ struct Ecg: Codable, Identifiable, Hashable {
         let m = model; Task { try? await Task.sleep(for: .seconds(3)); m?.ble.requestSync(.foreground) }
     }
     func stop() { if step == .starting || step == .running { end() }; step = .idle }
+
+    /// If a recording was cut off, the strap goes on measuring. Tells it to stop once it's back.
+    static func tidy(_ m: AppModel) {
+        cut = m.live.$connected.removeDuplicates().filter { $0 }.delay(for: .seconds(6), scheduler: DispatchQueue.main).sink { [weak m] _ in
+            if let b = m?.ble, b.ecgMayBeRunning, b.onEcg == nil { b.ecgStopCapture(reportsResult: false) }
+        }
+    }
+    private static var cut: AnyCancellable?
 
     #if DEBUG
     /// A made-up heartbeat for the simulator.
@@ -123,7 +134,7 @@ struct EcgView: View {
     var body: some View {
         Page { BackHeader("Body") } content: {
             PageTitle("ECG", "The electrical signal of your heart, in 40 seconds.").padding(.bottom, 16)
-            if let e = all.first { Strip(samples: Array(e.samples.dropFirst(300).prefix(500))).frame(height: 110) } else { Hands().frame(maxWidth: .infinity).padding(.vertical, 10) }
+            if let e = all.first { Strip(samples: Array(e.samples.dropFirst(300).prefix(500))).frame(height: 110) } else { VStack(spacing: 6) { Hands(); Text("Touch both sides of the clasp with your other hand").font(.g(15)).foregroundStyle(C.grey).multilineTextAlignment(.center) }.frame(maxWidth: .infinity).padding(.vertical, 10) }
             Button("Record") { Haptic.tick(); recording = true }.buttonStyle(Big()).padding(.top, 18).disabled(!ready).opacity(ready ? 1 : 0.4)
             if !ready { Text(live.connected ? "This needs a WHOOP MG. The 5.0 and 4.0 have no electrodes." : "Connect your strap first.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 10) }
             if !all.isEmpty {
@@ -303,18 +314,23 @@ struct EcgOneView: View {
     }
 }
 
-/// One A4 page a doctor can read: 25 mm a second, on ECG paper.
+/// An A4 page for every 40 seconds that a doctor can read: 25 mm a second, on ECG paper.
 enum EcgPaper {
     @MainActor static func pdf(_ e: Ecg) -> URL? {
         let mm = 72 / 25.4, page = CGRect(x: 0, y: 0, width: 297 * mm, height: 210 * mm), left = 23.5 * mm, wide = 250 * mm, tall = 35 * mm
         let to = URL.temporaryDirectory.appending(path: "ECG \(Fmt.string(e.at, "yyyy-MM-dd HH.mm")).pdf")
         let d = UIGraphicsPDFRenderer(bounds: page).pdfData { k in
-            k.beginPage(); let c = k.cgContext
+            let c = k.cgContext
             func text(_ t: String, _ x: CGFloat, _ y: CGFloat, _ s: CGFloat, _ w: UIFont.Weight = .regular, _ col: UIColor = .black) { (t as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: s, weight: w), .foregroundColor: col]) }
-            text("ECG, single lead", left, 10 * mm, 17, .semibold)
-            text("\(Fmt.string(e.at, "d MMMM yyyy, HH:mm"))   Average heart rate \(e.bpm.map { "\($0) bpm" } ?? "not available")   \(e.left ? "Left" : "Right") wrist to the other hand   Signal: \(e.clear.lowercased())", left, 18 * mm, 10)
+            func words() {
+                text("ECG, single lead", left, 10 * mm, 17, .semibold)
+                text("\(Fmt.string(e.at, "d MMMM yyyy, HH:mm"))   Average heart rate \(e.bpm.map { "\($0) bpm" } ?? "not available")   \(e.left ? "Left" : "Right") wrist to the other hand   Signal: \(e.clear.lowercased())", left, 18 * mm, 10)
+                text("25 mm per second. The height is not calibrated in millivolts. Recorded with a WHOOP MG and Noop+, which is not a medical device.", left, 191 * mm, 9, .regular, .darkGray)
+            }
             let (lo, hi) = reach(e.samples[...])
-            for r in 0..<4 {
+            for at in 0..<max(4, Int((e.seconds / 10).rounded(.up))) {
+                let r = at % 4
+                if r == 0 { k.beginPage(); words() }
                 let y = (27 + CGFloat(r) * 40) * mm
                 for (gap, col) in [(1.0, UIColor(red: 1, green: 0.87, blue: 0.87, alpha: 1)), (5.0, UIColor(red: 1, green: 0.68, blue: 0.68, alpha: 1))] {
                     c.setStrokeColor(col.cgColor); c.setLineWidth(gap == 1 ? 0.25 : 0.5)
@@ -322,12 +338,11 @@ enum EcgPaper {
                     for v in stride(from: 0.0, through: 35, by: gap) { c.move(to: CGPoint(x: left, y: y + v * mm)); c.addLine(to: CGPoint(x: left + wide, y: y + v * mm)) }
                     c.strokePath()
                 }
-                let p = e.samples.dropFirst(r * 1000).prefix(1000); guard p.count > 2 else { continue }
+                let p = e.samples.dropFirst(at * 1000).prefix(1000); guard p.count > 2 else { continue }
                 c.setStrokeColor(UIColor.black.cgColor); c.setLineWidth(0.8); c.setLineJoin(.round)
                 for (i, v) in p.enumerated() { let q = CGPoint(x: left + CGFloat(i) / 1000 * wide, y: y + tall - CGFloat((Double(v) - lo) / (hi - lo)) * tall); i == 0 ? c.move(to: q) : c.addLine(to: q) }
                 c.strokePath()
             }
-            text("25 mm per second. The height is not calibrated in millivolts. Recorded with a WHOOP MG and Noop+, which is not a medical device.", left, 191 * mm, 9, .regular, .darkGray)
         }
         return (try? d.write(to: to)) == nil ? nil : to
     }

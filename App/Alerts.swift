@@ -68,7 +68,7 @@ enum Alert: String, CaseIterable, Identifiable {
 
     private func changed() async {
         guard store.loaded else { return }
-        glance(); await store.lookForWorkout(); bedtime()
+        glance(); await look(); bedtime()
         guard let t = store.today else { return }
         let now = Date(), hour = Calendar.current.component(.hour, from: now)
         // The first version of a night can still grow, so it has to be over for a while.
@@ -83,25 +83,35 @@ enum Alert: String, CaseIterable, Identifiable {
             post(.health, "Some readings are unusual", (n.isEmpty ? "Last night was off from your normal." : "Off from your normal: \(n.joined(separator: ", ")).") + " Take it easy today.", key: t.key)
         }
         if let w = store.found {
-            post(.workout, "Was this a workout?", "\(Fmt.span(w.minutes)) at \(Fmt.string(w.start, "HH:mm"))\(w.sure ? ", looks like \(w.sport.lowercased())" : "").", key: "\(Int(w.start.timeIntervalSince1970))", category: "workout")
+            post(.workout, "Was this a workout?", "\(Fmt.span(w.minutes)) at \(Fmt.string(w.start, "HH:mm"))\(w.sure ? ", looks like \(w.sport.lowercased())" : "").", key: "\(Int(w.start.timeIntervalSince1970))", category: "workout",
+                 info: ["from": w.start.timeIntervalSince1970, "to": w.end.timeIntervalSince1970, "sport": w.sport])
         }
         if Calendar.current.component(.weekday, from: now) == 2, hour >= 8, let w = store.week(1), w.days >= 4 { post(.week, "Your week", w.line, key: t.key) }
     }
+    /// Reads two days of heart rate, so during a long sync it isn't done after every piece.
+    private func look() async {
+        guard model.activeWorkout == nil, later == nil else { return }
+        let wait = 120 - Date().timeIntervalSince(looked)
+        if wait > 0 { later = Task { try? await Task.sleep(for: .seconds(wait)); later = nil; await changed() }; return }
+        looked = Date(); await store.lookForWorkout()
+    }
+    private var looked = Date.distantPast, later: Task<Void, Never>?
     private func glanceHead(_ t: Day) -> String { t.recovery.map { $0 >= 67 ? "Recovered. Go hard today." : $0 >= 34 ? "Steady. Keep it moderate." : "Run down. Take it easy." } ?? "" }
 
     /// Once per `key`, and not while someone is looking at the app, which shows the same thing.
-    private func post(_ a: Alert, _ title: String, _ body: String, key: String, category: String = "") {
+    private func post(_ a: Alert, _ title: String, _ body: String, key: String, category: String = "", info: [String: Any] = [:]) {
         guard on(a), d.string(forKey: "alert.done." + a.rawValue) != key else { return }
         d.set(key, forKey: "alert.done." + a.rawValue)
         guard UIApplication.shared.applicationState != .active, allowed == true else { return }
-        let c = UNMutableNotificationContent(); c.title = title; c.body = body; c.sound = .default; c.categoryIdentifier = category
+        let c = UNMutableNotificationContent(); c.title = title; c.body = body; c.sound = .default; c.categoryIdentifier = category; c.userInfo = info
         if a == .health { c.interruptionLevel = .active }
         center.add(UNNotificationRequest(identifier: a.rawValue, content: c, trigger: nil))
     }
     private func bedtime() {
         center.removePendingNotificationRequests(withIdentifiers: ["bedtime"])
         guard on(.bedtime), allowed == true, let b = store.bedtime, let w = store.usualWake,
-              let at = Calendar.current.date(byAdding: .minute, value: 1440 + b - 30, to: Calendar.current.startOfDay(for: Date())), at > Date() else { return }
+              // For someone who goes to bed after midnight, tonight can still be ahead in the first hours of the day.
+              let at = [b - 30, 1440 + b - 30].compactMap({ Calendar.current.date(byAdding: .minute, value: $0, to: Calendar.current.startOfDay(for: Date())) }).first(where: { $0 > Date() }) else { return }
         let c = UNMutableNotificationContent(); c.title = "Bed by \(Fmt.clock(minutes: b))"; c.sound = .default
         c.body = "That gives you \(Fmt.hours(Double(w - b - 10))) before you usually get up at \(Fmt.clock(minutes: w))."
         center.add(UNNotificationRequest(identifier: "bedtime", content: c, trigger: UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at), repeats: false)))
@@ -128,12 +138,15 @@ enum Alert: String, CaseIterable, Identifiable {
     nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
     nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
         let id = r.notification.request.identifier, act = r.actionIdentifier
-        await MainActor.run { Task { await self.tapped(id, act) } }
+        let i = r.notification.request.content.userInfo
+        var w: Draft?
+        if let a = i["from"] as? Double, let b = i["to"] as? Double, let s = i["sport"] as? String { w = Draft(kind: .found, start: Date(timeIntervalSince1970: a), end: Date(timeIntervalSince1970: b), sport: s) }
+        await tapped(id, act, w)         // iOS may stop the app as soon as this returns
     }
-    private func tapped(_ id: String, _ act: String) async {
+    private func tapped(_ id: String, _ act: String, _ w: Draft?) async {
         if act == "save" || act == "no" {
-            for _ in 0..<40 where store.found == nil { if store.loaded { await store.lookForWorkout() }; if store.found == nil { try? await Task.sleep(for: .milliseconds(500)) } }
-            guard let w = store.found else { return }
+            guard let w else { return }
+            for _ in 0..<40 where !store.loaded { try? await Task.sleep(for: .milliseconds(500)) }
             if act == "save" { await store.save(w) } else { store.notAWorkout(w) }
         } else { Door.shared.go(id.hasPrefix("battery") ? .strap : Alert(rawValue: id)?.place ?? .today) }
     }

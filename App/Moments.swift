@@ -55,7 +55,7 @@ struct MomentsView: View {
     var body: some View {
         let months = Dictionary(grouping: model.moments) { Fmt.string($0, "yyyy-MM") }.sorted { $0.key > $1.key }
         Page { BackHeader("Back") } content: {
-            PageTitle("Moments", "Mark anything worth remembering, and see what your heart did.").padding(.bottom, 14)
+            PageTitle("Moments", "Something just happened? Mark it, and see how your heart reacted.").padding(.bottom, 14)
             Button("Mark this moment") { Haptic.tick(); model.markMoment(); open = model.moments.last.map(Marked.init) }.buttonStyle(Big())
             Toggle2("Double tap your strap", "Marks a moment without your phone", on: model.behavior.doubleTapAction == .markMoment) { model.behavior.doubleTapAction = $0 ? .markMoment : .none; model.objectWillChange.send() }.padding(.top, 14)
             LazyVStack(spacing: 0) {

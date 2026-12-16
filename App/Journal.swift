@@ -43,8 +43,8 @@ struct Habit: Identifiable, Hashable, Codable {
     }
     func forget(_ h: Habit) { own.removeAll { $0 == h }; picked.removeAll { $0 == h }; keep() }
     /// One after the other, so two quick taps can't overtake each other.
-    func save(_ yes: Set<Habit>, _ day: String, _ m: AppModel) {
-        let all = Set(picked).union(yes), before = last
+    func save(_ yes: Set<Habit>, before known: Set<Habit>, _ day: String, _ m: AppModel) {
+        let all = Set(picked).union(yes).union(known), before = last
         last = Task { await before?.value; for h in all { await m.repo.saveJournalAnswer(day: day, question: h.question, answeredYes: yes.contains(h)) } }
     }
 }
@@ -57,6 +57,7 @@ struct JournalChips: View {
     @ObservedObject private var habits = Habits.shared
     @State private var on: Set<Habit> = []
     @State private var answered = false
+    @State private var known: Set<Habit> = []     // answers from an import or a habit that's no longer asked about can be taken back too
 
     var body: some View {
         Section2(d.offset == 0 ? "Anything different yesterday?" : "What was different the day before?")
@@ -66,10 +67,10 @@ struct JournalChips: View {
             chip("Nothing", answered && on.isEmpty) { on = []; save() }
         }
         .padding(.top, 12)
-        Row("What it does to you", "And what Noop+ asks about", action: open).padding(.top, 16)
+        Row("Your habits", "What each one does to your recovery", action: open).padding(.top, 16)
             .task(id: "\(d.key)\(habits.picked.count)") {
                 let a = await model.repo.nativeJournalAnswers(day: d.key)
-                on = Set(a.filter(\.value).keys.map { Habit(name: Habit.label($0), question: $0) }); answered = !a.isEmpty
+                on = Set(a.filter(\.value).keys.map { Habit(name: Habit.label($0), question: $0) }); known = on; answered = !a.isEmpty
             }
     }
     private func chip(_ t: String, _ on: Bool, _ go: @escaping () -> Void) -> some View {
@@ -79,7 +80,7 @@ struct JournalChips: View {
         .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : [])
     }
     /// Filed under the morning after, which is the recovery it can change.
-    private func save() { answered = true; habits.save(on, d.key, model) }
+    private func save() { answered = true; known.formUnion(on); habits.save(on, before: known, d.key, model) }
 }
 
 /// What's asked each day.
@@ -88,7 +89,7 @@ struct HabitsView: View {
     @State private var text = ""
     var body: some View {
         Page { BackHeader("Back") } content: {
-            PageTitle("What to ask about", "Pick the few that matter to you.").padding(.bottom, 14)
+            PageTitle("Habits you track", "Pick the few that matter to you.").padding(.bottom, 14)
             HStack(spacing: 10) {
                 TextField("Add your own", text: $text).font(.g(17)).submitLabel(.done).onSubmit(add).padding(.horizontal, 18).frame(height: 56).background(C.card, in: RoundedRectangle(cornerRadius: 18))
                 if !text.isEmpty { Button("Add", action: add).font(.g(17, .semi)).frame(height: 56).padding(.horizontal, 8).buttonStyle(Press()) }
@@ -130,7 +131,7 @@ struct JournalView: View {
 
     var body: some View {
         Page { BackHeader("Back") } content: {
-            PageTitle("What it does to you", "Your average recovery the morning after, with and without it.").padding(.bottom, 14)
+            PageTitle("Your habits", "Your recovery the morning after, with and without each.").padding(.bottom, 14)
             if let l = lines {
                 let known = l.filter { $0.e != nil }, open = l.filter { $0.e == nil }
                 ForEach(Array(known.enumerated()), id: \.element.id) { i, x in EffectRow(name: x.name, e: x.e!, first: i == 0) }
@@ -140,8 +141,8 @@ struct JournalView: View {
                 }
                 if l.isEmpty { Text("Nothing noted yet. Answer the question at the bottom of Today, and it builds up here.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true) }
             }
-            Section2("Your questions")
-            Row("What to ask about", Habits.shared.picked.map(\.name).prefix(3).joined(separator: ", ") + (Habits.shared.picked.count > 3 ? " and \(Habits.shared.picked.count - 3) more" : ""), first: true) { path.append(.habits) }
+            Section2("Change the list")
+            Row("Habits you track", Habits.shared.picked.map(\.name).prefix(3).joined(separator: ", ") + (Habits.shared.picked.count > 3 ? " and \(Habits.shared.picked.count - 3) more" : ""), first: true) { path.append(.habits) }
         }
         .task(id: store.version) {
             guard store.loaded else { return }
@@ -172,7 +173,7 @@ private struct EffectRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(name).font(.g(17, .medium)); Spacer()
-                Text(!e.significant ? "No clear difference" : d == 0 ? "Same" : "\(abs(d)) \(d < 0 ? "lower" : "higher")").font(.g(17, .medium))
+                Text(!e.significant ? d == 0 ? "Same" : "\(abs(d)) \(d < 0 ? "lower" : "higher"), could be chance" : d == 0 ? "Same" : "\(abs(d)) \(d < 0 ? "lower" : "higher")").font(.g(17, .medium))
                     .foregroundStyle(!e.significant ? C.grey : d < 0 ? C.runDownText : .white)
             }
             bar("With", e.meanWith, e.nWith, e.significant && d < 0 ? C.runDown : C.recovered)

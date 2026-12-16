@@ -222,7 +222,7 @@ struct DepthChart: View {
     }
     var body: some View {
         let st = stages
-        Text(at.map { "\(Fmt.clock(n.start + Int((Double($0) + 0.5) * Double(n.end - n.start) / Double(Self.cols))))  \(name(st[$0]))" } ?? "Longer is deeper")
+        Text(at.map { "\(Fmt.clock(n.start + Int((Double($0) + 0.5) * Double(n.end - n.start) / Double(Self.cols))))  \(name(st[$0]))" } ?? "The lower, the deeper you slept")
             .font(.g(15)).foregroundStyle(at == nil ? C.grey : .white).monospacedDigit().padding(.top, 24)
         Dots("\(n.start)\(n.end)\(st.joined())") { s in
             st.enumerated().flatMap { c, q in

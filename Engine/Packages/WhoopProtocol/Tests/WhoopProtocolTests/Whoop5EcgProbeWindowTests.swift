@@ -14,7 +14,7 @@ final class Whoop5EcgProbeWindowTests: XCTestCase {
     func testCaptureWindowOutlastsTheMeasuredTerminalFrame() {
         // The whole defect in one assertion: 30 s cannot reach a frame that lands at 38 to 39 s.
         XCTAssertGreaterThan(Whoop5EcgProbe.Window.capture, 39)
-        XCTAssertEqual(Whoop5EcgProbe.Window.capture, 60)
+        XCTAssertEqual(Whoop5EcgProbe.Window.capture, 90)
         // A run waiting on a COMMAND_RESPONSE is not waiting on a reading, so it keeps the short window.
         XCTAssertEqual(Whoop5EcgProbe.Window.selectOrStop, 30)
         // Long enough to outlast the measured 2-to-9 s unset variability window after the terminal frame.

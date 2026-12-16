@@ -13,10 +13,16 @@ import Foundation
         model = m; store = s
         PauseWorkout.act = { [weak self] in self?.model.toggleWorkoutPause(); self?.update(now: true) }
         activity = Activity<WorkoutAttributes>.activities.first
+        // Every second for the whole workout, also when its page is closed, the phone is locked, or iOS restarted the app in between.
+        m.$activeWorkout.map { $0 != nil }.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] on in
+            guard let self, on != streaming else { return }
+            streaming = on; on ? model.startRealtimeHR() : model.stopRealtimeHR()
+        }.store(in: &bag)
         m.$activeWorkout.map { $0.map { "\($0.start)\($0.sport)\($0.isPaused)" } }.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.update(now: true) }.store(in: &bag)
         m.live.$heartRate.throttle(for: .seconds(2), scheduler: DispatchQueue.main, latest: true).sink { [weak self] _ in self?.feel() }.store(in: &bag)
         m.live.$heartRate.throttle(for: .seconds(2), scheduler: DispatchQueue.main, latest: true).sink { [weak self] _ in self?.update(now: false) }.store(in: &bag)
     }
+    private var streaming = false
     private var zone = -1, next = -1, held = 0, buzzed = Date.distantPast
     /// Buzzes once in a harder zone and twice in an easier one. Only after a few seconds in it, so it's quiet at the border between two.
     private func feel() {
@@ -42,8 +48,8 @@ import Foundation
         guard s != shown, now || Date().timeIntervalSince(last) >= 3 else { return }
         shown = s; last = Date()
         let c = ActivityContent(state: s, staleDate: w.isPaused ? nil : Date().addingTimeInterval(120))
-        if let a = activity, a.activityState == .active, a.attributes.sport == w.sport { then { await a.update(c) } }
-        else if activity == nil || activity?.activityState != .active {
+        if let a = activity, alive(a), a.attributes.sport == w.sport { then { await a.update(c) } }
+        else if activity.map({ !alive($0) }) ?? true {
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             activity = try? Activity.request(attributes: WorkoutAttributes(sport: w.sport), content: c)
         } else {
@@ -52,6 +58,8 @@ import Foundation
             activity = try? Activity.request(attributes: WorkoutAttributes(sport: w.sport), content: c)
         }
     }
+    /// Stale only means the strap was quiet for a while. A new one can't be started while the phone is locked.
+    private func alive(_ a: Activity<WorkoutAttributes>) -> Bool { a.activityState == .active || a.activityState == .stale }
     /// One after the other, so an older heart rate can't arrive after a newer one.
     private func then(_ go: @escaping () async -> Void) { let b = chain; chain = Task { await b?.value; await go() } }
 }

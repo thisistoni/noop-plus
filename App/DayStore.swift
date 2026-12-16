@@ -280,7 +280,7 @@ final class DayStore: ObservableObject {
             (StrainScorer.strain(hr, maxHR: top, restingHR: rest, method: .edwards, sex: sex), Self.zoneMinutes(hr, rest: rest, top: top))
         }.value
         x.liveStrain = r.0; x.zones = r.1
-        if o == 0 { x.stress = await StressDayCurve.today(repo: repo)?.result.hours.last(where: \.hasData)?.level }
+        if o == 0 { x.stress = await StressDayCurve.today(repo: repo, personalBaseline: true)?.result.timeline.last(where: \.hasData)?.level }
         details[d.key] = x
     }
 

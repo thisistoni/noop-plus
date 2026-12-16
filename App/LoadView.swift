@@ -12,12 +12,12 @@ struct Load {
     var title: String { switch state { case .easy: "Easing off"; case .steady: ratio < 0.9 ? "A little lighter" : "Steady"; case .building: "Building up"; case .steep: "Rising fast" } }
     var line: String {
         let p = Int(((ratio - 1) * 100).rounded())
-        return abs(p) < 3 ? "The last week was like your last six." : "The last week was \(abs(p))% \(p > 0 ? "harder" : "easier") than your last six."
+        return abs(p) < 3 ? "This week is like your usual." : "The last 7 days were \(abs(p))% \(p > 0 ? "harder" : "easier") than your usual."
     }
     var advice: String {
         switch state {
         case .easy: "Good for a rest week. If it stays like this, fitness slowly goes."
-        case .steady: "Enough to keep what you have."
+        case .steady: "Enough to hold your fitness."
         case .building: "Fitness grows here. Keep an eye on your recovery."
         case .steep: "Your body has little time to adapt. Plan an easier day or two."
         }
@@ -50,10 +50,9 @@ struct LoadView: View {
                 LoadChart(l: l, tall: 220).padding(.top, 24)
                 Text(l.advice).font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 22)
                 Section2("How to read it")
-                Row("The line", "How much you did in the last 7 days. Recent days count most", first: true)
-                Row("The grey area", "80 to 130% of your usual load over six weeks")
-                Row("Above it", "More than you’re used to, so injuries and bad recovery get likelier")
-                Row("Below it", "Less than you’re used to, so you rest but lose a little fitness over time")
+                Row("The dots", "How much you did in the 7 days before", first: true)
+                Row("The grey area", "What you’re used to from the last six weeks")
+                Row("Above it", "More than you’re used to. Injuries get likelier")
             } else { PageTitle("Not enough days yet.", "This needs about three weeks with your strap.") }
         }
     }

@@ -149,10 +149,10 @@ private struct DayContent: View {
         if store.oldest == 0, d.isEmpty {
             Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others") { path.append(.bring) }.padding(.top, 24)
         }
-        if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) }
+        if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
         DayChart(d: d, path: $path)
         if store.oldest > 0, d.offset < 60 { JournalChips(d: d) { path.append(.journal) } }
-        if d.offset == 0, store.oldest > 0 { Row("Moments", "Mark something about right now") { path.append(.moments) } }
+        if d.offset == 0, store.oldest > 0 { Row("Moments", "Something just happened? Mark it") { path.append(.moments) } }
     }
 
     // MARK: The three scores
@@ -253,8 +253,8 @@ private struct DayContent: View {
                 let done = r >= 34 && (strain ?? 0) >= Double(t.lowerBound)
                 Row(title: done ? "You’ve done enough" : r >= 67 ? "Train hard" : r >= 34 ? "Train moderately" : "Keep it light",
                     sub: done ? "Anything more is up to you" : r < 34 ? "Stay under a strain of \(t.upperBound)" : "A strain of \(t.lowerBound) to \(t.upperBound) suits today", first: true,
-                    action: { session.start(model) }) {
-                    Text(model.activeWorkout == nil ? "Start" : "Open").font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(C.card, in: Capsule())
+                    action: done && model.activeWorkout == nil ? nil : { session.start(model) }) {
+                    if !done || model.activeWorkout != nil { Text(model.activeWorkout == nil ? "Start" : "Open").font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(C.card, in: Capsule()) }
                 }
             }
             if let b = bed, let w = store.usualWake {
@@ -285,7 +285,7 @@ struct Tanks: View {
 
 private struct RightNow: View {
     let d: Day
-    let openBody: () -> Void
+    let openBody: () -> Void, openStress: () -> Void
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var live: LiveState
     @EnvironmentObject private var model: AppModel
@@ -294,7 +294,7 @@ private struct RightNow: View {
         HStack(alignment: .top, spacing: 0) {
             let bpm = live.connected ? model.bpm ?? live.heartRate : nil
             item(bpm.map(String.init), "Heart rate", beat: bpm)
-            item(store.details[d.key]?.stress.map { $0 < 1 ? "Low" : $0 < 2 ? "Medium" : "High" }, "Stress")
+            Button { Haptic.tick(); openStress() } label: { item(store.details[d.key]?.stress.map { $0 < 1 ? "Low" : $0 < 2 ? "Medium" : "High" }, "Stress") }.buttonStyle(Press())
             Button { Haptic.tick(); openBody() } label: { item(body_, "Body") }.buttonStyle(Press())
         }
         .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)

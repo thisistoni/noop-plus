@@ -17,6 +17,7 @@ Changed here:
 - `AppleDemoSeeder`: sleep efficiency as a fraction, like everywhere else (demo data only).
 - `WearableImporter`: Oura, Fitbit, Garmin and Mi Band files store sleep efficiency as a fraction, not as a percentage.
 - `BLEManager.onEcg`: hands every ECG packet to the app. `LiveState.sharing`: whether the strap confirmed that it shares its heart rate.
+- `Whoop5EcgProbe.Window.capture` is 90 s instead of 60 s, so there is time to touch the clasp before a recording of 39 s.
 - `StrandiOS`: Siri shortcuts, the icon menu, Live Activities and the route export are gone, the app has its own. `AppModel+iOS` only keeps `readyStrap`, which waits for a connection.
 - `AppModel`: no widget snapshot, no notification about unusual readings and no smart alarm when the app opens. The app does the first two itself.
 - `BatteryNotifier`: shorter texts.

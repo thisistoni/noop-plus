@@ -28,11 +28,11 @@ struct FitnessView: View {
                 let w = weeks
                 if w.count > 3 { chart(w).padding(.top, 26) }
                 Section2("What it’s made of")
-                Row("Resting heart rate", "The middle of your last 7 nights. Lower is fitter", value: "\(Int(f.resting)) bpm", first: true)
+                Row("Resting heart rate", "Average of your last 7 nights. Lower is fitter", value: "\(Int(f.resting)) bpm", first: true)
                 Row("Active days", "With a strain of 30 or more, in the last 7 days", value: "\(f.active)")
-                Text("Compared with an average person your age, who has a resting heart rate of 65 and trains a few times a week. Give it a few weeks to move.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+                Text("Compared with a typical \(p.age)-year-old: 65 bpm at rest, and a few workouts a week.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 Section2("VO₂ max")
-                Row("Oxygen your body can use", f.rough ? "A rough estimate from your heart rate" : "Estimated from waist, resting heart rate and activity", value: f.vo2.map { "\(Int($0.rounded()))" } ?? "–", first: true)
+                Row("How much oxygen you can use", f.rough ? "A rough estimate from your heart rate" : "Estimated from waist, resting heart rate and activity", value: f.vo2.map { "\(Int($0.rounded()))" } ?? "–", first: true)
                 Row(title: "Waist", sub: p.waistCm > 0 ? "" : "Makes the estimate better") {
                     HStack(spacing: 8) {
                         round("minus", "Less") { p.waistCm = p.waistCm == 0 ? 85 : max(50, p.waistCm - 1) }

@@ -172,6 +172,7 @@ struct Page<H: View, B: View>: View {
     @ViewBuilder var content: B
     /// The system's tab bar already makes room for itself, ours doesn't.
     private static var below: CGFloat { if #available(iOS 26.1, *) { 40 } else { 130 } }
+    private static var fade: CGFloat { if #available(iOS 26.1, *) { 70 } else { 0 } }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -182,6 +183,14 @@ struct Page<H: View, B: View>: View {
                     })
             }
             .coordinateSpace(name: "page").scrollIndicators(.hidden)
+            .overlay(alignment: .bottom) {
+                // Fades out under the tab bar, so no half words shine through its glass.
+                VStack(spacing: 0) {
+                    LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.94), location: 0.55), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 150)
+                    Color.black.frame(height: 120)
+                }
+                .offset(y: 120).ignoresSafeArea().allowsHitTesting(false).offset(y: Self.fade)
+            }
             .environment(\.toTop, { withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) } })
             .safeAreaInset(edge: .top, spacing: 0) {
                 header.frame(height: 52).padding(.horizontal, 24).background(bar.ignoresSafeArea(edges: .top))

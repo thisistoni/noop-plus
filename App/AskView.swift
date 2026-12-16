@@ -8,13 +8,14 @@ final class Chat: ObservableObject {
     @Published private(set) var turns: [Turn] = []
     @Published private(set) var talks: [Talk] = []         // newest first
     @Published private(set) var busy = false
-    private var talk = UUID()
+    private var talk = UUID(), unread = false
     private var job: Task<Void, Never>?
     private var context: (made: Date, text: String)?
     private static let file = URL.applicationSupportDirectory.appending(path: "chats.json"), old = URL.applicationSupportDirectory.appending(path: "ask.json")
 
     init() {
         if let d = try? Data(contentsOf: Self.file), let t = try? JSONDecoder().decode([Talk].self, from: d) { talks = t }
+        else if FileManager.default.fileExists(atPath: Self.file.path) { unread = (try? Data(contentsOf: Self.file)) == nil }
         else if let d = try? Data(contentsOf: Self.old), let t = try? JSONDecoder().decode([Turn].self, from: d), !t.isEmpty {
             talks = [Talk(at: (try? Self.old.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date(), turns: t)]; write()
         }
@@ -37,9 +38,18 @@ final class Chat: ObservableObject {
         // Right after closing the app you go on where you were. Later it starts fresh.
         if let t = talks.first, Date().timeIntervalSince(t.at) < 1800 { talk = t.id; turns = t.turns }
     }
+    /// iOS can start the app while the phone is still locked. Then the old chats weren't readable, and must not be lost.
+    @discardableResult func readable() -> Bool {
+        guard unread else { return true }
+        guard let d = try? Data(contentsOf: Self.file) else { return false }
+        unread = false
+        if let t = try? JSONDecoder().decode([Talk].self, from: d) { talks += t.filter { o in !talks.contains { $0.id == o.id } } }
+        return true
+    }
     private func write() {
+        guard readable() else { return }
         try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-        if (try? JSONEncoder().encode(talks).write(to: Self.file, options: [.atomic, .completeFileProtection])) != nil { try? FileManager.default.removeItem(at: Self.old) }
+        if (try? JSONEncoder().encode(talks).write(to: Self.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil { try? FileManager.default.removeItem(at: Self.old) }
     }
     private func save() {
         guard !turns.isEmpty else { return }
@@ -120,7 +130,7 @@ struct AskView: View {
                 guard n > old, let id = chat.turns.last?.id else { return }
                 Task { try? await Task.sleep(for: .milliseconds(60)); withAnimation(.snappy(duration: 0.45)) { proxy.scrollTo(id, anchor: .top) } }
             }
-            .onAppear { if let id = chat.turns.last?.id { proxy.scrollTo(id, anchor: .top) } }
+            .onAppear { chat.readable(); if let id = chat.turns.last?.id { proxy.scrollTo(id, anchor: .top) } }
             .onChange(of: chat.turns.first?.id) { if let id = chat.turns.last?.id { proxy.scrollTo(id, anchor: .top) } }
             .safeAreaInset(edge: .top, spacing: 0) { header.frame(height: 52).padding(.horizontal, 24).background(Color.black.ignoresSafeArea(edges: .top)) }
             .safeAreaInset(edge: .bottom, spacing: 0) { if ai.ready { field } }
