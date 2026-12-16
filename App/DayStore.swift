@@ -67,17 +67,35 @@ enum Fmt {
     }
 }
 
-/// One clock hour in the day chart.
+/// One column in the heart rate chart: an hour, or less when zoomed in.
 struct Hour: Equatable {
     enum Kind { case none, awake, sleep, deep, workout }
-    var bpm = 0, kind = Kind.none
+    var bpm = 0, top = 0, kind = Kind.none      // average and highest
+}
+
+/// How much of the day the heart rate chart shows.
+enum Zoom: Int, CaseIterable {
+    case day, sixHours, hour, tenMinutes
+    var step: Int { [3600, 900, 150, 20][rawValue] }
+    var columns: Int { self == .tenMinutes ? 30 : 24 }
+    var length: Int { step * columns }
+    var name: String { ["24 h", "6 h", "1 h", "10 min"][rawValue] }
+    /// Columns between two times on the axis.
+    var tick: Int { self == .tenMinutes ? 6 : 4 }
+}
+
+/// A stretch of heart rate, ready to draw.
+struct HeartWindow: Equatable {
+    var zoom = Zoom.day, from = 0
+    var columns = [Hour](repeating: Hour(), count: 24)
+    var low: Int?, high: Int?, peak: Int?       // peak is when the highest reading was
+    var to: Int { from + zoom.length }
 }
 
 /// Everything about one day that has to be read from the raw samples.
 struct DayDetail {
     var from = 0                             // always a full hour
-    var hours = [Hour](repeating: Hour(), count: 24)
-    var low: Int?, high: Int?
+    var heart = HeartWindow()
     var workouts: [WorkoutRow] = []
     var liveStrain: Double?
     var zones: [Double] = []                 // minutes: below zone 1, then zones 1 to 5
@@ -244,33 +262,7 @@ final class DayStore: ObservableObject {
 
         let allRows = await repo.workoutRows(days: o + 3)
         x.workouts = allRows.filter { $0.endTs > x.from && $0.startTs < to && Self.counts($0) }.sorted { $0.startTs < $1.startTs }
-        let buckets = await repo.hrBuckets(from: x.from, to: to, bucketSeconds: 300)
-        x.low = buckets.map(\.minBpm).min().map { Int($0.rounded()) }
-        x.high = buckets.map(\.maxBpm).max().map { Int($0.rounded()) }
-        let spans = [d, o > 0 ? day(o - 1) : nil].compactMap { $0 }.flatMap { [$0.night].compactMap { $0 } + $0.naps }
-        let stages = spans.flatMap(\.stages)
-        func over(_ a: Int, _ b: Int, _ s: Int, _ e: Int) -> Int { max(0, min(b, e) - max(a, s)) }
-        // A workout is always one block: the hour holding most of it, and any hour it fills at least half of.
-        var wHours = Set<Int>()
-        for w in x.workouts {
-            var s: [Int] = []
-            for c in 0..<24 { let a = x.from + c * 3600; s.append(over(a, a + 3600, w.startTs, w.endTs)) }
-            for c in 0..<24 where s[c] >= 1800 { wHours.insert(c) }
-            if let m = s.max(), m > 0, let c = s.firstIndex(of: m) { wHours.insert(c) }
-        }
-        for c in 0..<24 {
-            let a = x.from + c * 3600, b = a + 3600, isW = wHours.contains(c)
-            var q = buckets.filter { $0.ts >= a && $0.ts < b }
-            if !x.workouts.isEmpty {
-                let same = q.filter { h in x.workouts.contains { over(h.ts, h.ts + 300, $0.startTs, $0.endTs) >= 150 } == isW }
-                if !same.isEmpty { q = same }
-            }
-            guard !q.isEmpty else { continue }
-            x.hours[c].bpm = Int((q.map(\.bpm).reduce(0, +) / Double(q.count)).rounded())
-            let asleep = spans.map { over(a, b, $0.start, $0.end) }.reduce(0, +)
-            let deep = stages.filter { $0.stage == "deep" }.map { over(a, b, $0.start, $0.end) }.reduce(0, +)
-            x.hours[c].kind = isW ? .workout : asleep >= 1800 ? (deep * 2 > asleep ? .deep : .sleep) : .awake
-        }
+        x.heart = await heart(d, .day, from: x.from, workouts: x.workouts)
 
         // Strain counts from midnight to midnight, as the engine does.
         let a = Int(midnight.timeIntervalSince1970), b = o == 0 ? now : a + 86_399
@@ -283,6 +275,44 @@ final class DayStore: ObservableObject {
         x.liveStrain = r.0; x.zones = r.1
         if o == 0 { x.stress = await StressDayCurve.today(repo: repo)?.result.hours.last(where: \.hasData)?.level }
         details[d.key] = x
+    }
+
+    /// Heart rate from `from` on, in the columns `zoom` asks for.
+    func heart(_ d: Day, _ zoom: Zoom, from: Int, workouts: [WorkoutRow]) async -> HeartWindow {
+        var x = HeartWindow(zoom: zoom, from: from, columns: .init(repeating: Hour(), count: zoom.columns))
+        let step = zoom.step, size = min(300, step), n = zoom.columns
+        let buckets = await model.repo.hrBuckets(from: from, to: min(x.to - 1, Int(Date().timeIntervalSince1970)), bucketSeconds: size)
+        guard let top = buckets.max(by: { $0.maxBpm < $1.maxBpm }) else { return x }
+        x.low = buckets.map(\.minBpm).min().map { Int($0.rounded()) }
+        x.high = Int(top.maxBpm.rounded())
+        x.peak = await model.repo.hrSamples(from: top.ts, to: top.ts + size - 1, limit: 2000).max { $0.bpm < $1.bpm }?.ts ?? top.ts
+
+        let spans = [d, d.offset > 0 ? day(d.offset - 1) : nil].compactMap { $0 }.flatMap { [$0.night].compactMap { $0 } + $0.naps }
+        let stages = spans.flatMap(\.stages)
+        func over(_ a: Int, _ b: Int, _ s: Int, _ e: Int) -> Int { max(0, min(b, e) - max(a, s)) }
+        // A workout is always one block: the column holding most of it, and any column it fills at least half of.
+        var busy = Set<Int>()
+        for w in workouts {
+            let s = (0..<n).map { c in over(from + c * step, from + (c + 1) * step, w.startTs, w.endTs) }
+            for c in 0..<n where s[c] * 2 >= step { busy.insert(c) }
+            if let m = s.max(), m > 0, let c = s.firstIndex(of: m) { busy.insert(c) }
+        }
+        for c in 0..<n {
+            let a = from + c * step, b = a + step, isW = busy.contains(c)
+            let all = buckets.filter { $0.ts >= a && $0.ts < b }
+            var q = all
+            if !workouts.isEmpty {
+                let same = q.filter { h in workouts.contains { over(h.ts, h.ts + size, $0.startTs, $0.endTs) * 2 >= size } == isW }
+                if !same.isEmpty { q = same }
+            }
+            guard !q.isEmpty else { continue }
+            x.columns[c].bpm = Int((q.map(\.bpm).reduce(0, +) / Double(q.count)).rounded())
+            x.columns[c].top = Int((all.map(\.maxBpm).max() ?? 0).rounded())
+            let asleep = spans.map { over(a, b, $0.start, $0.end) }.reduce(0, +)
+            let deep = stages.filter { $0.stage == "deep" }.map { over(a, b, $0.start, $0.end) }.reduce(0, +)
+            x.columns[c].kind = isW ? .workout : asleep * 2 >= step ? (deep * 2 > asleep ? .deep : .sleep) : .awake
+        }
+        return x
     }
 
     // MARK: Workouts

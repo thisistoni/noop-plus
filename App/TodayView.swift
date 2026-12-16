@@ -308,61 +308,133 @@ private struct RightNow: View {
     }
 }
 
-/// One column per clock hour, as tall as the heart rate.
+/// Heart rate in columns: bright up to the average, faint up to the highest reading.
 private struct DayChart: View {
     let d: Day
     @Binding var path: [Route]
     @EnvironmentObject private var store: DayStore
     @State private var at: Int?
+    @State private var zoom = Zoom.day
+    @State private var from = 0                  // where the zoomed-in part starts
+    @State private var near: HeartWindow?
+    @State private var touched: Int?             // the time last looked at, so zooming in goes there
+    private static let axis: CGFloat = 34
+
+    private var x: DayDetail { store.details[d.key] ?? DayDetail() }
+    private var w: HeartWindow { zoom == .day ? x.heart : near ?? x.heart }
 
     /// Names above the workouts. Those too close for two names share one.
-    private func labels(_ x: DayDetail) -> [(at: Double, text: String)] {
+    private func labels(_ h: HeartWindow) -> [(at: Double, text: String)] {
         var groups: [[(at: Double, name: String)]] = []
-        for w in x.workouts {
-            let w = (at: (Double(w.startTs + w.endTs) / 2 - Double(x.from)) / 3600, name: Say.sport(w.sport))
+        for w in x.workouts where w.endTs > h.from && w.startTs < h.to {
+            let a = max(w.startTs, h.from), b = min(w.endTs, h.to)
+            let w = (at: (Double(a + b) / 2 - Double(h.from)) / Double(h.zoom.step), name: Say.sport(w.sport))
             if let l = groups.last?.last, w.at - l.at < 5 { groups[groups.count - 1].append(w) } else { groups.append([w]) }
         }
         return groups.map { g in (g.map(\.at).reduce(0, +) / Double(g.count), g.count == 1 ? g[0].name : "\(g.count) workouts") }
     }
-    private func level(_ bpm: Int) -> Int { bpm == 0 ? 0 : min(12, max(1, Int((Double(bpm - 41) / 8.5).rounded()))) }
+    /// What the bottom and the top of the chart stand for. A full day always starts at 40, so days compare.
+    private func scale(_ h: HeartWindow) -> (low: Double, high: Double) {
+        guard let l = h.low, let t = h.high else { return (40, 150) }
+        if h.zoom == .day { return (40, max(150, (Double(t) / 10).rounded(.up) * 10)) }
+        let low = ((Double(l) - 3) / 10).rounded(.down) * 10
+        return (low, max(low + 30, (Double(t) / 10).rounded(.up) * 10))
+    }
+    private func level(_ bpm: Int, _ s: (low: Double, high: Double)) -> Int {
+        bpm == 0 ? 0 : min(12, max(1, Int(((Double(bpm) - s.low) / (s.high - s.low) * 12).rounded())))
+    }
 
-    var body: some View {
-        let x = store.details[d.key] ?? DayDetail()
-        Section2(d.offset == 0 ? "Last 24 hours" : "That day")
-        Text(read(x)).accessibilityIdentifier("dayRead").font(.g(17)).monospacedDigit().foregroundStyle(C.sub).frame(minHeight: 24, alignment: .leading)
-        if store.details[d.key] == nil || x.low != nil {
-        GeometryReader { g in
-            Dots(x.hours.map { "\($0.bpm)\($0.kind)" }) { s in
-                x.hours.enumerated().flatMap { c, h in
-                    (0..<12).map { j in
-                        let on = j < level(h.bpm)
-                        let col: RGB = h.kind == .workout ? .amber : h.kind == .deep ? .deep : h.kind == .sleep ? .blue : .white
-                        return Dot(x: (CGFloat(c) + 0.5) * s.width / 24, y: s.height - (CGFloat(j) + 0.5) * s.height / 12,
-                                   r: on ? 4.3 : j == 0 && h.bpm == 0 ? 1.4 : 0, c: on ? col : .dim, delay: Double(c) * 0.011 + Double(j) * 0.008)
-                    }
-                }
-            }
-            if let at {
-                Rectangle().fill(C.faint).frame(width: 1, height: g.size.height + 8).position(x: (CGFloat(at) + 0.5) * g.size.width / 24, y: g.size.height / 2 - 4)
-            }
-            ForEach(Array(labels(x).enumerated()), id: \.offset) { _, l in
-                let col = min(23, max(0, Int(l.at))), top = x.hours[max(0, col - 1)...min(23, col + 1)].filter { $0.kind == .workout }.map { level($0.bpm) }.max() ?? 1
-                Text(l.text).font(.g(13, .semi)).foregroundStyle(C.amber).fixedSize()
-                    .position(x: min(0.9, max(0.1, l.at / 24)) * g.size.width, y: CGFloat(12 - top) * g.size.height / 12 - 12)
-            }
-            Scrub { f in
-                let n = f.map { min(23, max(0, Int($0 * 24))) }
-                if n != at { if n != nil { Haptic.tick() }; at = n }
+    // MARK: Moving around
+
+    private var first: Int { x.from }
+    private func last(_ z: Zoom) -> Int {
+        let end = d.offset == 0 ? Int(Date().timeIntervalSince1970) : x.from + 86_400 - 1
+        return max(first, (end / z.step + 1) * z.step - z.length)
+    }
+    private func go(_ z: Zoom) {
+        guard z != zoom else { return }
+        Haptic.tick(); at = nil
+        if z != .day {
+            let end = zoom != .day && from >= last(zoom)
+            let middle = touched ?? (end || (zoom == .day && d.offset == 0) ? last(z) + z.length / 2 : zoom == .day ? x.heart.peak ?? first : from + zoom.length / 2)
+            from = min(last(z), max(first, (middle - z.length / 2 + z.step / 2) / z.step * z.step))
+        } else { touched = nil }
+        zoom = z
+    }
+    private func move(_ by: Int) { Haptic.tick(); at = nil; touched = nil; from = min(last(zoom), max(first, from + by * zoom.length)) }
+    private func arrow(_ by: Int, _ l: String) -> some View {
+        let ok = by < 0 ? from > first : from < last(zoom)
+        return Button { move(by) } label: { Chevron(flip: by > 0).frame(width: 40, height: 44) }
+            .buttonStyle(Press()).foregroundStyle(ok ? .white : Color(hex: 0x3B4150)).disabled(!ok).accessibilityLabel(l)
+    }
+
+    private func dots(_ w: HeartWindow, _ s: CGSize) -> [Dot] {
+        let sc = scale(w), cw = s.width / CGFloat(w.zoom.columns), rh = s.height / 12, full: CGFloat = w.zoom.columns > 24 ? 3.7 : 4.3
+        var out: [Dot] = []
+        for (c, h) in w.columns.enumerated() {
+            let on = level(h.bpm, sc), top = level(h.top, sc)
+            let col: RGB = h.kind == .workout ? .amber : h.kind == .deep ? .deep : h.kind == .sleep ? .blue : .white
+            for j in 0..<12 {
+                let r: CGFloat = j < on ? full : j < top ? 2.6 : j == 0 && h.bpm == 0 ? 1.4 : 0
+                out.append(Dot(x: (CGFloat(c) + 0.5) * cw, y: s.height - (CGFloat(j) + 0.5) * rh, r: r,
+                               c: j < on ? col : j < top ? col.faded : .dim, delay: Double(c) * 0.011 + Double(j) * 0.008))
             }
         }
-        .frame(height: 140).padding(.top, 24).accessibilityIdentifier("dayChart").dynamicTypeSize(...DynamicTypeSize.large)
-        .accessibilityElement().accessibilityLabel("Heart rate through the day. \(read(x))")
+        return out
+    }
+
+    var body: some View {
+        let x = x, w = w, n = w.zoom.columns, sc = scale(w)
+        HStack(alignment: .lastTextBaseline, spacing: 0) {
+            Section2(zoom == .day ? (d.offset == 0 ? "Last 24 hours" : "That day") : "\(Fmt.clock(from)) to \(Fmt.clock(from + zoom.length))").monospacedDigit()
+            HStack(spacing: 0) { arrow(-1, "Earlier"); arrow(1, "Later") }
+                .padding(.vertical, -12).padding(.trailing, -12).opacity(zoom == .day ? 0 : 1).disabled(zoom == .day).accessibilityHidden(zoom == .day)
+        }
+        Text(read(x, w)).accessibilityIdentifier("dayRead").font(.g(17)).monospacedDigit().foregroundStyle(C.sub)
+            .lineLimit(1).minimumScaleFactor(0.75).frame(height: 24, alignment: .leading)
+        if store.details[d.key] == nil || x.heart.low != nil {
         GeometryReader { g in
-            ForEach([0, 4, 8, 12, 16, 20], id: \.self) { h in
-                Text(x.from == 0 ? "" : Fmt.clock(x.from + h * 3600)).font(.g(13)).foregroundStyle(C.grey).offset(x: CGFloat(h) / 24 * g.size.width)
+            let width = g.size.width - Self.axis
+            Dots(w.columns.map { "\($0.bpm)/\($0.top)\($0.kind)" } + ["\(sc.low)-\(sc.high)"]) { dots(w, $0) }
+            .frame(width: width)
+            if let at {
+                Rectangle().fill(C.faint).frame(width: 1, height: g.size.height + 8).position(x: (CGFloat(at) + 0.5) * width / CGFloat(n), y: g.size.height / 2 - 4)
+            }
+            ForEach([0.0, 0.5, 1.0], id: \.self) { f in
+                Text("\(Int((sc.low + (sc.high - sc.low) * f).rounded()))").font(.g(13)).monospacedDigit().foregroundStyle(C.grey).fixedSize()
+                    .frame(width: Self.axis, alignment: .trailing).position(x: g.size.width - Self.axis / 2, y: g.size.height * (1 - f) + (f == 0 ? -6 : f == 1 ? 6 : 0))
+            }
+            ForEach(Array(labels(w).enumerated()), id: \.offset) { _, l in
+                let col = min(n - 1, max(0, Int(l.at))), top = w.columns[max(0, col - 1)...min(n - 1, col + 1)].map { level($0.top, sc) }.max() ?? 1
+                Text(l.text).font(.g(13, .semi)).foregroundStyle(C.amber).fixedSize()
+                    .position(x: min(0.9, max(0.1, l.at / Double(n))) * width, y: CGFloat(12 - top) * g.size.height / 12 - 12)
+            }
+            Scrub { f in
+                let v = f.map { min(n - 1, max(0, Int($0 * CGFloat(n)))) }
+                if let v { touched = w.from + v * w.zoom.step + w.zoom.step / 2 }
+                if v != at { if v != nil { Haptic.tick() }; at = v }
+            }
+            .frame(width: width)
+        }
+        .frame(height: 140).padding(.top, 24).accessibilityIdentifier("dayChart").dynamicTypeSize(...DynamicTypeSize.large)
+        .accessibilityElement().accessibilityLabel("Heart rate. \(String(read(x, w).characters))")
+        GeometryReader { g in
+            ForEach(Array(stride(from: 0, to: n, by: w.zoom.tick)), id: \.self) { c in
+                Text(w.from == 0 ? "" : Fmt.clock(w.from + c * w.zoom.step)).font(.g(13)).monospacedDigit().foregroundStyle(C.grey).offset(x: CGFloat(c) / CGFloat(n) * (g.size.width - Self.axis))
             }
         }
         .frame(height: 18).padding(.top, 12).dynamicTypeSize(...DynamicTypeSize.large).accessibilityHidden(true)
+        HStack(spacing: 0) {
+            ForEach(Zoom.allCases, id: \.self) { z in
+                Button { go(z) } label: {
+                    Text(z.name).font(.g(15, .semi)).foregroundStyle(z == zoom ? .white : C.grey).frame(maxWidth: .infinity).frame(height: 36)
+                        .background { if z == zoom { Capsule().fill(C.card) } }.frame(height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(Press()).accessibilityAddTraits(z == zoom ? .isSelected : [])
+            }
+        }
+        .padding(.top, 10).dynamicTypeSize(...DynamicTypeSize.large)
+        Text("Bright is the average, faint the highest.").font(.g(13)).foregroundStyle(C.grey).padding(.top, 6)
         }
 
         VStack(spacing: 0) {
@@ -379,20 +451,35 @@ private struct DayChart: View {
             }
         }
         .padding(.top, 14)
-        .onChange(of: d.key) { at = nil }
+        .onChange(of: d.key) { at = nil; touched = nil; zoom = .day; near = nil }
+        #if DEBUG
+        .task {
+            guard let z = Debug.zoom else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if z.1 > 0 { touched = x.from + z.1 * 3600 + 1800 }
+            go(z.0); if z.2 { try? await Task.sleep(for: .seconds(3)); at = 18 }
+        }
+        #endif
+        .task(id: "\(d.key) \(zoom) \(from) \(store.version)") {
+            guard zoom != .day else { return }
+            let h = await store.heart(d, zoom, from: from, workouts: x.workouts)
+            if !Task.isCancelled { near = h }
+        }
     }
     private func when(_ ts: Int) -> String {
         d.offset == 0 && !Calendar.current.isDateInToday(Date(timeIntervalSince1970: TimeInterval(ts))) ? "Yesterday, " : ""
     }
-    private func read(_ x: DayDetail) -> AttributedString {
-        if let at, x.hours[at].bpm > 0 {
-            let h = x.hours[at]
-            var a = AttributedString(Fmt.clock(x.from + at * 3600)); a.foregroundColor = .white; a.font = .g(17, .medium)
-            let k = h.kind == .workout ? Say.sport(x.workouts.first { $0.endTs > x.from + at * 3600 && $0.startTs < x.from + (at + 1) * 3600 }?.sport ?? "") :
-                h.kind == .deep ? "Mostly deep sleep" : h.kind == .sleep ? "Asleep" : "Awake"
-            return a + AttributedString("  \(k)  \(h.bpm) bpm")
+    private func read(_ x: DayDetail, _ w: HeartWindow) -> AttributedString {
+        let step = w.zoom.step
+        if let at, w.columns.indices.contains(at), w.columns[at].bpm > 0 {
+            let h = w.columns[at], t = w.from + at * step
+            var a = AttributedString(step < 60 ? Fmt.string(Date(timeIntervalSince1970: TimeInterval(t)), "HH:mm:ss") : Fmt.clock(t))
+            a.foregroundColor = .white; a.font = .g(17, .medium)
+            let k = h.kind == .workout ? Say.sport(x.workouts.first { $0.endTs > t && $0.startTs < t + step }?.sport ?? "") :
+                h.kind == .deep ? "Deep sleep" : h.kind == .sleep ? "Asleep" : "Awake"
+            return a + AttributedString("  \(k)  \(h.bpm) bpm\(h.top > h.bpm ? ", up to \(h.top)" : "")")
         }
-        if let l = x.low, let h = x.high { return AttributedString("Heart rate \(l) to \(h) bpm") }
+        if let l = w.low, let h = w.high { return AttributedString("\(l) to \(h) bpm\(w.peak.map { ", highest at \(Fmt.clock($0))" } ?? "")") }
         return AttributedString(store.details[d.key] == nil ? " " : "No heart rate recorded")
     }
 }

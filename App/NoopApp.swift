@@ -341,6 +341,11 @@ enum Debug {
     }
     /// `--link 127.0.0.1:8099=CODE`
     static var link: (String, String)? { arg("--link")?.split(separator: "=").map(String.init).pair }
+    /// `--zoom 2:14:read` shows one hour of the heart rate around the 14th column and reads a value.
+    static var zoom: (Zoom, Int, Bool)? {
+        guard let a = arg("--zoom")?.split(separator: ":"), let z = Int(a[0]).flatMap(Zoom.init) else { return nil }
+        return (z, a.count > 1 ? Int(a[1]) ?? 0 : 0, a.count > 2)
+    }
     static var onboard: Int? { arg("--onboard").flatMap { Int($0) } }
     static var scroll: CGFloat { CGFloat(Double(arg("--scroll") ?? "") ?? 0) }
     static var tab: RootView.Tab { RootView.Tab(rawValue: arg("--tab") ?? "") ?? .today }
