@@ -245,7 +245,7 @@ private struct DayContent: View {
     // MARK: Today only
 
     @ViewBuilder private var plan: some View {
-        let bed = store.usualWake.map { $0 - Int(DayStore.need) - 10 }
+        let bed = store.bedtime
         if target != nil || bed != nil {
             Section2("Today’s plan")
             if let t = target, let r = d.recovery {
@@ -256,7 +256,7 @@ private struct DayContent: View {
                 }
             }
             if let b = bed, let w = store.usualWake {
-                Row("Be in bed by \(Fmt.clock(minutes: b))", "For 8 hours before you usually get up, at \(Fmt.clock(minutes: w))", first: target == nil)
+                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(w - b - 10))) before you usually get up, at \(Fmt.clock(minutes: w))", first: target == nil)
             }
         }
     }

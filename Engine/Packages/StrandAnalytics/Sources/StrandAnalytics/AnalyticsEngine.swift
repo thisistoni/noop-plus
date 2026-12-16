@@ -726,14 +726,10 @@ public enum AnalyticsEngine {
             }
         }
 
-        // #525 NOTE: the sleep-DURATION figures above are main-night-only (the headline "your night"),
-        // but the physiological aggregates below (resting HR, HRV, respiration) intentionally stay over
-        // ALL matched sessions. This is deliberate, not an oversight: recovery should reflect the body's
-        // best resting physiology for the day, the main overnight dominates these anyway (it is far longer
-        // than any nap and HRV is in-bed-weighted by duration), and narrowing them to the main night would
-        // widen the change's blast radius into the recovery score right at a release boundary for a
-        // negligible shift. The Rest/sleep-quality term is main-night; the recovery physiology is
-        // day-best-resting, night-dominated. Keep these two definitions distinct on purpose.
+        // Noop+: recovery describes the MAIN night, like the sleep figures above. Upstream pooled every session of
+        // the day here on the grounds that the night dominates, but a 4 h evening sleep is a third of the weight:
+        // it moved a finished morning's recovery from 36 to 27 that same evening. Other sleep only fills in for a
+        // reading the main night has no data for (#1884), and never for one the over-count gate refused.
         // Daily resting HR = lowest per-session resting HR across matched sessions.
         // #1801/#1884: the sessions whose PHYSIOLOGY is folded into the day's aggregates. Motion-backed
         // sessions are PREFERRED; an HR-only night is used only when the day has no other kind.
@@ -752,7 +748,10 @@ public enum AnalyticsEngine {
         // only way to scope them is through the session set itself — which is precisely the "one forgotten
         // call site" a scattered filter invites.
         let physiologyOnly = matched.filter { !$0.hrOnly }
-        let physiologySessions = physiologyOnly.isEmpty ? matched : physiologyOnly
+        let measuredSessions = physiologyOnly.isEmpty ? matched : physiologyOnly
+        func inMainNight(_ s: SleepSession) -> Bool { mainGroup.contains { $0.start == s.start && $0.end == s.end } }
+        let mainSessions = measuredSessions.filter(inMainNight)
+        let physiologySessions = mainSessions.isEmpty ? measuredSessions : mainSessions
         // #2522: use the gated lowest five-minute bin from the primary session, not its whole-session
         // mean. Choosing the session first preserves #2358's nap protection; a shorter nap must not
         // supply the daily RHR when the main night has no HR. #804's device-provided value still wins.
@@ -787,8 +786,8 @@ public enum AnalyticsEngine {
                 s.avgHRV == nil && SleepStager.sessionHrvOverCounted(start: s.start, end: s.end, rr: rr)
             }
             let hrvPool = mainNightRefused
-                ? physiologySessions.filter { p in mainGroup.contains { $0.start == p.start && $0.end == p.end } }
-                : physiologySessions
+                ? measuredSessions.filter(inMainNight)
+                : physiologySessions.contains { $0.avgHRV != nil } ? physiologySessions : measuredSessions
             let pairs = hrvPool.compactMap { s -> (Double, Double)? in
                 s.avgHRV.map { ($0, Double(s.end - s.start)) }
             }
@@ -885,14 +884,14 @@ public enum AnalyticsEngine {
         // where shuffling or reversing the night returns the same 13.3333 bpm — it carries no breathing
         // information at all. A WHOOP night passes no `vendorResp`, so it keeps the RSA path verbatim.
         let respRateDaily: Double? = {
-            if let vendor = Self.vendorRespRateBpm(vendorResp,
-                                                   sessions: matched.map { (start: $0.start, end: $0.end) }) {
-                return vendor
+            for group in [mainGroup, matched] {          // the main night first, all sleep only if that has nothing
+                if let vendor = Self.vendorRespRateBpm(vendorResp, sessions: group.map { (start: $0.start, end: $0.end) }) {
+                    return vendor
+                }
+                let perSession = group.map { SleepStager.respRateFromRR(rr, start: $0.start, end: $0.end) }.filter { $0.isFinite }
+                if !perSession.isEmpty { return HRVAnalyzer.median(perSession) }
             }
-            let perSession = matched
-                .map { SleepStager.respRateFromRR(rr, start: $0.start, end: $0.end) }
-                .filter { $0.isFinite }
-            return perSession.isEmpty ? nil : HRVAnalyzer.median(perSession)
+            return nil
         }()
 
         let sleepStart = matched.map { $0.start }.min()
@@ -904,9 +903,11 @@ public enum AnalyticsEngine {
         // personal baseline. In pass 1 baselines.skinTemp is nil so the deviation is nil
         // and the mean is harvested; IntelligenceEngine seeds the baseline from those means
         // and re-derives the deviation in pass 2 (mirrors avgHrv→recovery). APPROXIMATE.
-        let nightlySkinTempC = wornNightlySkinTempC(matched, hr: hr, skinTemp: skinTemp,
-                                                    family: skinTempFamily, anchorRaw: skinTempAnchorRaw,
-                                                    wornToleranceSec: skinTempWornToleranceSec)
+        func skinTempMean(_ s: [SleepSession]) -> Double? {
+            wornNightlySkinTempC(s, hr: hr, skinTemp: skinTemp, family: skinTempFamily, anchorRaw: skinTempAnchorRaw,
+                                 wornToleranceSec: skinTempWornToleranceSec)
+        }
+        let nightlySkinTempC = skinTempMean(mainGroup) ?? skinTempMean(matched)
         let skinTempDevC: Double? = nightlySkinTempC.flatMap { (v: Double) -> Double? in
             guard let b = baselines.skinTemp, b.usable else { return nil }
             return round2(Baselines.deviation(v, state: b).delta)

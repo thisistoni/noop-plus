@@ -67,10 +67,10 @@ final class AnalyticsEngineRefusedMainNightHrvTests: XCTestCase {
                        "not refused, only unmeasured: #1884's fill-in from the nap is unchanged")
     }
 
-    func testACleanMainNightIsPooledWithTheNapAsBefore() {
+    /// Noop+: a nap never moves the recovery of a night that was measured.
+    func testACleanMainNightIsNotMovedByTheNap() {
         let res = analyze(nightRR: cleanRR(nightStart, nightEnd, swing: 20))
-        // In-bed-weighted: (40 * 600 min + 60 * 40 min) / 640 min.
-        XCTAssertEqual(res.daily.avgHrv ?? -1, 41.25, accuracy: 1e-9)
+        XCTAssertEqual(res.daily.avgHrv ?? -1, 40, accuracy: 1e-9)
     }
 
     /// The helper is the gate: whatever it says, `sessionAvgHRV` does, on the same beats.

@@ -77,7 +77,7 @@ struct SleepView: View {
     // MARK: The night
 
     @ViewBuilder private func night(_ d: Day, _ min: Double) -> some View {
-        let short = DayStore.need - min
+        let need = store.need(d)?.totalMin ?? DayStore.need, short = need - min
         Headline(value: d.sleepScore.map { String(Int($0.rounded())) } ?? "–", name: "Sleep score",
                  line: d.night.map { "Asleep from \(Fmt.clock($0.start)) to \(Fmt.clock($0.end))" } ?? "Asleep for \(Fmt.span(min))",
                  info: d.sleepScore == nil ? nil : { sheet = .sleep(d) })
@@ -86,7 +86,7 @@ struct SleepView: View {
         VStack(spacing: 16) {
             HStack(alignment: .top, spacing: 0) {
                 fact(Fmt.hours(min), "Asleep")
-                fact(Fmt.hours(DayStore.need), "Needed")
+                fact(Fmt.hours(need), "Needed")
                 if short > 0 { fact(length(short), "Too short") } else { fact(length(-short), "Extra") }
             }
             HStack(alignment: .top, spacing: 0) {
@@ -140,15 +140,19 @@ struct SleepView: View {
     }
 
     @ViewBuilder private var tonight: some View {
-        if let w = store.usualWake {
-            Section2("Tonight")
+        if let w = store.usualWake, let b = store.bedtime, let n = store.tonight {
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
+                Section2("Tonight").fixedSize()
+                Button { sheet = .need } label: { InfoGlyph().frame(width: 44, height: 44) }
+                    .buttonStyle(Press()).padding(.vertical, -12).accessibilityLabel("How tonight’s sleep is worked out")
+            }
             HStack(spacing: 12) {
-                end("moon.fill", Color(hex: 0xFFF6DE), Fmt.clock(minutes: w - Int(DayStore.need) - 10), "In bed")
+                end("moon.fill", Color(hex: 0xFFF6DE), Fmt.clock(minutes: b), "In bed")
                 Line().stroke(C.blue, style: .init(lineWidth: 3.2, lineCap: .round, dash: [0.1, 9])).frame(height: 4)
                 end("sun.max.fill", Color(hex: 0xFFC46B), Fmt.clock(minutes: w), "Usual wake-up")
             }
             .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
-            Text("Gives you 8 hours, with 10 minutes to fall asleep.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)
+            Text("Gives you \(Fmt.span(Double(w - b - 10))), with 10 minutes to fall asleep.\(n.napMin >= 5 ? " Shorter because of your nap." : n.debtMin >= 5 ? " Longer to catch up on sleep." : "")").fixedSize(horizontal: false, vertical: true).font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)
         }
     }
     private func end(_ i: String, _ c: Color, _ t: String, _ n: String) -> some View {

@@ -64,7 +64,8 @@ final class HrOnlyPhysiologyIsolationTests: XCTestCase {
         XCTAssertTrue(src.contains("let physiologyOnly = matched.filter { !$0.hrOnly }"),
                       "the hrOnly filter must survive the fallback")
         XCTAssertTrue(
-            src.contains("let physiologySessions = physiologyOnly.isEmpty ? matched : physiologyOnly"),
+            src.contains("let measuredSessions = physiologyOnly.isEmpty ? matched : physiologyOnly")
+                && src.contains("let physiologySessions = mainSessions.isEmpty ? measuredSessions : mainSessions"),
             "physiologySessions must PREFER motion-backed sessions and fall back rather than emptying")
     }
 

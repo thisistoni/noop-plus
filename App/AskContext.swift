@@ -11,18 +11,20 @@ enum AskContext {
         t += "Person: \(p.age) years, \(p.sex), \(Int(p.heightCm)) cm, \(Int(p.weightKg)) kg. Highest heart rate \(Int(store.highest)) bpm.\n"
         if let r = store.today?.recovery { let a = Say.target(r); t += "Strain that suits today: \(r < 34 ? "under \(a.upperBound)" : "\(a.lowerBound) to \(a.upperBound)").\n" }
         if let w = store.usualWake { t += "Usually gets up at \(Fmt.clock(minutes: w)).\n" }
+        if let n = store.tonight { t += "Sleep to aim for tonight: \(Fmt.hours(n.totalMin)) (usual \(Fmt.hours(n.baseMin)), plus \(Fmt.hours(n.debtMin)) owed, minus \(Fmt.hours(n.napMin)) of naps, at least 6 h)\(store.bedtime.map { ", in bed by \(Fmt.clock(minutes: $0))" } ?? "").\n" }
         let n = Signal.allCases.compactMap { s in store.normal(s).map { "\(s.name) \(s.text($0.low)) to \(s.text($0.high)) \(s.unit)" } }
         if !n.isEmpty { t += "Normal ranges: " + n.joined(separator: "; ") + ".\n" }
 
         let diary = Dictionary(grouping: await model.repo.journalEntries(days: 45).filter(\.answeredYes), by: \.day)
         t += "\n# Last 30 days, newest first\nA row belongs to the day the person woke up on. Sleep is the night before. Strain and steps are that day's.\n"
-        t += "date,weekday,recovery,sleep_score,asleep_h,bed,up,deep_min,rem_min,strain,hrv_ms,resting_bpm,breathing,skin_temp_diff_c,spo2,steps,answered_yes\n"
+        t += "date,weekday,recovery,sleep_score,asleep_h,bed,up,nap_h,deep_min,rem_min,strain,hrv_ms,resting_bpm,breathing,skin_temp_diff_c,spo2,steps,answered_yes\n"
         for d in store.days.prefix(30) where !d.isEmpty {
             let m = d.metric
             var c: [String] = [d.key, Fmt.string(d.date, "EEE"), int(d.recovery.map(Double.init)), int(d.sleepScore)]
             c.append(d.sleepMin.map(Fmt.hm) ?? "")
             c.append(d.night.map { Fmt.clock($0.start) } ?? "")
             c.append(d.night.map { Fmt.clock($0.end) } ?? "")
+            c.append(d.naps.isEmpty ? "" : Fmt.hm(d.naps.reduce(0) { $0 + $1.asleepMin }))
             c += [int(m?.deepMin), int(m?.remMin), int(store.strain(d)), int(m?.avgHrv), int(store.value(.rhr, d))]
             c.append(m?.respRateBpm.map { String(format: "%.1f", $0) } ?? "")
             c.append(store.value(.temp, d).map { String(format: "%.1f", $0) } ?? "")
@@ -68,7 +70,7 @@ enum AskContext {
     - Recovery, sleep score and strain each go from 0 to 100. Recovery from 67 is recovered, 34 to 66 steady, below 34 run down.
     - Recovery compares last night's HRV (the most weight), resting heart rate, sleep, breathing and skin temperature with the person's own normal.
     - Strain grows more slowly the higher it gets, so 100 is almost out of reach. Today's row is still growing.
-    - The sleep goal is 8 hours.
+    - The usual sleep goal is 8 hours. Sleep still owed adds to a night’s goal, naps since the last night lower it. Naps don’t change recovery or the sleep score.
     - An empty field means it wasn't measured. Never invent a reading. If the readings can't answer the question, say so in the first line and say what would.
     - Few days never prove a cause. Say "might" when you compare a handful of days, and say how many there are.
     - Don't add general warnings. Only if a reading or what they describe sounds urgent, tell them plainly to get medical help.

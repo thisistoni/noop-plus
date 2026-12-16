@@ -99,6 +99,15 @@ final class DayStore: ObservableObject {
     private let model: AppModel
     private var bag = Set<AnyCancellable>()
     static let need = AnalyticsEngine.Rest.defaultNeedHours * 60
+    /// First the coming night, then the night of each day, newest first.
+    private var needs: [SleepNeed] = []
+    var tonight: SleepNeed? { needs.first }
+    func need(_ d: Day) -> SleepNeed? { needs.indices.contains(d.offset + 1) ? needs[d.offset + 1] : nil }
+    /// When to be in bed for tonight's need, to the nearest five minutes, with ten to fall asleep.
+    var bedtime: Int? {
+        guard let w = usualWake, let n = tonight else { return nil }
+        return w - Int((n.totalMin / 5).rounded()) * 5 - 10
+    }
 
     init(model: AppModel) {
         self.model = model
@@ -176,6 +185,12 @@ final class DayStore: ObservableObject {
             return Day(key: key, offset: o, date: date, metric: m, night: night, naps: naps,
                        recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: terms)
         }
+        let sleep = days.map { d in
+            let first = { (n: Night) in n.start < d.night?.start ?? 0 }
+            return SleepNeed.Sleep(nightMin: d.sleepMin, before: d.naps.filter(first).reduce(0) { $0 + $1.asleepMin },
+                                   after: d.naps.filter { !first($0) }.reduce(0) { $0 + $1.asleepMin })
+        }
+        needs = [SleepNeed(past: sleep[...])] + sleep.indices.map { SleepNeed(past: sleep[($0 + 1)...], before: sleep[$0].before) }
         let seen = Set(details.keys).union([todayKey])
         loaded = repo.loaded
         version += 1

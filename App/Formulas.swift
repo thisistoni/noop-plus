@@ -5,7 +5,7 @@ private typealias R = AnalyticsEngine.Rest
 
 /// The formula behind a score, filled in with that day's numbers.
 enum How: Identifiable {
-    case recovery(Day), sleep(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal)
+    case recovery(Day), sleep(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal), need
     var id: String {
         switch self {
         case .recovery(let d): "r\(d.key)"
@@ -14,6 +14,7 @@ enum How: Identifiable {
         case .workout(let w, _): "w\(w.id)"
         case .first: "f"
         case .range(let s): "n\(s.id)"
+        case .need: "t"
         }
     }
 }
@@ -49,11 +50,23 @@ private struct FormulaView: View {
         case .workout(let w, let x): strain("How this workout’s strain is calculated", x.zones, x.resting, x.highest, w.row.strain)
         case .strain(let d): strain("How strain is calculated", store.details[d.key]?.zones ?? [], store.details[d.key]?.resting ?? 60, store.details[d.key]?.highest ?? 190, store.strain(d)).task { if store.details[d.key] == nil { await store.loadDetail(d.offset) } }
         case .range(let s): range(s)
+        case .need: if let n = store.tonight { need(n) }
         case .first(let n):
             title("Why there’s no recovery yet")
             note("Recovery compares each night with your own normal, so Noop+ has to learn that first. It takes four nights, and \(n == 0 ? "none" : "\(n)") \(n == 1 ? "is" : "are") in so far.")
             note("Used Noop before? Import your backup in Settings and recovery is there right away.").padding(.top, 14)
         }
+    }
+
+    @ViewBuilder private func need(_ n: SleepNeed) -> some View {
+        let sum = n.baseMin + n.debtMin - n.napMin
+        title("How tonight’s sleep is worked out")
+        note("Your usual need, plus sleep you still owe, minus naps since last night.")
+        result([("Usual need", Fmt.hours(n.baseMin)), ("Still owed from the last two weeks", "+ \(Fmt.hours(n.debtMin))"), ("Naps", "− \(Fmt.hours(n.napMin))")]
+               + (abs(sum - n.totalMin) > 1 ? [("All added up", Fmt.hours(max(0, sum)))] : []) + [("Tonight", Fmt.hours(n.totalMin))])
+        if sum < SleepNeed.lowest { note("A nap doesn’t replace a night, so it never goes below 6 hours.").padding(.bottom, 10) }
+        if sum > SleepNeed.highest { note("More than 9:30 h in one night isn’t realistic, so it stops there.").padding(.bottom, 10) }
+        note("A little over half of what you miss one night carries over to the next.")
     }
 
     @ViewBuilder private func range(_ s: Signal) -> some View {
@@ -100,7 +113,7 @@ private struct FormulaView: View {
             note("Four parts, with sleeping long enough counting most.")
             table("Part", "Weight", "Adds", n.indices.map { (.white, n[$0].0, n[$0].1, pct(w[$0]), String(format: "%.1f", p[$0] * w[$0] * 100)) })
             result([("Sleep score", "\(Int(score.rounded()))")])
-            note("The goal is 8 hours. Little deep sleep lowers the deep and REM part.")
+            note("The score rates the night on its own, always against 8 hours. Naps don’t change it. Little deep sleep lowers the deep and REM part.")
         }
     }
 
