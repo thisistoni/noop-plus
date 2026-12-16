@@ -262,36 +262,56 @@ private struct AnswerChart: View {
     }
 }
 
-/// A round field of dots. While an answer is on its way, a wave runs through it.
+/// Our sign, alive: it breathes and turns slowly, a tap ripples through it, and it speeds up while an answer is on its way.
 struct Ring: View {
     var thinking = false
     @Environment(\.accessibilityReduceMotion) private var calm
-    private static let gold = Double.pi * (3 - 5.0.squareRoot())
-    private func spot(_ i: Int, _ n: Int, _ r: CGFloat) -> (CGFloat, CGFloat, Double) {
-        let q = (Double(i) + 0.5) / Double(n), d = q.squareRoot(), a = Double(i) * Self.gold
-        return (CGFloat(cos(a) * d) * r, CGFloat(sin(a) * d) * r, d)
-    }
+    @Environment(\.scenePhase) private var phase
+    @State private var born = Date.now
+    @State private var shown = false
+    @State private var taps: [(at: Date, x: Double, y: Double)] = []
+
     var body: some View {
-        if thinking {
-            TimelineView(.animation(minimumInterval: 1 / 60, paused: calm)) { tl in
-                Canvas { c, s in
-                    let t = tl.date.timeIntervalSinceReferenceDate, R = min(s.width, s.height) / 2 - 6
-                    for i in 0..<160 {
-                        let (x, y, d) = spot(i, 160, R), w = calm ? 0.5 : 0.5 + 0.5 * sin(d * 7 - t * 3.4)
-                        let r = 0.9 + 3 * w * (0.45 + 0.55 * d)
-                        c.fill(Path(ellipseIn: CGRect(x: s.width / 2 + x - r, y: s.height / 2 + y - r, width: 2 * r, height: 2 * r)),
-                               with: .color(i % 13 == 3 ? C.blue : C.recovered.opacity(0.35 + 0.65 * w)))
-                    }
-                }
+        GeometryReader { g in
+            TimelineView(.animation(minimumInterval: 1 / 60, paused: calm || !shown || phase != .active)) { tl in
+                Canvas { c, s in draw(c, s, tl.date) }
             }
-        } else {
-            Dots("ring") { s in
-                let R = min(s.width, s.height) / 2 - 5
-                return (0..<288).map { i in
-                    let (x, y, d) = spot(i, 288, R)
-                    return Dot(x: s.width / 2 + x, y: s.height / 2 + y, r: 1.2 + 2.6 * pow(d, 1.6), c: i % 13 == 3 ? .blue : .white, delay: d * 0.5)
-                }
+            .contentShape(Circle())
+            .onTapGesture { p in
+                let R = min(g.size.width, g.size.height) / 2
+                Haptic.tick()
+                taps = taps.suffix(3) + [(.now, (p.x - g.size.width / 2) / R, (p.y - g.size.height / 2) / R)]
             }
+        }
+        .onAppear { born = .now; shown = true }
+        .onDisappear { shown = false }
+    }
+
+    private func draw(_ c: GraphicsContext, _ s: CGSize, _ now: Date) {
+        let n = thinking ? 150 : 260, R = min(s.width, s.height) / 2 - 7
+        let t = calm ? 0 : now.timeIntervalSinceReferenceDate, age = calm ? 9 : now.timeIntervalSince(born)
+        let full = 1.05 * R / Double(n).squareRoot()
+        for i in 0..<n {
+            let (a0, d) = Mark.seed(i, n)
+            // It opens from the middle, then turns slowly. The colours stay where they are.
+            let open = max(0, min(1, (age - d * 0.45) / 0.7)), grown = 1 - pow(1 - open, 3)
+            let a = a0 + (t.truncatingRemainder(dividingBy: 3600)) * (thinking ? 0.22 : 0.07) - (1 - grown) * 0.9
+            // Two slow swells, one travelling outward and one around, so it never repeats quite the same.
+            let out = 0.5 + 0.5 * sin(d * (thinking ? 8 : 5.5) - t * (thinking ? 4.2 : 1.35))
+            let round = 0.5 + 0.5 * sin(2 * a + d * 3 - t * 0.5)
+            let swell = thinking ? out : 0.62 * out + 0.38 * round
+            var x = cos(a) * d * grown, y = sin(a) * d * grown, lift = 0.0
+            // A tap runs through it like a drop through water.
+            for p in taps {
+                let g = now.timeIntervalSince(p.at)
+                guard g < 1.6 else { continue }
+                let dx = x - p.x, dy = y - p.y, far = hypot(dx, dy), w = exp(-pow((far - g * 1.7) / 0.17, 2)) * (1 - g / 1.6)
+                lift = max(lift, w)
+                if far > 0.01 { x += dx / far * w * 0.09; y += dy / far * w * 0.09 }
+            }
+            let r = full * (0.13 + (0.22 + 0.40 * swell) * pow(d, 0.9) + 0.35 * lift) * grown
+            c.fill(Path(ellipseIn: CGRect(x: s.width / 2 + x * R - r, y: s.height / 2 + y * R - r, width: 2 * r, height: 2 * r)),
+                   with: .color(Mark.color(x, min(1, 0.5 + 0.5 * swell + lift))))
         }
     }
 }

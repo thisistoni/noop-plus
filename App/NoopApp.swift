@@ -131,10 +131,10 @@ struct RootView: View {
     @ViewBuilder private var bar: some View {
         if #available(iOS 26.1, *) {
             TabView(selection: $tab) {
-                SwiftUI.Tab("Today", systemImage: "circle.circle", value: Tab.today) { today }
-                SwiftUI.Tab("Sleep", systemImage: "moon", value: Tab.sleep) { SleepView() }
-                SwiftUI.Tab("Training", systemImage: "bolt", value: Tab.training) { trainingPages }
-                SwiftUI.Tab("Body", systemImage: "waveform.path.ecg", value: Tab.body) { bodyPage }
+                SwiftUI.Tab(value: Tab.today) { today } label: { Label { Text("Today") } icon: { Icon.today.image(tab == .today) } }
+                SwiftUI.Tab(value: Tab.sleep) { SleepView() } label: { Label { Text("Sleep") } icon: { Icon.sleep.image(tab == .sleep) } }
+                SwiftUI.Tab(value: Tab.training) { trainingPages } label: { Label { Text("Training") } icon: { Icon.training.image(tab == .training) } }
+                SwiftUI.Tab(value: Tab.body) { bodyPage } label: { Label { Text("Body") } icon: { Icon.body.image(tab == .body) } }
                 SwiftUI.Tab(value: Tab.ask, role: .search) { askPage } label: { Label { Text("Ask") } icon: { Image(uiImage: AskGlyph.image) } }
             }
             .tabViewBottomAccessory(isEnabled: model.activeWorkout != nil && !session.live) {
@@ -221,8 +221,8 @@ private struct TabBar: View {
     var body: some View {
         HStack(spacing: 8) {
             HStack(spacing: 0) {
-                item(.today, "Today", "circle.circle"); item(.sleep, "Sleep", "moon")
-                item(.training, "Training", "bolt"); item(.body, "Body", "waveform.path.ecg")
+                item(.today, "Today", .today); item(.sleep, "Sleep", .sleep)
+                item(.training, "Training", .training); item(.body, "Body", .body)
             }
             .padding(5).background(C.card, in: Capsule())
             Button { go(.ask) } label: {
@@ -233,9 +233,9 @@ private struct TabBar: View {
         .frame(height: 64).padding(.horizontal, 14).padding(.bottom, 18).dynamicTypeSize(...DynamicTypeSize.large)
     }
     private func go(_ t: RootView.Tab) { Haptic.tick(); if t == tab { again() } else { withAnimation(.snappy(duration: 0.35)) { tab = t } } }
-    private func item(_ t: RootView.Tab, _ n: String, _ icon: String) -> some View {
+    private func item(_ t: RootView.Tab, _ n: String, _ icon: Icon) -> some View {
         Button { go(t) } label: {
-            label(n, tab == t) { Image(systemName: icon).font(.system(size: 20, weight: .medium)) }
+            label(n, tab == t) { icon.image(tab == t) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background { if tab == t { Capsule().fill(C.pill).matchedGeometryEffect(id: "pill", in: ns) } }
         }

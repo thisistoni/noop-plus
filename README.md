@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" width="120" alt="Noop+ logo: a disc of dots from blue to orange"></p>
+
 <p align="center"><img src="docs/hero.png" alt="Noop+ on five iPhones: training, last night's sleep, today, body and Ask"></p>
 
 <p align="center">
