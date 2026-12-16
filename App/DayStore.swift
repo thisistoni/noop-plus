@@ -15,6 +15,13 @@ struct RecoveryTerm: Identifiable {
 struct Night {
     let start: Int, end: Int
     let stages: [StageSegment]
+    var asleepMin: Double { Double(stages.filter { $0.stage != "wake" }.reduce(0) { $0 + $1.end - $1.start }) / 60 }
+
+    init(_ s: [CachedSleepSession]) {
+        start = s.map(\.effectiveStartTs).min() ?? 0; end = s.map(\.endTs).max() ?? 0
+        stages = s.flatMap { x in (try? JSONDecoder().decode([StageSegment].self, from: Data((x.stagesJSON ?? "").utf8))) ?? [] }
+            .sorted { $0.start < $1.start }
+    }
 }
 
 struct Day: Identifiable {
@@ -23,6 +30,7 @@ struct Day: Identifiable {
     let date: Date
     let metric: DailyMetric?
     let night: Night?
+    let naps: [Night]                        // any other sleep that ended that day
     let recovery: Int?
     let hrvNormal: Double?
     let hrvMorning: Double?
@@ -142,15 +150,14 @@ final class DayStore: ObservableObject {
         days = (0...min(max(back, 34), 730)).map { o in
             let date = Calendar.current.date(byAdding: .day, value: -o, to: today)!, key = Repository.localDayKey(date)
             let m = byKey[key]
-            var night: Night?
+            var night: Night?, naps: [Night] = []
             if let s = sleeps[key], !s.isEmpty {
                 let b = s.map { SleepStageTotals.NightBlock(start: $0.effectiveStartTs, end: $0.endTs) }
                 if let ix = SleepStageTotals.mainNightGroupIndices(b, offsetSec: tz) {
-                    let g = ix.map { s[$0] }
-                    night = Night(start: g.map(\.effectiveStartTs).min()!, end: g.map(\.endTs).max()!,
-                                  stages: g.flatMap { x in
-                                      (try? JSONDecoder().decode([StageSegment].self, from: Data((x.stagesJSON ?? "").utf8))) ?? []
-                                  }.sorted { $0.start < $1.start })
+                    let n = Night(ix.map { s[$0] })
+                    night = n
+                    naps = s.indices.filter { !ix.contains($0) }.map { Night([s[$0]]) }
+                        .filter { $0.asleepMin > 0 && ($0.end <= n.start || $0.start >= n.end) }.sorted { $0.start < $1.start }
                 }
             }
             var terms: [RecoveryTerm] = [], normal: Double?
@@ -166,7 +173,7 @@ final class DayStore: ObservableObject {
                 normal = b.hrv.usable ? b.hrv.baseline : nil
                 if m.recovery != nil { terms = Self.terms(m, b) }
             }
-            return Day(key: key, offset: o, date: date, metric: m, night: night,
+            return Day(key: key, offset: o, date: date, metric: m, night: night, naps: naps,
                        recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: terms)
         }
         let seen = Set(details.keys).union([todayKey])
@@ -225,8 +232,8 @@ final class DayStore: ObservableObject {
         let buckets = await repo.hrBuckets(from: x.from, to: to, bucketSeconds: 300)
         x.low = buckets.map(\.minBpm).min().map { Int($0.rounded()) }
         x.high = buckets.map(\.maxBpm).max().map { Int($0.rounded()) }
-        let stages = (d.night?.stages ?? []) + (o == 0 ? [] : day(o - 1)?.night?.stages ?? [])
-        let spans = [d.night, o > 0 ? day(o - 1)?.night : nil].compactMap { $0 }
+        let spans = [d, o > 0 ? day(o - 1) : nil].compactMap { $0 }.flatMap { [$0.night].compactMap { $0 } + $0.naps }
+        let stages = spans.flatMap(\.stages)
         func over(_ a: Int, _ b: Int, _ s: Int, _ e: Int) -> Int { max(0, min(b, e) - max(a, s)) }
         // A workout is always one block: the hour holding most of it, and any hour it fills at least half of.
         var wHours = Set<Int>()

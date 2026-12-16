@@ -103,6 +103,16 @@ struct SleepView: View {
             part("REM", r, l, top, Color(hex: 0xB9CEFF))
             part("Deep", p, l + r, top, Color(hex: 0x3D6BE0))
         }
+        if !d.naps.isEmpty {
+            Section2("Also asleep")
+            ForEach(d.naps, id: \.start) { n in
+                HStack { Text("\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))"); Spacer(); Text(length(n.asleepMin)) }
+                    .font(.g(17, .medium)).monospacedDigit().padding(.top, 12).accessibilityElement(children: .combine)
+                DepthChart(n: n)
+            }
+            Text("\(Fmt.hours(min + d.naps.reduce(0) { $0 + $1.asleepMin })) asleep in total. The score above is for the night only.")
+                .font(.g(15)).foregroundStyle(C.grey).monospacedDigit().fixedSize(horizontal: false, vertical: true).padding(.top, 12)
+        }
     }
     private func length(_ m: Double) -> String { m < 59.5 ? "\(Int(m.rounded())) min" : Fmt.hours(m) }
     private func fact(_ v: String?, _ n: String) -> some View {
