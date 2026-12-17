@@ -49,7 +49,10 @@ extension DayStore {
         let usual = workouts.prefix(40).first { abs(Calendar.current.component(.hour, from: $0.start) - hour) <= 1 && WorkoutCatalog.sport(named: $0.row.sport) != nil }?.row.sport
         return Draft(kind: .found, start: t, end: Date(timeIntervalSince1970: Double(w.endSec)), sport: name ?? usual ?? "Other", sure: name != nil)
     }
-    func lookForWorkout() async { let d = await findWorkout(); if d != found { withAnimation(.snappy) { found = d } } }
+    /// On unless it was switched off.
+    static let detectKey = "workout.detect"
+    private var detects: Bool { UserDefaults.standard.object(forKey: Self.detectKey) as? Bool ?? true }
+    func lookForWorkout() async { let d = detects ? await findWorkout() : nil; if d != found { withAnimation(.snappy) { found = d } } }
     func notAWorkout(_ d: Draft) {
         var l = UserDefaults.standard.stringArray(forKey: Self.dismissedKey) ?? []
         l.append("\(Int(d.start.timeIntervalSince1970)):\(Int(d.end.timeIntervalSince1970))"); UserDefaults.standard.set(Array(l.suffix(200)), forKey: Self.dismissedKey)

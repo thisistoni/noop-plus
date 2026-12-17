@@ -171,7 +171,7 @@ struct Page<H: View, B: View>: View {
     @ViewBuilder var header: H
     @ViewBuilder var content: B
     /// The system's tab bar already makes room for itself, ours doesn't.
-    private static var below: CGFloat { if #available(iOS 26.1, *) { 40 } else { 130 } }
+    private static var below: CGFloat { if #available(iOS 26.1, *) { 100 } else { 160 } }
     private static var fade: CGFloat { if #available(iOS 26.1, *) { 70 } else { 0 } }
     var body: some View {
         ScrollViewReader { proxy in

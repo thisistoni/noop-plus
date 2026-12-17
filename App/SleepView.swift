@@ -19,7 +19,7 @@ struct SleepView: View {
                 VStack(alignment: .leading, spacing: 0) { if let m = d.sleepMin { night(d, m) } else { empty(d) } }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(alignment: .top) { sky(d).padding(.horizontal, -24).offset(y: -Self.above) }
-                if offset == 0 { tonight; if back == nil { AlarmRow(open: openAlarm).padding(.top, store.bedtime == nil ? 24 : 18) } }
+                if offset == 0 { tonight }
                 if d.sleepMin != nil { week(d) }
             }
         }
@@ -31,7 +31,7 @@ struct SleepView: View {
         HStack(spacing: 0) {
             if let back { BackButton(back) } else { Text(store.day(offset).map { $0.offset == 0 ? "Last night" : $0.short } ?? "Last night").font(.g(17, .semi)).contentTransition(.numericText()) }
             Spacer(minLength: 0)
-            if back == nil { step(1, "Night before", false); step(-1, "Night after", true) }
+            if back == nil { AlarmChip(open: openAlarm).padding(.trailing, 6); step(1, "Night before", false); step(-1, "Night after", true) }
         }
         .dynamicTypeSize(...DynamicTypeSize.large)
     }

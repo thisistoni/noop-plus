@@ -80,7 +80,7 @@ struct SettingsView: View {
 
 struct ProfileView: View {
     var body: some View {
-        Page { BackHeader("Settings") } content: {
+        Page { BackHeader("Back") } content: {
             PageTitle("Profile", "Sets your heart rate zones, and with them your strain.").padding(.bottom, 14)
             ProfileFields()
         }
@@ -134,7 +134,6 @@ struct StrapView: View {
     @EnvironmentObject private var store: DayStore
     @State private var renaming = false
     @AppStorage(PuffinExperiment.broadcastHrKey) private var sharing = false
-    @AppStorage("workout.zoneBuzz") private var zoneBuzz = false
 
     private var pct: Double? { live.batteryPct ?? store.savedBattery }
     private var chosen: Bool { UserDefaults.standard.bool(forKey: "noop.strapChosen") }
@@ -169,7 +168,6 @@ struct StrapView: View {
                 Row("Find your strap", "Makes it buzz") { model.buzzStrapOnce() }
                 Section2("What it can do")
                 DoubleTap(b: model.behavior)
-                Toggle2("Buzz in workouts", "When you reach a new heart rate zone", on: zoneBuzz) { zoneBuzz = $0 }
                 Row("Share your heart rate", "With Strava, Hevy, gym machines and more", value: sharing ? "On" : "Off") { path.append(.share) }
             }
             Button(chosen ? "Change strap" : "Connect a strap") { Haptic.tick(); path.append(.connect) }.buttonStyle(Big(quiet: chosen)).padding(.top, 26)
@@ -199,7 +197,7 @@ struct ShareHeartView: View {
     @EnvironmentObject private var live: LiveState
     @AppStorage(PuffinExperiment.broadcastHrKey) private var on = false
     var body: some View {
-        Page { BackHeader("Strap") } content: {
+        Page { BackHeader("Back") } content: {
             PageTitle("Share your heart rate", "Your strap then works like a chest strap for other apps and machines, while Noop+ keeps recording.").padding(.bottom, 14)
             Toggle2("Share it", status, on: on, first: true) { v in on = v; live.sharing = nil; model.ble.setBroadcastHr(v) }.disabled(!live.connected).opacity(live.connected ? 1 : 0.4)
             Section2("In the other app")

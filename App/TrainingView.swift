@@ -60,6 +60,8 @@ struct TrainingView: View {
                 if !store.workouts.isEmpty {
                     Button { Haptic.tick(); path.append(.workouts) } label: { Text("All workouts").font(.g(17, .medium)).frame(height: 44) }.buttonStyle(Press())
                 }
+                Button { Haptic.tick(); path.append(.workoutSettings) } label: { Image(systemName: "slider.horizontal.3").font(.system(size: 18, weight: .medium)).frame(width: 40, height: 44, alignment: .trailing) }
+                    .buttonStyle(Press()).accessibilityLabel("Workout settings")
             }
         } content: {
             if let d = store.today {
@@ -98,6 +100,25 @@ struct TrainingView: View {
         if r < 34 { return v > t.upperBound ? "That’s enough for today. Under \(t.upperBound) suits you." : "You’re run down. Stay under \(t.upperBound)." }
         if v > t.upperBound { return "More than the \(t.lowerBound) to \(t.upperBound) that suits today." }
         return v >= t.lowerBound ? "Target reached. It was \(t.lowerBound) to \(t.upperBound)." : "Aim for \(t.lowerBound) to \(t.upperBound) today."
+    }
+}
+
+/// Everything that changes how workouts behave, in one place.
+struct WorkoutSettings: View {
+    @Binding var path: [Route]
+    @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var profile: ProfileStore
+    @AppStorage(DayStore.detectKey) private var detect = true
+    @AppStorage("workout.zoneBuzz") private var zoneBuzz = false
+    @AppStorage(PuffinExperiment.broadcastHrKey) private var sharing = false
+    var body: some View {
+        Page { BackHeader("Training") } content: {
+            PageTitle("Workout settings").padding(.bottom, 14)
+            Toggle2("Recognise workouts", "When you forget to start one, Noop+ finds it and asks if it should be saved", on: detect, first: true) { detect = $0; Task { await store.lookForWorkout() } }
+            Toggle2("Buzz in workouts", "When you reach a new heart rate zone", on: zoneBuzz) { zoneBuzz = $0 }
+            Row("Share your heart rate", "With Strava, Hevy, gym machines and more", value: sharing ? "On" : "Off") { path.append(.share) }
+            Row("Highest heart rate", "Your zones are worked out from it", value: "\(profile.hrMax) bpm") { path.append(.profile) }
+        }
     }
 }
 

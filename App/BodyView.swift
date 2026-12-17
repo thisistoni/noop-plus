@@ -115,13 +115,18 @@ struct BodyView: View {
     var body: some View {
         let shown = Signal.allCases.filter { store.latest($0) != nil }
         Page {
-            HStack { Text("Body").font(.g(17, .semi)); Spacer(); if !shown.isEmpty { Text("Last \(store.span30) days").font(.g(15)).foregroundStyle(C.grey) } }
+            HStack { Text("Body").font(.g(17, .semi)); Spacer() }
         } content: {
             if shown.isEmpty {
                 PageTitle("Learning what’s normal for you.", "Readings start after the first night with your strap on.").padding(.bottom, 14)
                 if store.oldest == 0 { Row("Bring your history", "From WHOOP, Apple Health and others", first: true) { path.append(.bring) } }
             } else {
-                PageTitle(title, line).padding(.bottom, 16)
+                PageTitle(title, line).padding(.bottom, 18)
+                HStack {
+                    Text("The last \(store.span30) days, day by day"); Spacer()
+                    RoundedRectangle(cornerRadius: 4).fill(Color(hex: 0x1B1F26)).frame(width: 20, height: 12); Text("Normal")
+                }
+                .font(.g(15)).foregroundStyle(C.grey).padding(.bottom, 12).dynamicTypeSize(...DynamicTypeSize.large)
                 ForEach(shown) { s in SignalRow(s: s) { path.append(.signal(s)) } }
             }
             Section2("Heart and mind")
@@ -178,16 +183,25 @@ private struct SignalRow: View {
             .accessibilityLabel("\(s.name) \(s.text(v)) \(s.unit)\(store.unusual(s, v) ? ", unusual" : "")")
         }
     }
+    /// A joined line over the normal range. Only days outside of it get a dot of their own, and the newest.
     private var line: some View {
         let n = store.span30, p = (0..<n).compactMap { i -> (Int, Double)? in store.day(n - 1 - i).flatMap { store.value(s, $0) }.map { (i, $0) } }
-        let (lo, hi) = span(s, p.map(\.1), store.normal(s)), last = p.last?.0
-        return Dots(p.map { "\($0.0):\($0.1)" }) { z in
+        let usual = store.normal(s), (lo, hi) = span(s, p.map(\.1), usual), last = p.last?.0
+        let y = { (v: Double, h: CGFloat) in h - CGFloat((v - lo) / (hi - lo)) * h }
+        return Dots(p.map { "\($0.0):\($0.1)" } + ["\(lo)\(hi)"], under: { c, z, live in
+            if let u = usual {
+                let a = max(-3, y(u.high, z.height)), b = min(z.height + 3, y(u.low, z.height))
+                c.fill(Path(roundedRect: CGRect(x: -3, y: a, width: z.width + 6, height: max(2, b - a)), cornerRadius: 6), with: .color(Color(hex: 0x1B1F26)))
+            }
+            var l = Path(); l.addLines(live); c.stroke(l, with: .color(Color(hex: 0x9EA7B5)), style: .init(lineWidth: 2, lineCap: .round, lineJoin: .round))
+        }) { z in
             p.map { i, v in
-                Dot(x: 3 + CGFloat(i) * (z.width - 7) / CGFloat(n - 1), y: z.height - CGFloat((v - lo) / (hi - lo)) * z.height, r: i == last ? 5 : 2.4,
-                    c: store.unusual(s, v) ? .amber : i == last ? .pure : .mid, delay: Double(i) * 0.012)
+                let odd = store.unusual(s, v)
+                return Dot(x: 3 + CGFloat(i) * (z.width - 7) / CGFloat(n - 1), y: y(v, z.height), r: i == last ? 5 : odd ? 3.2 : 0,
+                           c: odd ? .amber : .pure, delay: Double(i) * 0.012)
             }
         }
-        .frame(height: 38).padding(.vertical, 6)
+        .frame(height: 44).padding(.vertical, 6)
     }
 }
 

@@ -141,6 +141,8 @@ That's all. There is no analytics and no account.
 <details><summary><b>Is there an alarm?</b></summary><br>Yes. A fixed one, and a smart one that wakes you once you've slept enough or recovered, at your latest time otherwise. The strap keeps the times itself and buzzes, and your iPhone rings three minutes later if you haven't stopped it (iOS 26 or newer, a notification before that). It's new, so keep your usual alarm on as well until it has proven itself on your strap.</details>
 <details><summary><b>Android?</b></summary><br>No, but the original <a href="https://github.com/ryanbr/noop">Noop</a> has an Android app.</details>
 
+What is planned and what is still unproven is in the [open list](docs/ROADMAP.md).
+
 ## What's in here
 
 | | |

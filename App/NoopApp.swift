@@ -135,7 +135,7 @@ struct RootView: View {
             if CommandLine.arguments.contains("--delete-newest"), let w = store.workouts.first {
                 await model.repo.deleteWorkout(w.row); await store.workoutsChanged()
             }
-            if Debug.scroll > 0 { Debug.scrollAll(Debug.scroll) }
+            if Debug.scroll > 0 { try? await Task.sleep(for: .seconds(1.5)); Debug.scrollAll(Debug.scroll) }
         }
         .formulaSheet($sheet)
         #endif
@@ -232,6 +232,7 @@ struct RootView: View {
         case .breathe: BreatheView()
         case .stress: StressView(path: path)
         case .alarm: AlarmView()
+        case .workoutSettings: WorkoutSettings(path: path)
         }
     }
     private func enter(_ p: Place) {
@@ -412,7 +413,7 @@ enum Debug {
         print("BRING", Importer.shared.done as Any)
     }
     @MainActor static func scrollAll(_ y: CGFloat) {
-        func walk(_ v: UIView) { if let s = v as? UIScrollView { s.setContentOffset(CGPoint(x: 0, y: y - s.adjustedContentInset.top), animated: true) }; v.subviews.forEach(walk) }
+        func walk(_ v: UIView) { if let s = v as? UIScrollView { let end = max(0, s.contentSize.height + s.adjustedContentInset.bottom + s.adjustedContentInset.top - s.bounds.height); s.setContentOffset(CGPoint(x: 0, y: min(y, end) - s.adjustedContentInset.top), animated: true) }; v.subviews.forEach(walk) }
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).forEach(walk)
     }
     static func beforeLaunch() {
@@ -475,6 +476,7 @@ enum Debug {
             case "ecg": return .ecg
             case "ecg1": return Ecg.all().last.map { .ecgOne($0) }
             case "alarm": return .alarm
+            case "workouts": return .workoutSettings
             case "breathe": return .breathe
             case "stress": return .stress
             case "habits": return .habits

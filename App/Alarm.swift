@@ -307,11 +307,19 @@ struct AlarmView: View {
     }
 }
 
-/// The line that leads there, under tonight's plan.
-struct AlarmRow: View {
+/// Leads there from the top of the Sleep page, and shows when it goes off. Lit when that's the coming night.
+struct AlarmChip: View {
     @ObservedObject private var a = Alarm.shared
     let open: () -> Void
     var body: some View {
-        Row("Alarm", !a.plan.on ? "Your strap can wake you" : a.plan.smart ? "Smart, at the latest" : "Fixed", value: a.plan.on ? Fmt.clock(minutes: a.plan.minutes) : "Off", action: open)
+        let lit = a.tonight != nil
+        Button { Haptic.tick(); open() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: a.plan.on ? "alarm.fill" : "alarm").font(.system(size: 14, weight: .semibold)).foregroundStyle(lit ? Color(hex: 0xFFC46B) : Color(hex: 0xA9B4D0))
+                Text(a.plan.on ? Fmt.clock(minutes: a.plan.minutes) : "Alarm").font(.g(15, .semi)).monospacedDigit().foregroundStyle(lit ? .white : Color(hex: 0xC9D1E6))
+            }
+            .padding(.horizontal, 13).frame(height: 34).background(.white.opacity(0.1), in: Capsule()).frame(height: 44)
+        }
+        .buttonStyle(Press()).accessibilityLabel(a.plan.on ? "Alarm at \(Fmt.clock(minutes: a.plan.minutes))\(lit ? "" : ", not for the coming night")" : "Alarm, off")
     }
 }
