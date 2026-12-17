@@ -138,7 +138,7 @@ That's all. There is no analytics and no account.
 
 <details><summary><b>Does it work without a WHOOP membership?</b></summary><br>Yes. The strap needs to be paired with Noop+, and nothing else.</details>
 <details><summary><b>Can I keep using the WHOOP app?</b></summary><br>Not at the same time. The strap sends its stored nights to one app, and the other one won't get them.</details>
-<details><summary><b>Is there an alarm?</b></summary><br>Not yet. On the 5.0 and MG it isn't reliable enough to wake anyone.</details>
+<details><summary><b>Is there an alarm?</b></summary><br>Yes. A fixed one, and a smart one that wakes you once you've slept enough or recovered, at your latest time otherwise. The strap keeps the times itself and buzzes, and your iPhone rings three minutes later if you haven't stopped it (iOS 26 or newer, a notification before that). It's new, so keep your usual alarm on as well until it has proven itself on your strap.</details>
 <details><summary><b>Android?</b></summary><br>No, but the original <a href="https://github.com/ryanbr/noop">Noop</a> has an Android app.</details>
 
 ## What's in here

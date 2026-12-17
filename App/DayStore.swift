@@ -126,7 +126,7 @@ final class DayStore: ObservableObject {
     func need(_ d: Day) -> SleepNeed? { needs.indices.contains(d.offset + 1) ? needs[d.offset + 1] : nil }
     /// When to be in bed for tonight's need, to the nearest five minutes, with ten to fall asleep.
     var bedtime: Int? {
-        guard let w = usualWake, let n = tonight else { return nil }
+        guard let w = wake, let n = tonight else { return nil }
         return w - Int((n.totalMin / 5).rounded()) * 5 - 10
     }
 
@@ -150,6 +150,9 @@ final class DayStore: ObservableObject {
     /// Nights with a usable HRV so far, out of the four recovery needs.
     var nightsLearned: Int { min(4, days.prefix(21).filter { $0.metric?.avgHrv != nil }.count) }
 
+    /// When the coming night ends: at the alarm, or at the usual time.
+    var wake: Int? { Alarm.shared.tonight ?? usualWake }
+    var wakeIsAlarm: Bool { Alarm.shared.tonight != nil }
     /// The usual time of getting up, in minutes after midnight.
     var usualWake: Int? {
         let w = days.prefix(14).compactMap { $0.night.map { n -> Int in

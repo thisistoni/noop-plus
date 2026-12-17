@@ -28,6 +28,7 @@ struct NoopApp: App {
         _store = StateObject(wrappedValue: store)
         Alerts.shared.attach(model, store)
         LockScreen.shared.attach(model, store)
+        Alarm.shared.attach(model, store)
         EcgRecorder.tidy(model)
         OpenPlace.act = { if $0 == .moments { AppModel.shared?.markMoment() }; Door.shared.go($0) }
         _server = StateObject(wrappedValue: ServerLink(store: store, model: model))
@@ -58,7 +59,7 @@ struct NoopApp: App {
         .onChange(of: store.version) { server.soon() }
         .onChange(of: phase, initial: true) { _, p in
             if p == .active {
-                model.ble.requestSync(.foreground)
+                model.ble.requestSync(.foreground); Alarm.shared.opened()
                 Task { await model.runDeferredRescoreIfOwed() }
                 Task { await HealthLink.resume(health, model) }
                 server.soon()
@@ -76,6 +77,7 @@ struct RootView: View {
     @State private var before = Tab.today          // where Ask goes back to
     @State private var path: [Route] = []
     @State private var training: [Route] = []
+    @State private var sleepPath: [Route] = []
     @State private var bodyPath: [Route] = []
     @State private var askPath: [Route] = []
     @EnvironmentObject private var store: DayStore
@@ -152,7 +154,7 @@ struct RootView: View {
         if #available(iOS 26.1, *) {
             TabView(selection: $tab) {
                 SwiftUI.Tab(value: Tab.today) { today } label: { Label { Text("Today") } icon: { Icon.today.image(tab == .today) } }
-                SwiftUI.Tab(value: Tab.sleep) { SleepView() } label: { Label { Text("Sleep") } icon: { Icon.sleep.image(tab == .sleep) } }
+                SwiftUI.Tab(value: Tab.sleep) { sleepPage } label: { Label { Text("Sleep") } icon: { Icon.sleep.image(tab == .sleep) } }
                 SwiftUI.Tab(value: Tab.training) { trainingPages } label: { Label { Text("Training") } icon: { Icon.training.image(tab == .training) } }
                 SwiftUI.Tab(value: Tab.body) { bodyPage } label: { Label { Text("Body") } icon: { Icon.body.image(tab == .body) } }
                 SwiftUI.Tab(value: Tab.ask, role: .search) { askPage } label: { Label { Text("Ask") } icon: { Image(uiImage: AskGlyph.image) } }
@@ -165,7 +167,7 @@ struct RootView: View {
             ZStack(alignment: .bottom) {
                 Color.black.ignoresSafeArea()
                 page(.today) { today }
-                page(.sleep) { SleepView() }
+                page(.sleep) { sleepPage }
                 page(.training) { trainingPages }
                 page(.body) { bodyPage }
                 page(.ask) { askPage }
@@ -173,7 +175,7 @@ struct RootView: View {
                     if let w = model.activeWorkout, !session.live, tab != .ask {
                         LivePill(w: w) { session.live = true }.transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    if tab != .ask { TabBar(tab: $tab) { if tab == .today { path = [] }; if tab == .training { training = [] }; if tab == .body { bodyPath = [] } }.transition(.move(edge: .bottom).combined(with: .opacity)) }
+                    if tab != .ask { TabBar(tab: $tab) { if tab == .today { path = [] }; if tab == .sleep { sleepPath = [] }; if tab == .training { training = [] }; if tab == .body { bodyPath = [] } }.transition(.move(edge: .bottom).combined(with: .opacity)) }
                 }
                 .animation(.snappy(duration: 0.3), value: model.activeWorkout == nil).ignoresSafeArea(edges: .bottom)
             }
@@ -188,6 +190,9 @@ struct RootView: View {
     }
     private var trainingPages: some View {
         NavigationStack(path: $training) { TrainingView(path: $training).navigationDestination(for: Route.self) { go($0, $training) } }
+    }
+    private var sleepPage: some View {
+        NavigationStack(path: $sleepPath) { SleepView(openAlarm: { sleepPath = [.alarm] }).navigationDestination(for: Route.self) { go($0, $sleepPath) } }
     }
     private var bodyPage: some View {
         NavigationStack(path: $bodyPath) { BodyView(path: $bodyPath).navigationDestination(for: Route.self) { go($0, $bodyPath) } }
@@ -226,6 +231,7 @@ struct RootView: View {
         case .ecgOne(let e): EcgOneView(e: e)
         case .breathe: BreatheView()
         case .stress: StressView(path: path)
+        case .alarm: AlarmView()
         }
     }
     private func enter(_ p: Place) {
@@ -233,7 +239,7 @@ struct RootView: View {
         session.choosing = false
         withAnimation(.snappy(duration: 0.35)) {
             switch p {
-            case .sleep: tab = .sleep
+            case .sleep: tab = .sleep; sleepPath = []
             case .training, .workout: tab = .training; training = []
             case .body, .ecg, .breathe: tab = .body; bodyPath = p == .ecg ? [.ecg] : p == .breathe ? [.breathe] : []
             case .ask: tab = .ask
@@ -387,6 +393,8 @@ enum Debug {
             if h >= 7, h < 23, (t / 60) % 11 == 0 { n += 78 }
             all.steps.append(StepSample(ts: t, counter: n % 65_536, activityClass: 1))
         }
+        // `--demo-asleep 400`: has been asleep for that many minutes right now.
+        if let m = arg("--demo-asleep").flatMap(Int.init) { all.sleepState = stride(from: now - m * 60, to: now, by: 1).map { SleepStateSample(ts: $0, state: 2) } }
         guard let db = try? await model.repo.storeHandle() else { return }
         _ = try? await db.insert(all, deviceId: model.repo.deviceId)
         let rows = (try? await db.dailyMetrics(deviceId: model.repo.deviceId, from: "2000-01-01", to: "2100-01-01")) ?? []
@@ -465,6 +473,7 @@ enum Debug {
             case "load": return .load
             case "fitness": return .fitness
             case "ecg": return .ecg
+            case "alarm": return .alarm
             case "breathe": return .breathe
             case "stress": return .stress
             case "habits": return .habits

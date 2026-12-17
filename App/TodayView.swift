@@ -1,7 +1,7 @@
 import SwiftUI
 import WhoopStore
 
-enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workout(Workout), signal(Signal), ai, server, health, journal, week(Int), moments, alerts, share, load, fitness, ecg, ecgOne(Ecg), breathe, stress, habits, chats }
+enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workout(Workout), signal(Signal), ai, server, health, journal, week(Int), moments, alerts, share, load, fitness, ecg, ecgOne(Ecg), breathe, stress, habits, chats, alarm }
 
 /// The home page, and the same page for any past day.
 struct DayView: View {
@@ -258,8 +258,8 @@ private struct DayContent: View {
                     if !done || model.activeWorkout != nil { Text(model.activeWorkout == nil ? "Start" : "Open").font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(C.card, in: Capsule()) }
                 }
             }
-            if let b = bed, let w = store.usualWake {
-                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(w - b - 10))) before you usually get up, at \(Fmt.clock(minutes: w))", first: target == nil)
+            if let b = bed, let w = store.wake {
+                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(w - b - 10))) before \(store.wakeIsAlarm ? "your alarm" : "you usually get up"), at \(Fmt.clock(minutes: w))", first: target == nil) { path.append(.alarm) }
             }
         }
     }

@@ -5608,6 +5608,31 @@ public final class BLEManager: NSObject, ObservableObject {
         d.set(state.heartRate, forKey: "alarm.lastArmHeartRate")
     }
 
+    /// Noop addition: puts a wake time into one of the strap's own alarm slots, or clears the slot with nil. A 5.0/MG has
+    /// six slots and is asked to read the slot back, which arrives at `LiveState.onAlarmStored`. A 4.0 has one slot, so
+    /// only `id` 1 is used there. Returns whether the strap was in reach.
+    @discardableResult
+    func storeAlarm(_ id: UInt8, at date: Date?) -> Bool {
+        guard commandChannelReady else { return false }
+        guard selectedModel.deviceFamily == .whoop5 else {
+            guard id == 1 else { return true }
+            if let date {
+                sendSetClockBothForms()
+                send(.setAlarmTime, payload: WhoopCommand.setAlarmPayload(epochSec: UInt32(clamping: Int64(date.timeIntervalSince1970))))
+                state.onAlarmStored?(1, Int(date.timeIntervalSince1970))   // no reliable readback on a 4.0
+            } else { send(.disableAlarm, payload: [0x01]); state.onAlarmStored?(1, 0) }
+            return true
+        }
+        if let date {
+            send(.setAlarmTime, payload: AlarmPayload.setAlarmRev4(wakeEpochMs: Int64(date.timeIntervalSince1970) * 1000, alarmId: id), writeType: .withResponse)
+        } else {
+            send(.disableAlarm, payload: [0x02, id], writeType: .withResponse)
+        }
+        send(.getAlarmTime, payload: [0x04, id], writeType: .withResponse)
+        log("Alarm: slot \(id) \(date.map { "set to \(Int($0.timeIntervalSince1970))" } ?? "cleared")")
+        return true
+    }
+
     /// Disarm the currently-armed firmware alarm.
     func disableStrapAlarm() {
         // #34: clear the "strap keeps rejecting the alarm" streak/warning — it's about an ACTIVE arm being
@@ -5663,9 +5688,9 @@ public final class BLEManager: NSObject, ObservableObject {
     /// Haptic firing cannot be verified in the simulator (no strap motor). Test on-device only.
     func buzzStrapOnce() {
         send(.runHapticsPattern, payload: [2, 3, 0, 0, 0], writeType: .withResponse)  // patternId=2, 3 loops (5/MG: send() remaps to the maverick notify buzz)
+        // Noop fix: no RUN_ALARM on a 5.0/MG. It runs the alarm stored in that slot and then deletes it (upstream #2796).
         if selectedModel.deviceFamily == .whoop5 {
-            send(.runAlarm, payload: AlarmPayload.runAlarmRev2(), writeType: .withResponse)   // REVISION_2 [0x02, alarmId]
-            log("Buzz: one-shot fired (5/MG maverick buzz + runAlarm rev2, acked)")
+            log("Buzz: one-shot fired (5/MG maverick buzz, acked)")
             return
         }
         send(.runAlarm, payload: [0x01], writeType: .withResponse)

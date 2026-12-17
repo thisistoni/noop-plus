@@ -207,6 +207,12 @@ public final class FrameRouter {
                                 + "frame=\(Self.fullFrameHex(frame))",
                              domain: .connection)
             }
+            // Noop addition: GET_ALARM_TIME (67) on a 5/MG answers [4, slot, u32 seconds, ...]. Zero means the slot is empty.
+            if family == .whoop5, frame.count > 10, frame[10] == WhoopCommand.getAlarmTime.rawValue || frame[10] == WhoopCommand.setAlarmTime.rawValue {
+                let body = Self.commandResponsePayload(in: frame, family: family) ?? []
+                state.append(log: "Alarm: strap answered \(frame[10] == WhoopCommand.setAlarmTime.rawValue ? "set" : "read") result=\(Self.commandResultByte(in: frame, family: family).map(String.init) ?? "none") [\(body.map { String(format: "%02x", $0) }.joined(separator: " "))]")
+                if frame[10] == WhoopCommand.getAlarmTime.rawValue, let (id, at) = Self.storedAlarm(body) { state.onAlarmStored?(id, at) }
+            }
             // Noop addition: GET_ADVERTISING_NAME (141) on a 5/MG. Matched on the raw command byte (inner
             // offset 8 + 2) because the schema has no name for it.
             if family == .whoop5, frame.count > 10, frame[10] == WhoopCommand.getAdvertisingName.rawValue,
@@ -604,6 +610,12 @@ public final class FrameRouter {
     }
 
     // MARK: - Alarm-readback decode (WHOOP 4.0, GET_ALARM_TIME cmd 67 - #401 close-out)
+
+    /// Noop addition: the slot and time in a 5.0/MG answer to GET_ALARM_TIME.
+    nonisolated static func storedAlarm(_ b: [UInt8]) -> (id: UInt8, at: Int)? {
+        guard b.count >= 6, b[0] == 4, (1...6).contains(b[1]) else { return nil }
+        return (b[1], Int(b[2]) | Int(b[3]) << 8 | Int(b[4]) << 16 | Int(b[5]) << 24)
+    }
 
     /// The payload of a COMMAND_RESPONSE: the bytes after [type,seq,cmd,origin_seq,result] (payload
     /// starts at inner+5) up to the crc32 trailer at `length`. Same envelope walk as

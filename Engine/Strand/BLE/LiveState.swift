@@ -553,6 +553,8 @@ public final class LiveState: ObservableObject {
     /// Fired (live only) when the strap reports it executed its firmware alarm
     /// (STRAP_DRIVEN_ALARM_EXECUTED). Wired by AppModel to re-arm the next day's alarm.
     public var onSmartAlarmFired: (() -> Void)?
+    /// Noop addition: what one of the strap's alarm slots holds, as the strap reports it. Zero seconds is an empty slot.
+    public var onAlarmStored: ((UInt8, Int) -> Void)?
 
     /// True when the stuck-strap watchdog finds the strap has newer records than us but our frontier
     /// won't advance (likely needs a manual reboot; ~never after high-freq-sync removal). Banner-only.

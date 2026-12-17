@@ -5,11 +5,12 @@ import SwiftUI
 struct SleepView: View {
     @State var offset: Int
     var back: String?
+    var openAlarm: () -> Void = {}
     @EnvironmentObject private var store: DayStore
     @State private var sheet: How?
     @State private var small = false
 
-    init(offset: Int = 0, back: String? = nil) { _offset = State(initialValue: offset); self.back = back }
+    init(offset: Int = 0, back: String? = nil, openAlarm: @escaping () -> Void = {}) { _offset = State(initialValue: offset); self.back = back; self.openAlarm = openAlarm }
 
     var body: some View {
         Page(onScroll: { y in if (y > 8) != small { withAnimation(.easeOut(duration: 0.2)) { small = y > 8 } } },
@@ -18,7 +19,7 @@ struct SleepView: View {
                 VStack(alignment: .leading, spacing: 0) { if let m = d.sleepMin { night(d, m) } else { empty(d) } }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(alignment: .top) { sky(d).padding(.horizontal, -24).offset(y: -Self.above) }
-                if offset == 0 { tonight }
+                if offset == 0 { tonight; if back == nil { AlarmRow(open: openAlarm).padding(.top, store.bedtime == nil ? 24 : 18) } }
                 if d.sleepMin != nil { week(d) }
             }
         }
@@ -140,7 +141,7 @@ struct SleepView: View {
     }
 
     @ViewBuilder private var tonight: some View {
-        if let w = store.usualWake, let b = store.bedtime, let n = store.tonight {
+        if let w = store.wake, let b = store.bedtime, let n = store.tonight {
             HStack(alignment: .lastTextBaseline, spacing: 0) {
                 Section2("Tonight").fixedSize()
                 Button { sheet = .need } label: { InfoGlyph().frame(width: 44, height: 44) }
@@ -149,7 +150,7 @@ struct SleepView: View {
             HStack(spacing: 12) {
                 end("moon.fill", Color(hex: 0xFFF6DE), Fmt.clock(minutes: b), "In bed")
                 Line().stroke(C.blue, style: .init(lineWidth: 3.2, lineCap: .round, dash: [0.1, 9])).frame(height: 4)
-                end("sun.max.fill", Color(hex: 0xFFC46B), Fmt.clock(minutes: w), "Usual wake-up")
+                end("sun.max.fill", Color(hex: 0xFFC46B), Fmt.clock(minutes: w), store.wakeIsAlarm ? "Alarm" : "Usual wake-up")
             }
             .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
             Text("Gives you \(Fmt.span(Double(w - b - 10))), with 10 minutes to fall asleep.\(n.napMin >= 5 ? " Shorter because of your nap." : n.debtMin >= 5 ? " Longer to catch up on sleep." : "")").fixedSize(horizontal: false, vertical: true).font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)

@@ -393,7 +393,8 @@ final class AppModel: ObservableObject {
         // a (re)bond or a settings change. A strap that stays continuously bonded (a Mac in range) would
         // fire once and never re-arm , silent from day two. Re-arm daily so an always-on session keeps
         // waking the user.
-        scheduleDailySmartAlarmRearm()
+        // Noop change: not called. With the engine's own alarm off it cleared every alarm on the strap each night at 00:01,
+        // and the app keeps its own (App/Alarm.swift).
         // Re-apply "Continuous HRV capture" on every (re)bond: if on, the strap should hold the dense
         // realtime stream armed even with no Live screen open, so it banks beat-to-beat R-R 24/7 for
         // better overnight HRV/recovery/sleep. The BLE reconciler arms it on the off→on edge; pushing it

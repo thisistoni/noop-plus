@@ -55,6 +55,7 @@ targets:
         NSLocationWhenInUseUsageDescription: Noop+ records your route during outdoor workouts. It stays on this iPhone.
         NSHealthShareUsageDescription: Noop+ reads workouts, steps and weight from Apple Health.
         NSHealthUpdateUsageDescription: Noop+ saves your strap's readings to Apple Health, only if you allow it.
+        NSAlarmKitUsageDescription: Noop+ rings in the morning if your strap didn’t wake you.
         NSMotionUsageDescription: Noop+ counts steps during a walk or run.
         NSLocalNetworkUsageDescription: Noop+ talks to your own server if it runs in your home network.
         NSAppTransportSecurity: {NSAllowsLocalNetworking: true}
