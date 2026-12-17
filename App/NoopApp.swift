@@ -1,6 +1,7 @@
 import SwiftUI
 import UserNotifications
 import WhoopProtocol
+import WhoopStore
 
 @main
 struct NoopApp: App {
@@ -380,7 +381,21 @@ enum Debug {
             if CommandLine.arguments.contains("--demo-found"), t > now - 10_800, t < now - 7_800 { let p = Double(t - now + 10_800); v = 88 + 60 * min(1, p / 400) + 9 * sin(p / 150) }
             hr.append(HRSample(ts: t, bpm: Int(v + 2.5 * sin(x / 37))))
         }
-        _ = try? await model.repo.storeHandle()?.insert(Streams(hr: hr, rr: [], events: [], battery: []), deviceId: model.repo.deviceId)
+        var all = Streams(hr: hr, rr: [], events: [], battery: []), n = 0
+        for t in stride(from: from, to: now, by: 60) {
+            let h = Calendar.current.component(.hour, from: Date(timeIntervalSince1970: Double(t)))
+            if h >= 7, h < 23, (t / 60) % 11 == 0 { n += 78 }
+            all.steps.append(StepSample(ts: t, counter: n % 65_536, activityClass: 1))
+        }
+        guard let db = try? await model.repo.storeHandle() else { return }
+        _ = try? await db.insert(all, deviceId: model.repo.deviceId)
+        let rows = (try? await db.dailyMetrics(deviceId: model.repo.deviceId, from: "2000-01-01", to: "2100-01-01")) ?? []
+        let walked = rows.enumerated().compactMap { i, d -> DailyMetric? in
+            guard let data = try? JSONEncoder().encode(d), var o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            o["steps"] = 5_200 + (i * 1_373) % 4_100
+            return (try? JSONSerialization.data(withJSONObject: o)).flatMap { try? JSONDecoder().decode(DailyMetric.self, from: $0) }
+        }
+        _ = try? await db.upsertDailyMetrics(walked, deviceId: model.repo.deviceId)
         await model.repo.refresh()
     }
     @MainActor static func bring(_ model: AppModel) async {

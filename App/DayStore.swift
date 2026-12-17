@@ -100,6 +100,7 @@ struct DayDetail {
     var zones: [Double] = []                 // minutes: below zone 1, then zones 1 to 5
     var resting = 60.0, highest = 190.0
     var stress: Double?
+    var steps: Int?                          // counted fresh for today, the saved number can be an hour old
 }
 
 @MainActor
@@ -281,6 +282,10 @@ final class DayStore: ObservableObject {
         }.value
         x.liveStrain = r.0; x.zones = r.1
         if o == 0 { x.stress = await awake()?.now }
+        if o == 0, let s = await repo.storeHandle(), let t = try? await s.stepSamples(deviceId: repo.deviceId, from: a, to: b, limit: 120_000) {
+            let per = max(profile.stepTicksPerStep, 0.5)
+            x.steps = await Task.detached(priority: .userInitiated) { StepsCounter.stepsInWindow(t).map { Int((Double($0) / per).rounded()) } }.value
+        }
         details[d.key] = x
     }
 

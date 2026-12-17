@@ -43,6 +43,8 @@ struct Normal: Equatable {
 @MainActor
 extension DayStore {
     func value(_ s: Signal, _ d: Day) -> Double? {
+        // Other sources, such as a phone in Apple Health, can have counted more than the strap.
+        if s == .steps, d.offset == 0, let n = details[d.key]?.steps { return Double(max(n, d.metric?.steps ?? 0)) }
         guard let m = d.metric else { return nil }
         switch s {
         case .hrv: return m.avgHrv
