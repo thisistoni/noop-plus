@@ -118,11 +118,11 @@ extension RecoveryScorer {
             nilTerms.append("rhr")
         }
 
-        // Resp term: lower is better, optional (needs BOTH the value and a baseline).
+        // Resp term: away from baseline either way, optional (needs BOTH the value and a baseline).
         if let r = resp, let b = respB {
-            let z = zScore(b.baseline, mean: r, spread: b.spread)
+            let z = respTermZ(r, mean: b.baseline, spread: b.spread)
             terms.append(("resp", z, wResp))
-            lines.append("charge term resp z=\(r2(z)) w=\(r2(wResp)) (lower resp is better)")
+            lines.append("charge term resp z=\(r2(z)) w=\(r2(wResp)) (away from normal either way)")
         } else {
             nilTerms.append("resp")
         }

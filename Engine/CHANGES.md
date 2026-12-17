@@ -30,3 +30,8 @@ Changed here:
 - `HealthKitBridge.notBefore`: nothing in Apple Health from before a chosen day is read, also not by the background wake-ups or the one-time 90 days of hourly steps.
 - `SleepStager.respRateFromRR`: breathing rate from a cubic spline of the beats, each breath peak placed between samples, the median breath per 5-minute window and a 10 % trimmed mean of the windows, pooled over the night's pieces. It used to read only 16.00 or 17.14.
 - `SleepStager.dataHoles`, `AnalyticsEngine.analyzeDay`: five minutes or more with no sample at all inside a dense night is cut out of the stages instead of taking the stage before it; efficiency is over the recorded time.
+- `ChargeBaselines.before`, `beforeEach`, `IntelligenceEngine`: each day's recovery is scored against the 21 days of nights before it only, never its own night or a later one; no score until four such nights. The app resolves the same normal per day, so its sum always matches the saved score and "Normal has shifted since" is gone.
+- `Baselines.chargeHRVLnCfg`, `MetricCfg.winsorK`, `MetricCfg.rejectHardOutliers`: the recovery HRV normal is folded in ln(ms), every night clamped at 2 spreads instead of far-off nights set aside for good, 7-night half-life, 0.07 floor, so a lasting change becomes the new normal within about two weeks.
+- `RecoveryScorer.respTermZ`: breathing rate lowers recovery when it is off in either direction, no longer "lower is better".
+- `RecoveryScorer.skinTempDevForScore`, `CycleForecast.secondHalf`: in the warm second half of a logged cycle, up to 0.3 °C of extra warmth no longer lowers recovery.
+- `IntelligenceEngine.sleepWearRescoreFlagKey` v2: the full-history rescore runs once more, so stored past scores follow these rules.

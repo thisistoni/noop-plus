@@ -21,14 +21,21 @@ public struct MetricCfg: Equatable, Sendable {
     public let floorSpread: Double  // σ_floor: minimum dispersion
     public let halfLifeB: Double    // baseline-center half-life (nights)
     public let halfLifeS: Double    // spread half-life (nights, slower than center)
+    /// Noop+: how far from the center a night is clamped before it is folded, in spreads.
+    public let winsorK: Double
+    /// Noop+: false folds every night (clamped) instead of setting far-off ones aside. See `update`.
+    public let rejectHardOutliers: Bool
 
     public init(minVal: Double, maxVal: Double, floorSpread: Double,
-                halfLifeB: Double, halfLifeS: Double) {
+                halfLifeB: Double, halfLifeS: Double,
+                winsorK: Double = Baselines.winsorK, rejectHardOutliers: Bool = true) {
         self.minVal = minVal
         self.maxVal = maxVal
         self.floorSpread = floorSpread
         self.halfLifeB = halfLifeB
         self.halfLifeS = halfLifeS
+        self.winsorK = winsorK
+        self.rejectHardOutliers = rejectHardOutliers
     }
 }
 
@@ -224,6 +231,22 @@ public enum Baselines {
         "readiness_hrv_ln": MetricCfg(minVal: 2.079, maxVal: 5.521, floorSpread: 0.08,
                                       halfLifeB: 14.0, halfLifeS: 21.0),
 
+        // Noop+: the HRV normal recovery is scored against, in ln(ms). Night-to-night RMSSD is skewed and its
+        // scatter grows with its level, so it is compared in logs (Plews et al. 2012; Esco & Flatt 2014).
+        // The raw-ms fold above set a night more than 5 spreads off aside for good, so a lasting change (a
+        // new strap fit, training, illness that lasts) never became the new normal while the old nights
+        // were still in the window. Here every night is folded, clamped at 2 spreads, with a 7-night
+        // half-life. Simulated (21 nights before each day, 0.10 ln scatter, a lasting 0.35 ln step): the
+        // step reads 3.6 sigma the first morning, 1.75 after a week and 0.85 after two weeks, so three
+        // quarters of it is the new normal by then. The old fold read 4.7 and still 3.1 after two weeks,
+        // and only let go once the old nights had left the window. One odd night moves the normal by 0.15
+        // sigma. Floor 0.07 ln (a sigma of about 9 %): the spread starts at the floor and a 21-night window
+        // never gives it time to grow, so a lower floor made the first weeks too jumpy. Night-to-night HRV
+        // scatters about 0.09 to 0.10 ln on real WHOOP nights (see the readiness floor above).
+        "charge_hrv_ln": MetricCfg(minVal: log(5.0), maxVal: log(250.0), floorSpread: 0.07,
+                                   halfLifeB: 7.0, halfLifeS: 21.0,
+                                   winsorK: 2.0, rejectHardOutliers: false),
+
         // Daytime/waking-hours configs (DaytimeStress baseline-relative mode, added alongside
         // the day-relative default). Distinct from "resting_hr"/"hrv" above, which each fold ONE
         // NIGHTLY value (sleep). These fold ONE DAYTIME aggregate per day into a cross-day
@@ -254,6 +277,8 @@ public enum Baselines {
     /// Readiness HRV baseline config — folded in the LOG domain (ln ms) with hard-outlier rejection
     /// OFF. See the `readiness_hrv_ln` comment above; distinct from the raw-ms `hrvCfg`.
     public static var readinessHRVLnCfg: MetricCfg { metricCfg["readiness_hrv_ln"]! }
+    /// Noop+: the recovery HRV normal, in ln(ms). See the `charge_hrv_ln` comment above.
+    public static var chargeHRVLnCfg: MetricCfg { metricCfg["charge_hrv_ln"]! }
     /// Baseline config for the RecoveryScorer Activity-Balance / previous-day-Effort term.
     public static var strainCfg: MetricCfg { metricCfg["strain"]! }
     /// Personal daytime/waking HR baseline config — see the `daytime_hr` comment above.
@@ -386,7 +411,7 @@ public enum Baselines {
         // nudges the center and widens the spread until the new level is no longer an outlier. This is
         // exactly the incremental-fold (reject on, RecoveryScorer) vs window-fold (reject off, Readiness)
         // distinction; validated on real HRV history (see ReadinessEngine's RD2 note).
-        if rejectHardOutliers && state.nValid >= minNightsSeed && !isYoung {
+        if rejectHardOutliers && cfg.rejectHardOutliers && state.nValid >= minNightsSeed && !isYoung {
             let dev = abs(value - state.baseline)
             if dev > hardOutlierK * state.spread {
                 return BaselineState(baseline: state.baseline, spread: state.spread,
@@ -407,8 +432,8 @@ public enum Baselines {
         // the center tracks reality in days. Both relax to the normal values once settled.
         let effSpread = isYoung ? state.spread * earlySpreadInflate : state.spread
         let effLb = isYoung ? lambda(halfLife: earlyHalfLifeB) : lb
-        let lo = state.baseline - winsorK * effSpread
-        let hi = state.baseline + winsorK * effSpread
+        let lo = state.baseline - cfg.winsorK * effSpread
+        let hi = state.baseline + cfg.winsorK * effSpread
         let clamped = max(lo, min(hi, value))
         let newBaseline = effLb * clamped + (1.0 - effLb) * state.baseline
 

@@ -129,7 +129,9 @@ final class DayStore: ObservableObject {
 
     /// What Apple Health counted, by day. Only used where the strap counted nothing.
     @Published private(set) var phoneSteps: [String: Int] = [:]
-    @Published var periods: [Int] = []                     // first days, as day numbers, oldest first
+    @Published var periods: [Int] = [] {                   // first days, as day numbers, oldest first
+        didSet { if periods != oldValue, model.repo.loaded { rebuild() } }    // they decide the warm half of the cycle in recovery
+    }
     @Published var rescoring = false         // after sleep was changed by hand
     @Published var found: Draft?                           // looks like a workout, not saved yet
 
@@ -194,10 +196,22 @@ final class DayStore: ObservableObject {
         let sleeps = Dictionary(grouping: repo.sleeps) { Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval($0.endTs))) }
         let tz = TimeZone.current.secondsFromGMT()
         let hrvEpoch = Baselines.hrvBaselineEpoch(), recEpoch = Baselines.recoveryBaselineEpoch()
-        let all = repo.days
+        let all = repo.days, rows = repo.chargeRows
         // What a day was measured against only changes when an earlier day does.
         var sum = Hasher(), sums: [String: Int] = [:]
-        for m in all { sums[m.day] = { var h = sum; h.combine(hrvEpoch); h.combine(recEpoch); return h.finalize() }(); sum.combine(m.day); sum.combine(m.avgHrv); sum.combine(m.restingHr); sum.combine(m.respRateBpm); sum.combine(m.recovery); sum.combine(m.skinTempDevC) }
+        for m in (rows.imported + rows.own).sorted(by: { $0.day < $1.day }) {
+            sums[m.day] = { var h = sum; h.combine(hrvEpoch); h.combine(recEpoch); return h.finalize() }()
+            sum.combine(m.day); sum.combine(m.avgHrv); sum.combine(m.restingHr); sum.combine(m.respRateBpm); sum.combine(m.skinTempC)
+        }
+        // The warm second half of a logged cycle, seen from each day, as the engine sees it.
+        let starts = periods.map { Repository.localDayKey(Self.date($0)) }
+        let skinDev = Dictionary(all.compactMap { m in m.skinTempDevC.map { (m.day, $0) } }, uniquingKeysWith: { _, b in b })
+        let recent = (0..<120).compactMap { Calendar.current.date(byAdding: .day, value: -$0, to: today).map(Repository.localDayKey) }
+        let missing = recent.filter { k in thenCache[k].map { $0.0 != (sums[k] ?? 0) } ?? true }
+        for (k, b) in ChargeBaselines.beforeEach(days: missing, imported: rows.imported, own: rows.own,
+                                                 hrvEpoch: hrvEpoch, recoveryEpoch: recEpoch) {
+            thenCache[k] = (sums[k] ?? 0, b)
+        }
 
         days = (0...min(max(back, 34), 3660)).map { o in
             let date = Calendar.current.date(byAdding: .day, value: -o, to: today)!, key = Repository.localDayKey(date)
@@ -214,18 +228,15 @@ final class DayStore: ObservableObject {
             }
             var terms: [RecoveryTerm] = [], normal: Double?
             if let m, m.recovery != nil || m.avgHrv != nil, o < 120 {
-                // The engine rescores recent days against the normal it knows today, and leaves older ones as they
-                // were. Take whichever of the two this day's score was made with.
-                let mark = sums[key] ?? 0
-                let then = thenCache[key].flatMap { $0.0 == mark ? $0.1 : nil } ?? ChargeBaselines.resolve(imported: [], own: all, anchorDay: key, hrvEpoch: hrvEpoch, recoveryEpoch: recEpoch)
-                thenCache[key] = (mark, then)
-                let off = { (b: ChargeBaselines.Resolved) -> Double in
-                    let t = Self.terms(m, b)
-                    return t.isEmpty ? .infinity : abs(Self.score(t.reduce(0) { $0 + $1.adds }) - (m.recovery ?? 0))
+                // Each day is scored against the nights before it only, so this is the normal its score was made with.
+                if let b = thenCache[key]?.1 {
+                    normal = b.hrvLn.usable ? exp(b.hrvLn.baseline) : nil
+                    // Shown only when it adds up to the saved score: an imported score, or one saved before a
+                    // rescore, wasn't made this way.
+                    let second = !starts.isEmpty && CycleForecast.secondHalf(on: key, starts: starts, skinDevByDay: skinDev)
+                    let t = Self.terms(m, b, secondHalf: second)
+                    if let r = m.recovery, !t.isEmpty, abs(Self.score(t.reduce(0) { $0 + $1.adds }) - r) < 0.01 { terms = t }
                 }
-                let b = repo.chargeBaselines.flatMap { off($0) < off(then) ? $0 : nil } ?? then
-                normal = b.hrv.usable ? b.hrv.baseline : nil
-                if m.recovery != nil { terms = Self.terms(m, b) }
             }
             return Day(key: key, offset: o, date: date, metric: m, night: night, naps: naps,
                        recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: terms)
@@ -276,13 +287,14 @@ final class DayStore: ObservableObject {
         return p.count == 3 ? Calendar.current.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) : nil
     }
 
-    private static func terms(_ m: DailyMetric, _ b: ChargeBaselines.Resolved) -> [RecoveryTerm] {
+    private static func terms(_ m: DailyMetric, _ b: ChargeBaselines.Resolved, secondHalf: Bool) -> [RecoveryTerm] {
         typealias R = RecoveryScorer
-        guard let hrv = m.avgHrv, let rhr = m.restingHr, b.hrv.usable else { return [] }
+        guard let hrv = m.avgHrv, hrv > 0, let rhr = m.restingHr, b.hrvLn.usable else { return [] }
         func z(_ v: Double, _ s: BaselineState) -> Double { (v - s.baseline) / Baselines.sigma(s) }
         func n(_ v: Double, _ d: Int = 0) -> String { String(format: "%.\(d)f", v) }
+        // HRV is compared in logs, so its normal is the middle in ms: e to the power of the ln normal.
         var t: [(String, String, Double, Double)] = [
-            ("Heart rate variability", "\(n(hrv)) ms, normally \(n(b.hrv.baseline))", z(hrv, b.hrv), R.wHRV)]
+            ("Heart rate variability", "\(n(hrv)) ms, normally \(n(exp(b.hrvLn.baseline)))", z(log(hrv), b.hrvLn), R.wHRV)]
         if b.restingHR.usable {
             t.append(("Resting heart rate", "\(rhr) bpm, normally \(n(b.restingHR.baseline))", -z(Double(rhr), b.restingHR), R.wRHR))
         }
@@ -290,10 +302,13 @@ final class DayStore: ObservableObject {
             t.append(("Sleep score", "\(n(s)), a good night is 85", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
         }
         if let r = m.respRateBpm, b.resp.usable {
-            t.append(("Breathing rate", "\(n(r, 1)) a minute, normally \(n(b.resp.baseline, 1))", -z(r, b.resp), R.wResp))
+            t.append(("Breathing rate", "\(n(r, 1)) a minute, normally \(n(b.resp.baseline, 1))",
+                      R.respTermZ(r, mean: b.resp.baseline, spread: b.resp.spread), R.wResp))
         }
         if let d = m.skinTempDevC {
-            t.append(("Skin temperature", "\(Fmt.signed(d, 1)) °C from normal", -abs(d) / R.skinTempScaleC, R.wSkinTemp))
+            let counted = R.skinTempDevForScore(d, secondHalf: secondHalf)
+            let why = counted != d ? ", partly expected in this half of your cycle" : ""
+            t.append(("Skin temperature", "\(Fmt.signed(d, 1)) °C from normal\(why)", -abs(counted) / R.skinTempScaleC, R.wSkinTemp))
         }
         let w = t.reduce(0) { $0 + $1.3 }
         return t.map { RecoveryTerm(name: $0.0, detail: $0.1, z: $0.2, weight: $0.3 / w) }

@@ -52,6 +52,21 @@ public struct CycleForecast: Equatable, Sendable {
         next = a...b; late = today > b; stale = today > b + 21
     }
 
+    /// Noop+: whether the night of `day` falls in the warm second half, seen from that day: from the logged
+    /// starts and the skin deviations (°C, keyed `yyyy-MM-dd`) up to and including it, never later ones, so
+    /// recovery and the app's sum of it read the same answer. False without a start or once it is stale.
+    public static func secondHalf(on day: String, starts: [String], skinDevByDay: [String: Double]) -> Bool {
+        guard let today = Baselines.isoEpochDay(day) else { return false }
+        let s = starts.compactMap(Baselines.isoEpochDay)
+        guard s.contains(where: { $0 <= today }) else { return false }
+        var t: [Int: Double] = [:]
+        for (k, v) in skinDevByDay where abs(v) < 20 {           // some imports hold the temperature itself
+            if let d = Baselines.isoEpochDay(k), d <= today, today - d < 120 { t[d] = v }
+        }
+        guard let c = CycleForecast(starts: s, today: today, temperature: t) else { return false }
+        return c.secondHalf && !c.stale
+    }
+
     /// The day the nights turn warmer and stay so: the split that tells the nights before and after apart best, if it does so clearly.
     /// The textbook rule (three nights above the last six) sees a rise in six of ten flat cycles once readings from a wrist scatter by 0.2 °C.
     /// This one does in one of sixteen, and finds as many real ones. Nothing before cycle day 10, and it takes four warm nights.

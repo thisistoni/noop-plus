@@ -75,7 +75,7 @@ extension Baselines {
         // Same predicate `update` uses: tied to the valid-night count, not to spread.
         let isYoung = state.nValid < earlyAdaptNights
 
-        if rejectHardOutliers && state.nValid >= minNightsSeed && !isYoung {
+        if rejectHardOutliers && cfg.rejectHardOutliers && state.nValid >= minNightsSeed && !isYoung {
             let dev = abs(value - state.baseline)
             if dev > hardOutlierK * state.spread {
                 return (next, ["\(head) night=rejected value=\(r2(value)) "
@@ -86,8 +86,8 @@ extension Baselines {
 
         let effSpread = isYoung ? state.spread * earlySpreadInflate : state.spread
         let effHalfLifeB = isYoung ? earlyHalfLifeB : cfg.halfLifeB
-        let lo = state.baseline - winsorK * effSpread
-        let hi = state.baseline + winsorK * effSpread
+        let lo = state.baseline - cfg.winsorK * effSpread
+        let hi = state.baseline + cfg.winsorK * effSpread
         let clamped = max(lo, min(hi, value))
         let wasClamped = clamped != value
         // `update` floors the spread with max(cfg.floorSpread, ...); report when that floor is what won,

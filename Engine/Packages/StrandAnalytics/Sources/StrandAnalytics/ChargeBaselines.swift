@@ -131,16 +131,62 @@ public enum ChargeBaselines {
         public let hrv: BaselineState
         public let restingHR: BaselineState
         public let resp: BaselineState
+        /// Noop+: the HRV normal recovery is scored against, in ln(ms) (`Baselines.chargeHRVLnCfg`), folded
+        /// from the same nights as `hrv`. `hrv` stays in ms for the counts and the readings in ms.
+        public let hrvLn: BaselineState
+        /// Noop+: the skin temperature normal (absolute °C, own nights only; imports carry no absolute).
+        public let skinTemp: BaselineState
 
         public init(hrvHistory: History, restingHRHistory: History, respHistory: History,
-                    hrv: BaselineState, restingHR: BaselineState, resp: BaselineState) {
+                    hrv: BaselineState, restingHR: BaselineState, resp: BaselineState,
+                    hrvLn: BaselineState? = nil, skinTemp: BaselineState? = nil) {
             self.hrvHistory = hrvHistory
             self.restingHRHistory = restingHRHistory
             self.respHistory = respHistory
             self.hrv = hrv
             self.restingHR = restingHR
             self.resp = resp
+            self.hrvLn = hrvLn ?? Baselines.foldHistory([], cfg: Baselines.chargeHRVLnCfg)
+            self.skinTemp = skinTemp ?? Baselines.foldHistory([], cfg: Baselines.metricCfg["skin_temp"]!)
         }
+    }
+
+    /// Noop+: ln of a nightly HRV in ms, nil for no reading. The recovery HRV normal is folded on these.
+    public static func lnHRV(_ ms: Double?) -> Double? {
+        guard let v = ms, v > 0, v.isFinite else { return nil }
+        return log(v)
+    }
+
+    /// Noop+: the `yyyy-MM-dd` key `days` calendar days before `day` (pure civil arithmetic, no time zone).
+    public static func dayKey(_ day: String, minus days: Int) -> String? {
+        guard let d = Baselines.isoEpochDay(day) else { return nil }
+        // Howard Hinnant's civil_from_days, the inverse of `Baselines.isoEpochDay`.
+        let z = d - days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let dd = doy - (153 * mp + 2) / 5 + 1
+        let mm = mp < 10 ? mp + 3 : mp - 9
+        let yy = yoe + era * 400 + (mm <= 2 ? 1 : 0)
+        return String(format: "%04d-%02d-%02d", yy, mm, dd)
+    }
+
+    /// Noop+: the normal a day's recovery is scored against. Only the nights BEFORE `day` count (the
+    /// `windowDays` days up to and including the day before), never the night of the day itself or any
+    /// later one, so a past score stays put unless the past itself changes. Before, every rescored day was
+    /// measured against the normal of the newest day, its own night and the nights after it included, so
+    /// yesterday's score moved with tonight's night. Same nights rule as `resolve` otherwise.
+    ///
+    /// `own` rows are the wearer's own (computed) nights; their `skinTempC` feeds the skin normal.
+    /// `respEpoch` defaults to `recoveryEpoch`; the engine passes its later device-era cut.
+    public static func before(day: String, imported: [DailyMetric], own: [DailyMetric],
+                              hrvEpoch: Double, recoveryEpoch: Double,
+                              respEpoch: Double? = nil) -> Resolved? {
+        guard let anchor = dayKey(day, minus: 1) else { return nil }
+        return resolve(imported: imported, own: own, anchorDay: anchor, hrvEpoch: hrvEpoch,
+                       recoveryEpoch: recoveryEpoch, respEpoch: respEpoch)
     }
 
     /// Resolve HRV, resting-HR and respiration baselines from stored rows: `imported` are the imported
@@ -149,17 +195,24 @@ public enum ChargeBaselines {
     /// at a device-era boundary (#459), which needs a per-night source the stored rows do not carry; the
     /// two agree for every single-brand history. Kotlin twin: `ChargeBaselines.resolve`.
     public static func resolve(imported: [DailyMetric], own: [DailyMetric], anchorDay: String,
-                               hrvEpoch: Double, recoveryEpoch: Double) -> Resolved {
+                               hrvEpoch: Double, recoveryEpoch: Double, respEpoch: Double? = nil) -> Resolved {
         let hrvCfg = Baselines.hrvCfg, rhrCfg = Baselines.restingHRCfg, respCfg = Baselines.respCfg
+        let lnCfg = Baselines.chargeHRVLnCfg, skinCfg = Baselines.metricCfg["skin_temp"]!
+        let respEpoch = respEpoch ?? recoveryEpoch
         let hrvHistory = history(imported: imported.map { (day: $0.day, value: $0.avgHrv) },
                                  own: own.map { (day: $0.day, value: $0.avgHrv) },
                                  anchorDay: anchorDay, cfg: hrvCfg, baselineEpoch: hrvEpoch)
+        let lnHistory = history(imported: imported.map { (day: $0.day, value: lnHRV($0.avgHrv)) },
+                                own: own.map { (day: $0.day, value: lnHRV($0.avgHrv)) },
+                                anchorDay: anchorDay, cfg: lnCfg, baselineEpoch: hrvEpoch)
+        let skinHistory = history(imported: [], own: own.map { (day: $0.day, value: $0.skinTempC) },
+                                  anchorDay: anchorDay, cfg: skinCfg, baselineEpoch: recoveryEpoch)
         let rhrHistory = history(imported: imported.map { (day: $0.day, value: $0.restingHr.map(Double.init)) },
                                  own: own.map { (day: $0.day, value: $0.restingHr.map(Double.init)) },
                                  anchorDay: anchorDay, cfg: rhrCfg, baselineEpoch: recoveryEpoch)
         let respHistory = history(imported: imported.map { (day: $0.day, value: $0.respRateBpm) },
                                   own: own.map { (day: $0.day, value: $0.respRateBpm) },
-                                  anchorDay: anchorDay, cfg: respCfg, baselineEpoch: recoveryEpoch)
+                                  anchorDay: anchorDay, cfg: respCfg, baselineEpoch: respEpoch)
         return Resolved(
             hrvHistory: hrvHistory, restingHRHistory: rhrHistory, respHistory: respHistory,
             hrv: Baselines.foldHistory(hrvHistory.values, dayKeys: hrvHistory.dayKeys, cfg: hrvCfg,
@@ -167,7 +220,28 @@ public enum ChargeBaselines {
             restingHR: Baselines.foldHistory(rhrHistory.values, dayKeys: rhrHistory.dayKeys, cfg: rhrCfg,
                                              baselineEpoch: recoveryEpoch),
             resp: Baselines.foldHistory(respHistory.values, dayKeys: respHistory.dayKeys, cfg: respCfg,
-                                        baselineEpoch: recoveryEpoch))
+                                        baselineEpoch: respEpoch),
+            hrvLn: Baselines.foldHistory(lnHistory.values, dayKeys: lnHistory.dayKeys, cfg: lnCfg,
+                                         baselineEpoch: hrvEpoch),
+            skinTemp: Baselines.foldHistory(skinHistory.values, dayKeys: skinHistory.dayKeys, cfg: skinCfg,
+                                            baselineEpoch: recoveryEpoch))
+    }
+
+    /// Noop+: `before(day:...)` for many days at once, each from its own window. The rows are bucketed by
+    /// day once, so a full-history pass costs `windowDays` lookups per day rather than a scan of every row.
+    public static func beforeEach(days: [String], imported: [DailyMetric], own: [DailyMetric],
+                                  hrvEpoch: Double, recoveryEpoch: Double, respEpoch: Double? = nil,
+                                  windowDays: Int = ChargeBaselines.windowDays) -> [String: Resolved] {
+        let importedByDay = Dictionary(imported.map { ($0.day, $0) }, uniquingKeysWith: { _, last in last })
+        let ownByDay = Dictionary(own.map { ($0.day, $0) }, uniquingKeysWith: { _, last in last })
+        var out: [String: Resolved] = [:]
+        for day in Set(days) where windowDays > 0 {
+            let keys = (1...windowDays).compactMap { dayKey(day, minus: $0) }
+            out[day] = before(day: day, imported: keys.compactMap { importedByDay[$0] },
+                              own: keys.compactMap { ownByDay[$0] }, hrvEpoch: hrvEpoch,
+                              recoveryEpoch: recoveryEpoch, respEpoch: respEpoch)
+        }
+        return out
     }
 
     /// The Recovery test-mode line naming what each Charge baseline was folded from this pass. Per metric,

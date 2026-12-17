@@ -188,6 +188,9 @@ final class Repository: ObservableObject {
     /// tier), so none of them can fold a different history than the score was computed against. nil until
     /// the first refresh.
     @Published private(set) var chargeBaselines: ChargeBaselines.Resolved?
+    /// Noop+: the two buckets the Charge normal is folded from, so a day's normal can be resolved from the
+    /// nights before it (`ChargeBaselines.before`) exactly as the engine scored it. Set with every refresh.
+    private(set) var chargeRows: (imported: [DailyMetric], own: [DailyMetric]) = ([], [])
     /// Cached sleep sessions over the recent window, oldest→newest.
     @Published var sleeps: [CachedSleepSession] = []
     /// Imported (export-verbatim) sleep figures by day. Empty until a WHOOP import lands.
@@ -996,10 +999,12 @@ final class Repository: ObservableObject {
                     activityFile
                 ),
                 // From the two buckets BEFORE `mergeDaily` blends them: the rule needs to know which nights
-                // are imported and which are the wearer's own.
-                chargeBaselines: ChargeBaselines.resolve(imported: imported, own: computed,
-                                                         anchorDay: chargeAnchorDay,
-                                                         hrvEpoch: hrvEpoch, recoveryEpoch: recoveryEpoch),
+                // are imported and which are the wearer's own. Noop+: the nights before today, the normal
+                // today's recovery is scored against.
+                chargeBaselines: ChargeBaselines.before(day: chargeAnchorDay, imported: imported, own: computed,
+                                                        hrvEpoch: hrvEpoch, recoveryEpoch: recoveryEpoch)
+                    ?? ChargeBaselines.resolve(imported: imported, own: computed, anchorDay: chargeAnchorDay,
+                                               hrvEpoch: hrvEpoch, recoveryEpoch: recoveryEpoch),
                 sleeps: Self.mergeSleep(imported: impSleep, computed: compSleep),
                 vitalRows: Self.sourceRows(imported: imported, computed: computed, apple: apple),
                 freshness: Self.computeFreshness(imported: imported, computed: computed, apple: apple,
@@ -1009,6 +1014,7 @@ final class Repository: ObservableObject {
         // Generation guard (#review): if a newer refresh() started while this one merged off-actor, drop
         // this now-stale result so it can't clobber the newer caches or re-fire loadAll out of order.
         guard myGen == refreshGen else { return }
+        chargeRows = (imported, computed)
 
         // DIFF before publishing (FIX 3): if this refresh produced byte-identical caches AND we've already
         // loaded once, skip the re-publish and the `refreshSeq` bump entirely , assigning an equal value to
