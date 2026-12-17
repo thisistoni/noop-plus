@@ -873,9 +873,10 @@ public enum AnalyticsEngine {
 
         // Nightly APPROXIMATE respiratory rate (breaths/min) from the R-R stream via
         // RSA. WHOOP5 v18 carries no raw resp ADC, so this is an on-device estimate,
-        // NOT a cloud/clinical respiration value. Per matched in-bed session, estimate
-        // over [start, end]; the night's value = median of finite per-session
-        // estimates; nil only when no session yields a finite estimate.
+        // NOT a cloud/clinical respiration value. Per matched in-bed session, the 5-minute
+        // windows over [start, end]; the night's value = 10 % trimmed mean of all of them
+        // pooled (Noop+: was the median of per-session values, which let a short fragment
+        // weigh as much as the rest of the night); nil when no window gives an estimate.
         //
         // A DEVICE-MEASURED rate wins over that estimate when the night has one. `vendorResp` carries a
         // strap's own respiratory-rate rows — today the Oura ring's 0x6A `breath`, one value per sleep
@@ -888,8 +889,9 @@ public enum AnalyticsEngine {
                 if let vendor = Self.vendorRespRateBpm(vendorResp, sessions: group.map { (start: $0.start, end: $0.end) }) {
                     return vendor
                 }
-                let perSession = group.map { SleepStager.respRateFromRR(rr, start: $0.start, end: $0.end) }.filter { $0.isFinite }
-                if !perSession.isEmpty { return HRVAnalyzer.median(perSession) }
+                let windows = group.flatMap { SleepStager.respWindowRatesFromRR(rr, start: $0.start, end: $0.end) }
+                let night = SleepStager.respNightRate(windows)
+                if night.isFinite { return night }
             }
             return nil
         }()

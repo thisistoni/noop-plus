@@ -2078,12 +2078,21 @@ public enum SleepStager {
     ///      from the first in-bed beat, yielding an (irregular) tachogram, and note
     ///      where the wall clock outran the beats (#977) — the cumulative sum cannot
     ///      represent a dropout, so those points are splices, not elapsed time.
-    ///   3. Resample the tachogram onto a uniform ~4 Hz grid by linear interpolation.
+    ///   3. Resample the tachogram onto a uniform ~4 Hz grid by cubic spline interpolation.
     ///   4. Detrend: subtract a centered moving mean (rsaDetrendWindowS).
     ///   5. Per ~5-min window, SKIPPING any window containing a splice: findPeaks
-    ///      (min distance rsaMinPeakDistanceS) on the detrended grid, keep peak-to-peak
-    ///      intervals in the 6–24 bpm band, rate = 60 / median(intervals). Take the
-    ///      median across windows.
+    ///      (min distance rsaMinPeakDistanceS) on the detrended grid, place each peak between
+    ///      samples (parabolic), keep peak-to-peak intervals in the 6–24 bpm band, rate =
+    ///      60 / median(intervals). The night is a 10 % trimmed mean across windows
+    ///      (`respNightRate`).
+    ///
+    /// Noop+: peaks used to sit on the 4 Hz grid and the night was a median of window medians, so a
+    /// night could only ever read 60 / (a multiple of 0.25 s): 16.00 or 17.14, nothing between. The
+    /// spline, the parabolic peak and the trimmed mean make it continuous; on the owner's nights the
+    /// night-to-night spread fell from 0.61 to 0.39 and the change from losing 10 % of minutes from 0.49
+    /// to 0.17.
+    /// Median per window (not mean) because a missed peak doubles one interval: the mean read about
+    /// 2 breaths a minute low.
     ///
     /// Known bound on the splice skip (#977): step 4's centered mean spans ±rsaDetrendWindowS/2, so a
     /// splice just inside one window's edge leaves ~4 s of contaminated samples at the neighbouring
@@ -2092,8 +2101,32 @@ public enum SleepStager {
     /// single spurious peak among a five-minute window's worth.
     /// Returns NaN when too few intervals survive (honest no-data).
     static func respRateFromRR(_ rr: [RRInterval], start: Int, end: Int) -> Double {
-        let nan = Double.nan
-        if end <= start { return nan }
+        respNightRate(respWindowRatesFromRR(rr, start: start, end: end))
+    }
+
+    /// Share of windows dropped at EACH end before averaging the night (a 10 % trimmed mean): robust to
+    /// the odd window where the peak-pick locked on a harmonic, without the steps a median brings.
+    static let respTrimFraction = 0.10
+
+    /// The night's rate from per-window rates: a 10 % trimmed mean, NaN when there is none or it falls
+    /// outside `respPlausibleRangeBpm`. Windows of several sessions are pooled by the caller, so a short
+    /// fragment counts by its windows, not as much as the whole rest of the night.
+    static func respNightRate(_ windows: [Double]) -> Double {
+        if windows.isEmpty { return .nan }
+        let sorted = windows.sorted()
+        let cut = Int(Double(sorted.count) * respTrimFraction)
+        let kept = sorted[cut..<(sorted.count - cut)]
+        let mean = kept.reduce(0, +) / Double(kept.count)
+        // Reject estimates outside the canonical consumer band (NaN = "no usable estimate") so the
+        // persisted value never silently disagrees with the illness/readiness plausibility gate.
+        return respPlausibleRangeBpm.contains(mean) ? mean : .nan
+    }
+
+    /// Breaths a minute for each usable ~5-minute window of one session, in order. Empty when the
+    /// session gives no estimate (too few beats, banked timing, every window spliced).
+    static func respWindowRatesFromRR(_ rr: [RRInterval], start: Int, end: Int) -> [Double] {
+        let none: [Double] = []
+        if end <= start { return none }
 
         // 1. In-bed RR rows in chronological order, range-filtered. STABLE sort: step 2 reconstructs
         // beat times by cumulative sum, so the order of a second's beats moves every subsequent beat
@@ -2141,11 +2174,11 @@ public enum SleepStager {
         if inBedRows.count >= 30 {
             let fraction = HRVAnalyzer.beatAccurateFraction(tsSec: inBedRows.map { $0.ts },
                                                             rrMs: inBedRows.map { Double($0.rrMs) })
-            if !HRVAnalyzer.beatValuesAreTrustworthy(beatAccurateFraction: fraction) { return nan }
+            if !HRVAnalyzer.beatValuesAreTrustworthy(beatAccurateFraction: fraction) { return none }
         }
 
         let filtered = inBedRows.map { Double($0.rrMs) }
-        if filtered.count < 30 { return nan }  // need enough beats for any RSA estimate
+        if filtered.count < 30 { return none }  // need enough beats for any RSA estimate
 
         // 2. Reconstruct beat times (seconds from session start) by cumulative sum.
         // #977: a dropout is where the WALL CLOCK outran the beat - ts jumps 30-45 s while the RR only
@@ -2171,13 +2204,19 @@ public enum SleepStager {
             beatTimes[i] = acc
         }
         let totalSpanS = beatTimes[beatTimes.count - 1]
-        if totalSpanS < rsaWindowS / 2.0 { return nan }  // < ~2.5 min of beats
+        if totalSpanS < rsaWindowS / 2.0 { return none }  // < ~2.5 min of beats
 
-        // 3. Resample onto a uniform grid by linear interpolation.
+        // 3. Resample onto a uniform grid by cubic spline interpolation (Noop+: was linear). A straight
+        // line between beats puts every maximum ON a beat, so a breath's peak could only land on one of the
+        // ~3-4 beats it spans and the rate came out biased by how breathing and heart rate happen to line
+        // up (a planted 15 a minute read 16.0 at 50 bpm). A spline lets the peak fall between beats, as the
+        // HRV Task Force resampling does; on the owner's nights it also lowered the night-to-night spread
+        // (0.47 → 0.39).
         let dt = 1.0 / rsaResampleHz
         let nGrid = Int(totalSpanS / dt) + 1
-        if nGrid < 8 { return nan }
+        if nGrid < 8 { return none }
         var grid = [Double](repeating: 0, count: nGrid)
+        let curve = naturalSplineSecondDerivatives(beatTimes, filtered)
         var seg = 0
         for g in 0..<nGrid {
             let t = Double(g) * dt
@@ -2187,7 +2226,9 @@ public enum SleepStager {
             let t1 = beatTimes[seg + 1]
             let v0 = filtered[seg]
             let v1 = filtered[seg + 1]
-            grid[g] = t1 <= t0 ? v0 : v0 + min(max((t - t0) / (t1 - t0), 0), 1) * (v1 - v0)
+            if t1 <= t0 { grid[g] = v0; continue }
+            let h = t1 - t0, a = min(max((t1 - t) / h, 0), 1), b = 1 - a
+            grid[g] = a * v0 + b * v1 + ((a * a * a - a) * curve[seg] + (b * b * b - b) * curve[seg + 1]) * h * h / 6
         }
 
         // 4. Detrend: subtract a centered moving mean (removes slow LF/baseline drift).
@@ -2200,7 +2241,7 @@ public enum SleepStager {
             for j in lo...hi { sum += grid[j] }
             detrended[i] = grid[i] - sum / Double(hi - lo + 1)
         }
-        if standardDeviation(detrended) <= 1e-9 { return nan }  // flat → no RSA
+        if standardDeviation(detrended) <= 1e-9 { return none }  // flat → no RSA
 
         // 5. Per ~5-min window peak-pick → 60/median(breath interval); median across.
         let spliceGrid = spliceAtS.map { Int($0 / dt) }
@@ -2220,9 +2261,15 @@ public enum SleepStager {
                 // breath) on the zero-mean detrended tachogram.
                 let peaks = findPeaks(winSeg, distance: minDistSamples, height: 0.0)
                 if peaks.count >= 3 {
+                    // Each peak placed between samples by a parabola through it and its two neighbours.
+                    let at = peaks.map { p -> Double in
+                        guard p > 0, p < winSeg.count - 1 else { return Double(p) }
+                        let a = winSeg[p - 1], b = winSeg[p], c = winSeg[p + 1], d = a - 2 * b + c
+                        return d < 0 ? Double(p) + max(-0.5, min(0.5, 0.5 * (a - c) / d)) : Double(p)
+                    }
                     var intervals: [Double] = []
                     for i in 1..<peaks.count {
-                        let ivS = Double(peaks[i] - peaks[i - 1]) * dt
+                        let ivS = (at[i] - at[i - 1]) * dt
                         if ivS >= rsaMinBreathIntervalS && ivS <= rsaMaxBreathIntervalS {
                             intervals.append(ivS)
                         }
@@ -2235,11 +2282,26 @@ public enum SleepStager {
             }
             w += windowSamples
         }
-        if perWindowRates.isEmpty { return nan }
-        // Reject estimates outside the canonical consumer band (NaN = "no usable estimate") so the
-        // persisted value never silently disagrees with the illness/readiness plausibility gate.
-        let median = HRVAnalyzer.median(perWindowRates)
-        return respPlausibleRangeBpm.contains(median) ? median : nan
+        return perWindowRates
+    }
+
+    /// Second derivatives of the natural cubic spline through (x, y), x ascending (Thomas algorithm). A
+    /// repeated x gets none, so its piece stays flat instead of dividing by zero.
+    static func naturalSplineSecondDerivatives(_ x: [Double], _ y: [Double]) -> [Double] {
+        let n = x.count
+        var m = [Double](repeating: 0, count: n)
+        if n < 3 { return m }
+        var c = [Double](repeating: 0, count: n), d = [Double](repeating: 0, count: n)
+        for i in 1..<(n - 1) {
+            let h0 = x[i] - x[i - 1], h1 = x[i + 1] - x[i]
+            guard h0 > 0, h1 > 0 else { continue }
+            let rhs = 6 * ((y[i + 1] - y[i]) / h1 - (y[i] - y[i - 1]) / h0)
+            let diag = 2 * (h0 + h1) - h0 * c[i - 1]
+            c[i] = h1 / diag
+            d[i] = (rhs - h0 * d[i - 1]) / diag
+        }
+        for i in stride(from: n - 2, through: 1, by: -1) { m[i] = d[i] - c[i] * m[i + 1] }
+        return m
     }
 
     // MARK: - Per-epoch features

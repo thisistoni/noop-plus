@@ -203,4 +203,35 @@ final class RespRateRsaTests: XCTestCase {
         XCTAssertTrue(SleepStager.respRateFromRR(rows, start: start, end: start + 10).isNaN)
         XCTAssertTrue(SleepStager.respRateFromRR([], start: start, end: start + 10).isNaN)
     }
+
+    /// Noop+: a rate between two grid values reads as itself. Peaks used to sit on the 4 Hz grid and the
+    /// night was a median of window medians, so every night read 60 / (a multiple of 0.25 s): 16.00 or
+    /// 17.14, nothing between. Half-minute steps from 15 to 17 must now give five different readings.
+    func testRespRateIsNotStuckOnTheGrid() {
+        let start = 1_700_000_000
+        let est = [15.0, 15.5, 16.0, 16.5, 17.0].map { bpm -> Double in
+            var rows: [RRInterval] = []
+            var x: UInt64 = 12345, t = 0.0
+            while t < 1800.0 {
+                // 50 bpm, the planted breathing, a slow wander and a little beat-to-beat noise.
+                x = x &* 6364136223846793005 &+ 1442695040888963407
+                let rrMs = 1200.0 + 40.0 * sin(2.0 * Double.pi * bpm / 60.0 * t) + 30.0 * sin(2.0 * Double.pi * t / 47.0)
+                    + Double((x >> 33) % 61) - 30.0
+                t += rrMs / 1000.0
+                rows.append(RRInterval(ts: start + Int(t), rrMs: Int(rrMs)))
+            }
+            return SleepStager.respRateFromRR(rows, start: start, end: start + Int(t))
+        }
+        for (planted, read) in zip([15.0, 15.5, 16.0, 16.5, 17.0], est) { XCTAssertEqual(read, planted, accuracy: 0.25) }
+        XCTAssertEqual(Set(est.map { ($0 * 20).rounded() }).count, 5, "\(est)")
+    }
+
+    /// The night is a 10 % trimmed mean of its windows: one stray window on either side doesn't move it.
+    func testNightRateIsATrimmedMean() {
+        let windows = [15.0, 15.2, 15.4, 15.6, 15.8, 16.0, 16.2, 16.4, 16.6, 24.0]
+        XCTAssertEqual(SleepStager.respNightRate(windows), (15.2 + 15.4 + 15.6 + 15.8 + 16.0 + 16.2 + 16.4 + 16.6) / 8, accuracy: 1e-9)
+        XCTAssertEqual(SleepStager.respNightRate([14.0, 15.0]), 14.5, accuracy: 1e-9)
+        XCTAssertTrue(SleepStager.respNightRate([]).isNaN)
+        XCTAssertTrue(SleepStager.respNightRate([30.0]).isNaN, "outside the plausible band")
+    }
 }
