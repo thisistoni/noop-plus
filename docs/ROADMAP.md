@@ -8,7 +8,6 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - Check HRV against a chest strap
 - A smart alarm hides who wakes up on their own: every night with one counts as ended by the alarm unless you were up before its three hours began, so the sleep need hardly learns. If the strap held no early time that night, it can count
 - The guessed values to check with real nights: the pulse awake when nothing better is known, and getting up at 15:00 after a night shift
-- Take from the original Noop's open changes: sleep after an evening on the charger, battery after a restart, fewer stops by iOS during a sync
 
 ## The look
 
@@ -33,7 +32,6 @@ New on 17 Dec:
 - [ ] Holes in the data left out of the night
 - [ ] Breathing rate in fine steps, recovery that no longer changes afterwards
 - [ ] The rings and Body moving smoothly on a real iPhone
-- [ ] The sleep widget, small, medium and on the lock screen, with the moon as it stands that day
 - [ ] What happened when, above the stress and heart rate charts
 - [ ] The cycle page with an ended period and expected days
 - [ ] Fitness age from the pulse awake, and the strain target from your own days
@@ -44,12 +42,9 @@ New on 17 Dec:
 
 From before:
 
-- [ ] Alarm: "Buzz in 15 seconds"
 - [ ] Alarm: a fixed one with the iPhone locked, and the iPhone ringing three minutes later
 - [ ] Alarm: a smart one that wakes early
-- [ ] ECG: a new recording with the cleaned-up line
 - [ ] Heart rate sharing with another app (Hevy, Strava) and a gym machine
-- [ ] Double tap on the strap
 - [ ] Buzz at a new heart rate zone, and the breathing guide
 - [ ] Recognised workouts: are they found, and is the sport right. The limit is now stricter, as a busy day looked like a workout of ten hours
 - [ ] The opening animation on a real iPhone
@@ -60,7 +55,7 @@ From before:
 - [ ] A workout tracked in Hevy: does it arrive through Apple Health, once, with strain from the strap
 - [ ] Steps from Apple Health on days without the strap
 - [ ] Notifications
-- [ ] Widgets, lock screen workout and Dynamic Island
+- [ ] Lock screen workout and Dynamic Island
 - [ ] Claude and ChatGPT connected to your own server over MCP
 - [ ] Ask with each AI provider
 - [ ] Your phone syncing real data to your server (linked on 17 Dec), and an agent reading it over MCP
