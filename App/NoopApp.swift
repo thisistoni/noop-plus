@@ -93,6 +93,7 @@ struct RootView: View {
 
     var body: some View {
         content
+            .overlay { Opening() }
         #if DEBUG
             .overlay { if CommandLine.arguments.contains("--faces") { Faces() } }
         #endif
@@ -120,6 +121,7 @@ struct RootView: View {
                 for o in [1, 2, 3, 0] { NotificationCenter.default.post(name: Debug.film, object: o); try? await Task.sleep(for: .seconds(1.25)) }
                 for t in [Tab.sleep, .training, .body, .today] { withAnimation(.snappy(duration: 0.35)) { tab = t }; try? await Task.sleep(for: .seconds(1.9)) }
             }
+            if CommandLine.arguments.contains("--edit-check") { await Debug.editCheck(store) }
             if CommandLine.arguments.contains("--film-ask") { tab = .ask; try? await Task.sleep(for: .seconds(2.5)); NotificationCenter.default.post(name: Debug.film, object: -1) }
             if CommandLine.arguments.contains("--server-actions") { await Debug.actions(server) }
             if let l = Debug.link { await server.link(l.0, code: l.1) }
@@ -192,7 +194,7 @@ struct RootView: View {
         NavigationStack(path: $training) { TrainingView(path: $training).navigationDestination(for: Route.self) { go($0, $training) } }
     }
     private var sleepPage: some View {
-        NavigationStack(path: $sleepPath) { SleepView(openAlarm: { sleepPath = [.alarm] }).navigationDestination(for: Route.self) { go($0, $sleepPath) } }
+        NavigationStack(path: $sleepPath) { SleepView(openAlarm: { sleepPath = [.alarm] }, openDebt: { sleepPath = [.debt] }).navigationDestination(for: Route.self) { go($0, $sleepPath) } }
     }
     private var bodyPage: some View {
         NavigationStack(path: $bodyPath) { BodyView(path: $bodyPath).navigationDestination(for: Route.self) { go($0, $bodyPath) } }
@@ -206,7 +208,7 @@ struct RootView: View {
         case .history: HistoryView(path: path)
         case .day(let o): DayView(offset: o, fromHistory: true, path: path)
         case .recovery(let o): RecoveryView(offset: o)
-        case .sleep(let o): SleepView(offset: o, back: store.day(o)?.short ?? "Back")
+        case .sleep(let o): SleepView(offset: o, back: store.day(o)?.short ?? "Back", openDebt: { path.wrappedValue.append(.debt) })
         case .settings: SettingsView(path: path)
         case .strap: StrapView(path: path)
         case .connect: ConnectView(path: path)
@@ -233,6 +235,7 @@ struct RootView: View {
         case .stress: StressView(path: path)
         case .alarm: AlarmView()
         case .workoutSettings: WorkoutSettings(path: path)
+        case .debt: DebtView()
         }
     }
     private func enter(_ p: Place) {
@@ -344,7 +347,7 @@ private struct Faces: View {
 private extension Array where Element == String { var pair: (String, String)? { count == 2 ? (self[0], self[1]) : nil } }
 /// Simulator only: `--restore <file>`, `--backup <file>`, `--open history,day:3,recovery:3`, `--sheet recovery:3`, `--scroll 400`, `--tab sleep`.
 enum Debug {
-    private static func arg(_ k: String) -> String? {
+    static func arg(_ k: String) -> String? {
         let a = CommandLine.arguments; return a.firstIndex(of: k).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
     }
     static var training: [Route] { arg("--workout") == "all" ? [.workouts] : [] }
@@ -407,6 +410,32 @@ enum Debug {
         _ = try? await db.upsertDailyMetrics(walked, deviceId: model.repo.deviceId)
         await model.repo.refresh()
     }
+    /// `--edit-check` changes the latest night and nap that can be changed, takes it all back, and prints the day each time.
+    @MainActor static func editCheck(_ store: DayStore) async {
+        while !store.loaded || store.model.intelligence.computing { try? await Task.sleep(for: .milliseconds(300)) }
+        guard let k = store.days.first(where: { d in d.night.map { store.canEdit($0, d) } ?? false })?.key else { print("EDIT nothing to change"); return }
+        var day: Day { store.days.first { $0.key == k }! }
+        func show(_ t: String) async {
+            try? await Task.sleep(for: .milliseconds(500)); let from = Date()
+            while store.rescoring { try? await Task.sleep(for: .milliseconds(200)) }
+            try? await Task.sleep(for: .seconds(2)); let d = day, f = { (n: Night) in "\(Fmt.clock(n.start))-\(Fmt.clock(n.end)) \(Int(n.asleepMin))m x\(n.sessions.count)\(n.edited ? " edited" : "")" }
+            print("EDIT", t, k, d.night.map(f) ?? "no night", "naps", d.naps.map(f), "total", d.metric?.totalSleepMin ?? -1, "sleep", d.sleepScore ?? -1, "recovery", d.metric?.recovery ?? -1, "took", Int(Date().timeIntervalSince(from)) - 2)
+        }
+        await show("before")
+        let n = day.night!, at = { (t: Int) in Date(timeIntervalSince1970: Double(t)) }
+        await store.change(n, start: at(n.start + 3600), end: at(n.end - 1800)); await show("shorter")
+        await store.change(day.night!, start: at(n.start - 1200), end: at(n.end)); await show("longer")
+        await store.resetSleep(day.night!); await show("reset")
+        if let nap = day.naps.first {
+            await store.change(nap, start: at(nap.start + 1800), end: at(nap.end)); await show("nap shorter")
+            await store.resetSleep(day.naps.first!); await show("nap reset")
+            await store.removeSleep(day.naps.first!); await show("nap gone")
+            await store.resetSleep(nap); await show("nap back")
+        }
+        let free = n.end + 4 * 3600
+        await store.addSleep(start: at(free), end: at(free + 3000)); await show("added")
+        if let a = day.naps.first(where: \.added) { await store.removeSleep(a); await show("added gone") } else { print("EDIT added one not found") }
+    }
     @MainActor static func bring(_ model: AppModel) async {
         guard let a = arg("--bring")?.split(separator: ":", maxSplits: 1), a.count == 2, let s = ImportSource(rawValue: String(a[0])) else { return }
         await Importer.shared.start(s, URL(fileURLWithPath: String(a[1])), model)
@@ -424,7 +453,7 @@ enum Debug {
     }
     @MainActor static func sheet(_ store: DayStore) -> How? {
         guard let a = arg("--sheet")?.split(separator: ":"), a.count == 2, let d = store.day(Int(a[1]) ?? 0) else { return nil }
-        return a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : a[0] == "need" ? .need : .first(2)
+        return a[0] == "debt" ? .debt : a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : a[0] == "need" ? .need : .first(2)
     }
     /// `--film` goes through days and tabs on its own, for the film in the README.
     static let film = Notification.Name("film")
@@ -477,6 +506,7 @@ enum Debug {
             case "ecg1": return Ecg.all().last.map { .ecgOne($0) }
             case "alarm": return .alarm
             case "workouts": return .workoutSettings
+            case "debt": return .debt
             case "breathe": return .breathe
             case "stress": return .stress
             case "habits": return .habits

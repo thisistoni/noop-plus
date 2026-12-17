@@ -25,3 +25,4 @@ Changed here:
 - `BLEManager.storeAlarm`, `LiveState.onAlarmStored`: writes the strap's own alarm slots and reads them back. `buzzStrapOnce` no longer sends RUN_ALARM to a 5.0/MG, which deletes a stored alarm (upstream #2796).
 - `AppModel`: the nightly re-arm is not started. With the engine's alarm off it cleared all alarms on the strap at 00:01.
 - `SmartWake`: when someone will have slept enough, from the strap's own sleep state.
+- `IntelligenceEngine`: sleep the strap found is left out where it overlaps a night someone has corrected or removed, so nothing counts twice.

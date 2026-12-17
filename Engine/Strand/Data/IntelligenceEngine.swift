@@ -2219,7 +2219,13 @@ final class IntelligenceEngine: ObservableObject {
             // every night. `effectiveStartTs` (the #318 user-corrected onset) is preserved on the row.
             let dayEditedRows = Self.editedRowsForDay(editedRows, day: night.daily.day, tzOffsetSeconds: tzOffset)
             let editsByStart = Dictionary(dayEditedRows.map { ($0.startTs, $0) }, uniquingKeysWith: { a, _ in a })
-            var daily = sleepEditedDaily(night.daily, detected: night.cachedSleep, editsByStart: editsByStart,
+            // Noop+: a piece of the night that was cut off by hand, or found again a few seconds next to its
+            // corrected twin, must not count beside the corrected one.
+            let corrected = dayEditedRows.map { (start: $0.effectiveStartTs, end: $0.endTs) } + repo.dismissedSleepWindows()
+            let detectedLeft = night.cachedSleep.filter { s in
+                editsByStart[s.startTs] != nil || !corrected.contains { s.effectiveStartTs < $0.end && $0.start < s.endTs }
+            }
+            var daily = sleepEditedDaily(night.daily, detected: detectedLeft, editsByStart: editsByStart,
                                          habitualMidsleepSec: habitualMidsleepSec)
             daily = DayCycleIntelligenceIntegration.applying(physiologicalSteps, to: daily)
             daily = Self.recomputeRecoveryDaily(daily, nightlySkinTempC: night.nightlySkin,

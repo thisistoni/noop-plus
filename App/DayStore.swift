@@ -15,9 +15,11 @@ struct RecoveryTerm: Identifiable {
 struct Night {
     let start: Int, end: Int
     let stages: [StageSegment]
+    let sessions: [CachedSleepSession]       // the pieces it was recorded in
     var asleepMin: Double { Double(stages.filter { $0.stage != "wake" }.reduce(0) { $0 + $1.end - $1.start }) / 60 }
 
     init(_ s: [CachedSleepSession]) {
+        sessions = s
         start = s.map(\.effectiveStartTs).min() ?? 0; end = s.map(\.endTs).max() ?? 0
         stages = s.flatMap { x in (try? JSONDecoder().decode([StageSegment].self, from: Data((x.stagesJSON ?? "").utf8))) ?? [] }
             .sorted { $0.start < $1.start }
@@ -115,13 +117,14 @@ final class DayStore: ObservableObject {
     private var thenCache: [String: (Int, ChargeBaselines.Resolved)] = [:]
     private var zoneCache: [String: (strain: Double?, zones: [Double])] = [:]
 
+    @Published var rescoring = false         // after sleep was changed by hand
     @Published var found: Draft?                           // looks like a workout, not saved yet
 
     let model: AppModel
     private var bag = Set<AnyCancellable>()
     static let need = AnalyticsEngine.Rest.defaultNeedHours * 60
     /// First the coming night, then the night of each day, newest first.
-    private var needs: [SleepNeed] = []
+    private(set) var needs: [SleepNeed] = []
     var tonight: SleepNeed? { needs.first }
     func need(_ d: Day) -> SleepNeed? { needs.indices.contains(d.offset + 1) ? needs[d.offset + 1] : nil }
     /// When to be in bed for tonight's need, to the nearest five minutes, with ten to fall asleep.

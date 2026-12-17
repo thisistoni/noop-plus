@@ -5,7 +5,7 @@ private typealias R = AnalyticsEngine.Rest
 
 /// The formula behind a score, filled in with that day's numbers.
 enum How: Identifiable {
-    case recovery(Day), sleep(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal), need
+    case recovery(Day), sleep(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal), need, debt
     var id: String {
         switch self {
         case .recovery(let d): "r\(d.key)"
@@ -15,6 +15,7 @@ enum How: Identifiable {
         case .first: "f"
         case .range(let s): "n\(s.id)"
         case .need: "t"
+        case .debt: "d"
         }
     }
 }
@@ -51,6 +52,7 @@ private struct FormulaView: View {
         case .strain(let d): strain("How strain is calculated", store.details[d.key]?.zones ?? [], store.details[d.key]?.resting ?? 60, store.details[d.key]?.highest ?? 190, store.strain(d)).task { if store.details[d.key] == nil { await store.loadDetail(d.offset) } }
         case .range(let s): range(s)
         case .need: if let n = store.tonight { need(n) }
+        case .debt: debt
         case .first(let n):
             title("Why there’s no recovery yet")
             note("Recovery compares each night with your own normal, so Noop+ has to learn that first. It takes four nights, and \(n == 0 ? "none" : "\(n)") \(n == 1 ? "is" : "are") in so far.")
@@ -67,6 +69,16 @@ private struct FormulaView: View {
         if sum < SleepNeed.lowest { note("A nap doesn’t replace a night, so it never goes below 6 hours.").padding(.bottom, 10) }
         if sum > SleepNeed.highest { note("More than 9:30 h in one night isn’t realistic, so it stops there.").padding(.bottom, 10) }
         note("A little over half of what you miss one night carries over to the next.")
+    }
+
+    @ViewBuilder private var debt: some View {
+        title("How sleep debt is worked out")
+        note("Each night, what you needed and still owed is set against what you slept. A bit more than half of what’s missing carries over.")
+        if let b = store.debt(1), let s = store.credited(0), let now = store.debt() {
+            let left = max(0, DayStore.need + b - s)
+            result([("Needed last night", Fmt.hours(DayStore.need)), ("Owed before", "+ \(Fmt.hours(b))"), ("Slept, with naps", "− \(Fmt.hours(s))"), ("Missing", Fmt.hours(left)), ("× 0.55, owed now", Fmt.hours(now))])
+        }
+        note("It only looks at the last 14 nights, less than 10 minutes counts as nothing, and extra sleep can’t be saved up for later.")
     }
 
     @ViewBuilder private func range(_ s: Signal) -> some View {

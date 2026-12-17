@@ -5,12 +5,13 @@ import SwiftUI
 struct SleepView: View {
     @State var offset: Int
     var back: String?
-    var openAlarm: () -> Void = {}
+    var openAlarm: () -> Void = {}, openDebt: () -> Void = {}
     @EnvironmentObject private var store: DayStore
     @State private var sheet: How?
     @State private var small = false
+    @State private var draft: SleepDraft?
 
-    init(offset: Int = 0, back: String? = nil, openAlarm: @escaping () -> Void = {}) { _offset = State(initialValue: offset); self.back = back; self.openAlarm = openAlarm }
+    init(offset: Int = 0, back: String? = nil, openAlarm: @escaping () -> Void = {}, openDebt: @escaping () -> Void = {}) { _offset = State(initialValue: offset); self.back = back; self.openAlarm = openAlarm; self.openDebt = openDebt }
 
     var body: some View {
         Page(onScroll: { y in if (y > 8) != small { withAnimation(.easeOut(duration: 0.2)) { small = y > 8 } } },
@@ -21,10 +22,22 @@ struct SleepView: View {
                     .background(alignment: .top) { sky(d).padding(.horizontal, -24).offset(y: -Self.above) }
                 if offset == 0 { tonight }
                 if d.sleepMin != nil { week(d) }
+                if offset < DayStore.editable, store.oldest > 0 { Row("Is some sleep missing?", "Add a night or a nap your strap didn’t see") { draft = blank(d) }.padding(.top, 24) }
             }
         }
         .background(Color.black.ignoresSafeArea())
         .formulaSheet($sheet)
+        .sheet(item: $draft) { d in Sheet { SleepSheet(d: d) } }
+        #if DEBUG
+        .task {
+            // `--sleep 1:night` goes back a day and opens its times. `nap` and `add` work too.
+            guard let a = Debug.arg("--sleep")?.split(separator: ":"), let o = a.first.flatMap({ Int($0) }) else { return }
+            while !store.loaded { try? await Task.sleep(for: .milliseconds(200)) }
+            offset = o; try? await Task.sleep(for: .seconds(1.5))
+            guard a.count == 2, let d = store.day(o) else { return }
+            draft = a[1] == "night" ? d.night.map { SleepDraft($0, nap: false) } : a[1] == "nap" ? d.naps.first.map { SleepDraft($0, nap: true) } : blank(d)
+        }
+        #endif
     }
 
     private var header: some View {
@@ -80,9 +93,9 @@ struct SleepView: View {
     @ViewBuilder private func night(_ d: Day, _ min: Double) -> some View {
         let need = store.need(d)?.totalMin ?? DayStore.need, short = need - min
         Headline(value: d.sleepScore.map { String(Int($0.rounded())) } ?? "–", name: "Sleep score",
-                 line: d.night.map { "Asleep from \(Fmt.clock($0.start)) to \(Fmt.clock($0.end))" } ?? "Asleep for \(Fmt.span(min))",
+                 line: store.rescoring ? "Working out your scores again." : d.night.map { "Asleep from \(Fmt.clock($0.start)) to \(Fmt.clock($0.end))" } ?? "Asleep for \(Fmt.span(min))",
                  info: d.sleepScore == nil ? nil : { sheet = .sleep(d) })
-        if let n = d.night, !n.stages.isEmpty { DepthChart(n: n) }
+        if let n = d.night, !n.stages.isEmpty { DepthChart(n: n, change: store.canEdit(n, d) ? { draft = SleepDraft(n, nap: false) } : nil) }
         let awake = d.night.map { Swift.max(0, Double($0.end - $0.start) / 60 - min) }
         VStack(spacing: 16) {
             HStack(alignment: .top, spacing: 0) {
@@ -109,11 +122,17 @@ struct SleepView: View {
             ForEach(d.naps, id: \.start) { n in
                 HStack { Text("\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))"); Spacer(); Text(length(n.asleepMin)) }
                     .font(.g(17, .medium)).monospacedDigit().padding(.top, 12).accessibilityElement(children: .combine)
-                DepthChart(n: n)
+                DepthChart(n: n, change: store.canEdit(n, d) ? { draft = SleepDraft(n, nap: true) } : nil)
             }
             Text("\(Fmt.hours(min + d.naps.reduce(0) { $0 + $1.asleepMin })) asleep in total. The score above is for the night only.")
                 .font(.g(15)).foregroundStyle(C.grey).monospacedDigit().fixedSize(horizontal: false, vertical: true).padding(.top, 12)
         }
+    }
+    /// A likely start for sleep that's added: the usual night if there's none, or an hour in the afternoon.
+    private func blank(_ d: Day) -> SleepDraft {
+        let day = Calendar.current.startOfDay(for: d.date), up = day.addingTimeInterval(Double(store.usualWake ?? 420) * 60)
+        if d.night == nil, up < Date() { return SleepDraft(from: up.addingTimeInterval(-8 * 3600), to: up) }
+        let end = min(Date(), day.addingTimeInterval(15 * 3600)); return SleepDraft(from: end.addingTimeInterval(-3600), to: end)
     }
     private func length(_ m: Double) -> String { m < 59.5 ? "\(Int(m.rounded())) min" : Fmt.hours(m) }
     private func fact(_ v: String?, _ n: String) -> some View {
@@ -154,6 +173,7 @@ struct SleepView: View {
             }
             .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
             Text("Gives you \(Fmt.span(Double(w - b - 10))), with 10 minutes to fall asleep.\(n.napMin >= 5 ? " Shorter because of your nap." : n.debtMin >= 5 ? " Longer to catch up on sleep." : "")").fixedSize(horizontal: false, vertical: true).font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)
+            if let o = store.debt() { Row("Sleep debt", o < 1 ? "Nothing owed" : "Built up over the last two weeks", value: Fmt.hours(o), action: openDebt).padding(.top, 14) }
         }
     }
     private func end(_ i: String, _ c: Color, _ t: String, _ n: String) -> some View {
@@ -210,6 +230,7 @@ struct SleepView: View {
 /// How deep the night went: the deeper the sleep, the longer the column hangs.
 struct DepthChart: View {
     let n: Night
+    var change: (() -> Void)?
     @State private var at: Int?
     private static let cols = 44
     private var stages: [String] {
@@ -242,7 +263,12 @@ struct DepthChart: View {
             if let at { Rectangle().fill(.white.opacity(0.35)).frame(width: 1).position(x: (CGFloat(at) + 0.5) * g.size.width / 44, y: g.size.height / 2) }
             Scrub { f in let v = f.map { min(Self.cols - 1, max(0, Int($0 * CGFloat(Self.cols)))) }; if v != at { if v != nil { Haptic.tick() }; at = v } }
         } }
-        HStack { Text(Fmt.clock(n.start)); Spacer(); Text(Fmt.clock(n.end)) }.font(.g(13)).foregroundStyle(C.grey).padding(.top, 12)
+        HStack {
+            Text(Fmt.clock(n.start)); Spacer()
+            if let change { Button { Haptic.tick(); change() } label: { Text("Change times").font(.g(13, .semi)).foregroundStyle(C.sub).padding(.horizontal, 14).frame(height: 44) }.buttonStyle(Press()).padding(.vertical, -14) }
+            Spacer(); Text(Fmt.clock(n.end))
+        }
+        .font(.g(13)).foregroundStyle(C.grey).padding(.top, 12)
             .onChange(of: n.start) { at = nil }
     }
     private func name(_ s: String) -> String { s == "wake" ? "Awake" : s == "rem" ? "REM sleep" : s == "deep" ? "Deep sleep" : "Light sleep" }
