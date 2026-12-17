@@ -7,6 +7,7 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - "Regular hours" in the sleep score. It isn't measured yet, so it counts half. This changes sleep and recovery a little
 - Say which reading is missing when a day has no score
 - Period dates from Apple Health
+- Opening Ask: the tab bar and its Ask button melt together and become the text field. Build it as a test first and compare it with the simple fade. iOS draws the tab bar itself and doesn't let it turn into something else, so this needs our own glass bar
 - Your server: tell another service when a new day is ready (signed webhooks), and separate MCP tools for summaries and raw readings. Seen at [Open Wearables](https://openwearables.io)
 
 ## Built, but not yet proven on a real strap and iPhone
