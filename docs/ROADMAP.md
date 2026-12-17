@@ -2,12 +2,12 @@
 
 Everything that's planned, unproven or known to be off. Finished things leave this list and live in the commit history.
 
-## Next, in this order
+## Ideas for next
 
-1. Correct sleep times by hand, when a night started or ended wrong
-2. Sleep debt: how much sleep is missing over the last days, and how to catch up
-3. Monthly report as a PDF
-4. Cycle tracking
+- "Regular hours" in the sleep score. It isn't measured yet, so it counts half. This changes sleep and recovery a little
+- Say which reading is missing when a day has no score
+- Period dates from Apple Health
+- Your server: tell another service when a new day is ready (signed webhooks), and separate MCP tools for summaries and raw readings. Seen at [Open Wearables](https://openwearables.io)
 
 ## Built, but not yet proven on a real strap and iPhone
 
@@ -18,7 +18,11 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - [ ] Heart rate sharing with another app (Hevy, Strava) and a gym machine
 - [ ] Double tap on the strap
 - [ ] Buzz at a new heart rate zone, and the breathing guide
-- [ ] Recognised workouts: are they found, and is the sport right
+- [ ] Recognised workouts: are they found, and is the sport right. The limit is now stricter, as a busy day looked like a workout of ten hours
+- [ ] The opening animation on a real iPhone
+- [ ] Correct a night, and add one that was missed
+- [ ] Share the monthly report as a PDF
+- [ ] Cycle tracking with someone's real cycles. The temperature rule is only tested with made-up nights
 - [ ] Notifications
 - [ ] Widgets, lock screen workout and Dynamic Island
 - [ ] Claude and ChatGPT connected to your own server over MCP
@@ -27,11 +31,11 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 ## Known problems
 
 - After iOS restarts the app in the background at night, syncs can come back empty. The smart alarm depends on them
+- The breathing rate only moves in big steps (16.0, then 17.1), so small changes don't show
 - UI tests don't start on the development Mac, so pages are checked by screenshot
 
 ## Before the first release
 
-- [ ] New README pictures of Sleep, Training and Body, which have changed since
 - [ ] Everything under "not yet proven" tried at least once
 - [ ] Publish the release with the .ipa
 

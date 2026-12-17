@@ -58,8 +58,8 @@ struct WeekView: View {
         }
     }
     private func arrow(_ by: Int, _ l: String, _ flip: Bool) -> some View {
-        let to = back + by, ok = to >= 0 && store.week(to).map { $0.days > 0 } ?? false
-        return Button { Haptic.tick(); withAnimation(.snappy) { back = to } } label: { Chevron(flip: flip).frame(width: 40, height: 44) }.buttonStyle(Press()).foregroundStyle(ok ? .white : Color(hex: 0x3B4049)).disabled(!ok).accessibilityLabel(l)
+        let oldest = (store.days.last { !$0.isEmpty }?.offset ?? 0) / 7 + 1, to = stride(from: back + by, through: by > 0 ? oldest : 0, by: by).first { $0 >= 0 && store.week($0).map { $0.days > 0 } ?? false }
+        return Button { Haptic.tick(); if let to { withAnimation(.snappy) { back = to } } } label: { Chevron(flip: flip).frame(width: 40, height: 44) }.buttonStyle(Press()).foregroundStyle(to != nil ? .white : Color(hex: 0x3B4049)).disabled(to == nil).accessibilityLabel(l)
     }
     private func diff(_ a: Double?, _ b: Double?, _ f: (Double) -> String) -> String {
         guard let a, let b else { return a == nil ? "no data" : "" }

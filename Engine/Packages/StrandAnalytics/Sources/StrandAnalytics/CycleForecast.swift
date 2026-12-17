@@ -43,7 +43,8 @@ public struct CycleForecast: Equatable, Sendable {
         }
         rise = Self.rise(temperature, from: last, to: today).map { $0 - last + 1 }
         var a = last + length - spread, b = last + length + spread
-        if let r = rise {
+        // Four warm nights can also be a cold, so the window only moves after six.
+        if let r = rise, day - r >= 5 {
             // The second half is the steadier one, so a late or early rise moves the window along.
             let c = last + r - 1 + Self.afterRise
             if learned < 3 || abs(c - (last + length)) > spread { a = c - Self.afterRiseSpread; b = c + Self.afterRiseSpread }
@@ -53,12 +54,12 @@ public struct CycleForecast: Equatable, Sendable {
 
     /// The day the nights turn warmer and stay so: the split that tells the nights before and after apart best, if it does so clearly.
     /// The textbook rule (three nights above the last six) sees a rise in six of ten flat cycles once readings from a wrist scatter by 0.2 °C.
-    /// This one does in one of sixteen, and finds as many real ones. Nothing before cycle day 8, and it takes four warm nights.
+    /// This one does in one of sixteen, and finds as many real ones. Nothing before cycle day 10, and it takes four warm nights.
     static func rise(_ t: [Int: Double], from: Int, to: Int) -> Int? {
         guard to - from >= 10 else { return nil }
         let n = (from...to).compactMap { d in t[d].map { (d, $0) } }
         var best: (clear: Double, day: Int)?
-        for i in n.indices where i >= 5 && n.count - i >= 4 && n[i].0 >= from + 7 {
+        for i in n.indices where i >= 5 && n.count - i >= 4 && n[i].0 >= from + 9 {
             let a = n[..<i].map(\.1), b = n[i...].map(\.1), ma = a.reduce(0, +) / Double(a.count), mb = b.reduce(0, +) / Double(b.count)
             let off = a.reduce(0) { $0 + ($1 - ma) * ($1 - ma) } + b.reduce(0) { $0 + ($1 - mb) * ($1 - mb) }
             let clear = (mb - ma) / max(1e-6, (off / Double(n.count - 2) * (1 / Double(a.count) + 1 / Double(b.count))).squareRoot())

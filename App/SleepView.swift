@@ -132,7 +132,10 @@ struct SleepView: View {
     private func blank(_ d: Day) -> SleepDraft {
         let day = Calendar.current.startOfDay(for: d.date), up = day.addingTimeInterval(Double(store.usualWake ?? 420) * 60)
         if d.night == nil, up < Date() { return SleepDraft(from: up.addingTimeInterval(-8 * 3600), to: up) }
-        let end = min(Date(), day.addingTimeInterval(15 * 3600)); return SleepDraft(from: end.addingTimeInterval(-3600), to: end)
+        // The last hour before now or 15:00. In the morning that's still the night, so then the evening before it.
+        let end = min(Date(), day.addingTimeInterval(15 * 3600)), d1 = SleepDraft(from: end.addingTimeInterval(-3600), to: end)
+        guard store.clash(d1), let n = d.night else { return d1 }
+        let eve = Date(timeIntervalSince1970: Double(n.start - 3 * 3600)); return SleepDraft(from: eve.addingTimeInterval(-3600), to: eve)
     }
     private func length(_ m: Double) -> String { m < 59.5 ? "\(Int(m.rounded())) min" : Fmt.hours(m) }
     private func fact(_ v: String?, _ n: String) -> some View {

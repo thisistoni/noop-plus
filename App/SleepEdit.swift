@@ -15,7 +15,10 @@ extension Night {
     /// Times someone has set by hand.
     var edited: Bool { sessions.contains(where: \.userEdited) }
     /// Added by hand: there's nothing the strap found to go back to.
-    var added: Bool { sessions.count == 1 && sessions[0].userEdited && sessions[0].startTsAdjusted == nil }
+    var added: Bool { sessions.count == 1 && sessions[0].userEdited && (sessions[0].startTsAdjusted == nil || Night.own.contains(sessions[0].startTs)) }
+    private static let key = "sleep.added"
+    /// Starts of sleep that was added by hand, so it's still known once its times were changed.
+    static var own: [Int] { get { UserDefaults.standard.array(forKey: key) as? [Int] ?? [] } set { UserDefaults.standard.set(Array(newValue.suffix(200)), forKey: key) } }
 }
 
 @MainActor extension DayStore {
@@ -36,7 +39,7 @@ extension Night {
         }
         settle()
     }
-    func addSleep(start: Date, end: Date) async { await model.repo.addManualNap(startTs: Int(start.timeIntervalSince1970), endTs: Int(end.timeIntervalSince1970)); settle() }
+    func addSleep(start: Date, end: Date) async { Night.own.append(Int(start.timeIntervalSince1970)); await model.repo.addManualNap(startTs: Int(start.timeIntervalSince1970), endTs: Int(end.timeIntervalSince1970)); settle() }
     /// Sleep that wasn't: it's gone and won't be found again.
     func removeSleep(_ n: Night) async { for s in n.sessions { await model.repo.deleteSleepSession(detectedStartTs: s.startTs, endTs: s.endTs) }; settle() }
     /// Back to what the strap found.
@@ -68,6 +71,7 @@ struct SleepSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var line: [HeartPoint] = []
     @State private var busy = false
+    @State private var covered: Double?                  // how much of the stretch has a heart rate
 
     private var minutes: Double { d.end.timeIntervalSince(d.start) / 60 }
     private var same: Bool { d.old.map { Int(d.start.timeIntervalSince1970) == $0.start && Int(d.end.timeIntervalSince1970) == $0.end } ?? false }
@@ -75,8 +79,10 @@ struct SleepSheet: View {
         if minutes < 10 { return "It has to end at least 10 minutes after it starts." }
         if minutes > 16 * 60 { return "That’s more than 16 hours." }
         if d.end > Date() { return "The end is still ahead." }
-        return store.clash(d) ? "That runs into other sleep already there." : nil
+        if store.clash(d) { return "That runs into other sleep already there." }
+        return d.old == nil && covered.map { $0 < 0.5 } ?? false ? "Your strap recorded too little then to find sleep in it." : nil
     }
+    private var ready: Bool { problem == nil && !same && !busy && (d.old != nil || covered != nil) }
     var body: some View {
         Text(d.old == nil ? "Add sleep" : d.nap ? "Change this nap" : "Change this night").font(.g(20, .medium)).tracking(-0.2).accessibilityAddTraits(.isHeader)
         Text("Noop+ reads the stages again from what your strap recorded, and works out your scores anew.").font(.g(15)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
@@ -85,9 +91,9 @@ struct SleepSheet: View {
         HStack { Text("Your heart rate"); Spacer(); Text(problem == nil ? "\(Fmt.hours(minutes)) in bed" : "").monospacedDigit().contentTransition(.numericText()) }.font(.g(13)).foregroundStyle(C.grey).padding(.top, 8).padding(.bottom, 6)
         Row(title: "Asleep from", first: true) { DatePicker("", selection: $d.start, in: ...Date()).labelsHidden().tint(C.blue) }
         Row(title: "Awake at") { DatePicker("", selection: $d.end, in: ...Date()).labelsHidden().tint(C.blue) }
-        Text(problem ?? " ").font(.g(15)).foregroundStyle(C.amber).frame(minHeight: 22)
+        Text(problem ?? " ").font(.g(15)).foregroundStyle(C.amber).fixedSize(horizontal: false, vertical: true).frame(minHeight: 22)
         Button(busy ? "Saving" : "Save") { go { if let o = d.old { await store.change(o, start: d.start, end: d.end) } else { await store.addSleep(start: d.start, end: d.end) } } }
-            .buttonStyle(Big()).disabled(problem != nil || same || busy).opacity(problem != nil || same ? 0.4 : 1).padding(.top, 8)
+            .buttonStyle(Big()).disabled(!ready).opacity(ready || busy ? 1 : 0.4).padding(.top, 8)
         if let o = d.old {
             if o.added { quiet("Remove it") { await store.removeSleep(o) } }
             else if o.edited { quiet("Use the strap’s times again") { await store.resetSleep(o) } }
@@ -96,7 +102,8 @@ struct SleepSheet: View {
         Color.clear.frame(height: 0).task(id: [d.start, d.end]) {
             guard d.end > d.start else { return }
             let a = Int(d.start.timeIntervalSince1970) - 5400, b = Int(d.end.timeIntervalSince1970) + 5400
-            let q = await model.repo.hrBuckets(from: a, to: b, bucketSeconds: max(60, (b - a) / 140))
+            let q = await model.repo.hrBuckets(from: a, to: b, bucketSeconds: max(60, (b - a) / 140)), wide = Double(max(60, (b - a) / 140))
+            covered = Double(q.filter { $0.ts >= a + 5400 && $0.ts < b - 5400 }.count) * wide / Double(b - a - 10_800)
             line = q.indices.map { i in let n = q[max(0, i - 1)...min(q.count - 1, i + 1)]; return HeartPoint(ts: q[i].ts, bpm: n.map(\.bpm).reduce(0, +) / Double(n.count)) }
         }
     }

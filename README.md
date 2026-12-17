@@ -21,11 +21,11 @@ It runs on the engine of [Noop](https://github.com/ryanbr/noop), the open-source
 Three scores, one sentence on what they mean, and what suits today. Every chart is made of dots, and they move when the day changes.
 
 - **Today**: recovery, sleep, strain, a plan, stress, and your heart rate over 24 hours or down to 10 minutes
-- **Sleep**: your night in stages, what you needed and what you got, naps included
+- **Sleep**: your night in stages, what you needed and what you got, naps included. Wrong times? Correct them, and the scores follow
 - **Training**: live workouts with zones and routes, and a target that fits your recovery, and whether you do more than your body is used to
 - **Body**: HRV, resting heart rate, breathing, skin temperature, blood oxygen and steps, next to what's normal for *you*, plus your fitness age
 - **Journal**: tap what was different yesterday, and see what it does to your recovery
-- **History**: every day you ever recorded
+- **History**: every day you ever recorded, by week and by month
 
 </td>
 </tr>
@@ -33,13 +33,17 @@ Three scores, one sentence on what they mean, and what suits today. Every chart 
 
 ## More than scores
 
-<p align="center"><img src="docs/more.png" alt="An ECG recording, the widgets and the lock screen workout, and a day of stress"></p>
+<p align="center"><img src="docs/more.png" alt="An ECG recording, the widgets and the lock screen workout, a day of stress, and a month at a glance"></p>
 
 - **ECG** on a WHOOP MG: touch the clasp, hold still, and share the result as a PDF
 - **Workouts it notices**: forgot to press start? Noop+ finds the workout and asks if you want to keep it
 - **On your lock screen**: the running workout with heart rate, zone and time, also in the Dynamic Island
 - **Widgets** for the home and lock screen
 - **Moments**: double tap the strap to mark one, and see later what your heart did
+- **Sleep debt**: how much you owe, where it comes from and when it's gone
+- **A monthly report** as a PDF, to keep or to show a doctor
+- **Cycle tracking**: the next period from your own cycles, and the warmer nights of the second half
+- **Alarms** on the strap: at a fixed time, or as soon as you've slept enough, with the iPhone as a backup
 - **Breathing exercises** the strap guides with a gentle buzz
 - **Notifications** when your recovery is ready, it's time for bed or the strap needs charging. Each one can be switched off
 - **Heart rate for other apps**: the strap can work as a Bluetooth heart rate sensor for Strava, Hevy, gym machines and bike computers, while Noop+ keeps recording

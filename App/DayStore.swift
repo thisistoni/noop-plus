@@ -65,7 +65,7 @@ enum Fmt {
         let s = String(format: "%.\(d)f", abs(v)); return (Double(s) == 0 ? "" : v < 0 ? "−" : "+") + s
     }
     static func span(_ min: Double) -> String {
-        let m = Int(min.rounded()); return m < 60 ? "\(m) minutes" : m % 60 == 0 ? (m == 60 ? "1 hour" : "\(m / 60) hours") : "\(m / 60) h \(m % 60) min"
+        let m = Int(min.rounded()); return m == 1 ? "1 minute" : m < 60 ? "\(m) minutes" : m % 60 == 0 ? (m == 60 ? "1 hour" : "\(m / 60) hours") : "\(m / 60) h \(m % 60) min"
     }
 }
 
@@ -197,7 +197,7 @@ final class DayStore: ObservableObject {
                     let n = Night(ix.map { s[$0] })
                     night = n
                     naps = s.indices.filter { !ix.contains($0) }.map { Night([s[$0]]) }
-                        .filter { $0.asleepMin > 0 && ($0.end <= n.start || $0.start >= n.end) }.sorted { $0.start < $1.start }
+                        .filter { ($0.asleepMin > 0 || $0.edited) && ($0.end <= n.start || $0.start >= n.end) }.sorted { $0.start < $1.start }
                 }
             }
             var terms: [RecoveryTerm] = [], normal: Double?

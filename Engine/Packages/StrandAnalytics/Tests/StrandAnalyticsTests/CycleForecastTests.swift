@@ -23,6 +23,11 @@ final class CycleForecastTests: XCTestCase {
         let c = CycleForecast(starts: [100], today: 120, temperature: temps(100, 21, rise: 16))!
         XCTAssertEqual(c.rise, 16); XCTAssertTrue(c.secondHalf); XCTAssertEqual(c.next, 124...130)
     }
+    func testAFewWarmNightsDontMoveTheWindow() {
+        let c = CycleForecast(starts: [100], today: 119, temperature: temps(100, 20, rise: 16))!
+        XCTAssertEqual(c.rise, 16); XCTAssertEqual(c.next, 124...132)
+        XCTAssertNil(CycleForecast(starts: [100], today: 111, temperature: temps(100, 12, rise: 8))!.rise)
+    }
     func testNoRiseInAFlatLine() { XCTAssertNil(CycleForecast(starts: [100], today: 127, temperature: temps(100, 28, rise: nil))!.rise) }
     func testOneWarmNightIsNoRise() {
         var t = temps(100, 25, rise: nil); t[114] = 1.2
@@ -33,9 +38,9 @@ final class CycleForecastTests: XCTestCase {
         XCTAssertEqual(CycleForecast(starts: [100], today: 121, temperature: t)!.rise, 15)
     }
     func testALateRiseMovesTheWindow() {
-        let s = [0, 28, 56, 84], c = CycleForecast(starts: s, today: 108, temperature: temps(84, 25, rise: 22))!
+        let s = [0, 28, 56, 84], c = CycleForecast(starts: s, today: 110, temperature: temps(84, 27, rise: 22))!
         XCTAssertEqual(c.rise, 22); XCTAssertEqual(c.next, 114...120)
-        XCTAssertEqual(CycleForecast(starts: s, today: 108, temperature: temps(84, 25, rise: 16))!.next, 110...114)   // fits: own history counts
+        XCTAssertEqual(CycleForecast(starts: s, today: 110, temperature: temps(84, 27, rise: 16))!.next, 110...114)   // fits: own history counts
     }
     func testLateAndStale() {
         XCTAssertTrue(CycleForecast(starts: [100], today: 133)!.late); XCTAssertFalse(CycleForecast(starts: [100], today: 133)!.stale)

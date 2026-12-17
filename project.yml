@@ -39,7 +39,7 @@ targets:
           - {UIApplicationShortcutItemType: moments, UIApplicationShortcutItemTitle: Mark a moment, UIApplicationShortcutItemIconSymbolName: mappin}
         INAlternativeAppNames: [{INAlternativeAppName: Noop}, {INAlternativeAppName: Noop Plus}]
         LSApplicationCategoryType: public.app-category.healthcare-fitness
-        UILaunchScreen: {UIColorName: Launch}
+        UILaunchScreen: {UIColorName: Launch, UIImageName: LaunchMark}
         UIUserInterfaceStyle: Dark
         UIAppFonts: [Anton-Regular.ttf, Geist-Light.ttf, Geist-Regular.ttf, Geist-Medium.ttf, Geist-SemiBold.ttf]
         NSSupportsLiveActivities: true

@@ -437,6 +437,7 @@ enum Debug {
         }
         let free = n.end + 4 * 3600
         await store.addSleep(start: at(free), end: at(free + 3000)); await show("added")
+        if let a = day.naps.first(where: \.added) { await store.change(a, start: at(a.start + 600), end: at(a.end)); await show("added changed"); print("EDIT still known as added:", day.naps.contains(where: \.added)) }
         if let a = day.naps.first(where: \.added) { await store.removeSleep(a); await show("added gone") } else { print("EDIT added one not found") }
     }
     /// `--demo-cycle 20`: four logged cycles, today is day 20, and warmer skin from day 16 on.

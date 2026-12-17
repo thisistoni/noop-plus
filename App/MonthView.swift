@@ -1,5 +1,6 @@
 import StrandAnalytics
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The first to the last of a month, next to the month before.
 struct Month {
@@ -67,12 +68,11 @@ struct MonthView: View {
     @State var back: Int
     @Binding var path: [Route]
     @EnvironmentObject private var store: DayStore
-    @State private var pdf: URL?
     var body: some View {
         Page {
             HStack(spacing: 0) {
                 BackButton("Back"); Spacer()
-                if let pdf { ShareLink(item: pdf) { chip }.buttonStyle(Press()).accessibilityLabel("Share as PDF").padding(.trailing, 6) }
+                if let m = store.month(back) { ShareLink(item: MonthFile { [back] in MonthPaper.pdf(store, back) }, preview: SharePreview("\(Fmt.string(m.first, "MMMM yyyy")), Noop+")) { chip }.buttonStyle(Press()).accessibilityLabel("Share as PDF").padding(.trailing, 6) }
                 arrow(1, "Month before", false); arrow(-1, "Month after", true)
             }
             .dynamicTypeSize(...DynamicTypeSize.large)
@@ -95,7 +95,9 @@ struct MonthView: View {
                 ForEach(Array(f.enumerated()), id: \.offset) { i, x in Row(x.title, x.sub, dot: x.dot, first: i == 0, action: x.day.map { d in { open(d) } }) }
             }
         }
-        .task(id: "\(back) \(store.loaded)") { pdf = nil; pdf = MonthPaper.pdf(store, back) }
+        #if DEBUG
+        .task { if CommandLine.arguments.contains("--pdf") { try? await Task.sleep(for: .seconds(4)); print("PDF", MonthPaper.pdf(store, back) as Any) } }
+        #endif
     }
     private var chip: some View {
         HStack(spacing: 6) { Image(systemName: "square.and.arrow.up").font(.system(size: 14, weight: .medium)); Text("PDF").font(.g(15, .medium)) }
@@ -103,8 +105,9 @@ struct MonthView: View {
     }
     private func open(_ d: Day) { if d.offset == 0 { path = [] } else { path.append(.day(d.offset)) } }
     private func arrow(_ by: Int, _ l: String, _ flip: Bool) -> some View {
-        let to = back + by, ok = to >= 0 && store.month(to).map { !$0.known.isEmpty } ?? false
-        return Button { Haptic.tick(); withAnimation(.snappy) { back = to } } label: { Chevron(flip: flip).frame(width: 40, height: 44) }.buttonStyle(Press()).foregroundStyle(ok ? .white : Color(hex: 0x3B4049)).disabled(!ok).accessibilityLabel(l)
+        // Months without any data are skipped.
+        let oldest = (store.days.last { !$0.isEmpty }?.offset ?? 0) / 28 + 1, to = stride(from: back + by, through: by > 0 ? oldest : 0, by: by).first { $0 >= 0 && store.month($0).map { !$0.known.isEmpty } ?? false }
+        return Button { Haptic.tick(); if let to { withAnimation(.snappy) { back = to } } } label: { Chevron(flip: flip).frame(width: 40, height: 44) }.buttonStyle(Press()).foregroundStyle(to != nil ? .white : Color(hex: 0x3B4049)).disabled(to == nil).accessibilityLabel(l)
     }
 }
 
@@ -147,6 +150,14 @@ private struct MonthChart: View {
     static func colour(_ x: Measure, _ v: Double) -> RGB { switch x { case .recovery: .recovery(Int(v)); case .sleep: .blue; case .strain: .amber; case .steps: RGB(0x8FD9A8) } }
 }
 
+/// Made the moment it's shared, so it always has the newest numbers.
+struct MonthFile: Transferable {
+    let make: @MainActor @Sendable () -> URL?
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .pdf) { f in guard let u = await f.make() else { throw CocoaError(.fileWriteUnknown) }; return SentTransferredFile(u) }
+    }
+}
+
 /// The month on two white A4 pages: the overview, and every day in a table.
 enum MonthPaper {
     static let size = CGSize(width: 595, height: 842)
@@ -167,6 +178,9 @@ private struct PaperPage: View {
     let p: Int, m: Month, b: Month?, store: DayStore
     private let ink = Color(hex: 0x14181E), soft = Color(hex: 0x5E6672), rule = Color(hex: 0xDDE1E7)
     private func f(_ s: CGFloat, _ w: Font.G = .regular) -> Font { .fixed(s, w) }
+    /// "1 to 17 December", so a running month doesn't look full of holes.
+    private var span: String { let n = m.days.lastIndex { $0 != nil } ?? 0; return "1 to \(Fmt.string(Calendar.current.date(byAdding: .day, value: n, to: m.first)!, "d MMMM"))" }
+    private var walked: Bool { store.mean(Measure.steps, m) != nil }
     private var than: String { b.map { $0.known.isEmpty ? "" : $0.name } ?? "" }
 
     var body: some View {
@@ -175,11 +189,11 @@ private struct PaperPage: View {
                 Text(Fmt.string(m.first, "MMMM yyyy")).font(f(p == 0 ? 28 : 17, .medium)).tracking(-0.4)
                 Spacer(); Text("Noop+").font(f(13, .semi))
             }
-            Text(p == 0 ? "\(m.known.count) of \(m.days.count) days recorded" : "Every day").font(f(11)).foregroundStyle(soft).padding(.top, 2)
+            Text(p == 0 ? "\(span), \(m.known.count) day\(m.known.count == 1 ? "" : "s") recorded" : "Every day").font(f(11)).foregroundStyle(soft).padding(.top, 2)
             if p == 0 { overview } else { table }
             Spacer(minLength: 0)
             HStack(alignment: .bottom) {
-                Text(p == 0 ? "Recovery, sleep score and strain go from 0 to 100. Averages leave out days without data." : "HRV is heart rate variability in ms. Resting heart rate in bpm, breathing per minute, oxygen in %. Temperature in \(UnitText.temperatureName), against what’s usual for you.")
+                Text(p == 0 ? "Recovery, sleep score and strain go from 0 to 100. Averages leave out days without data." : "Sleep is the score, asleep the time. HRV is heart rate variability in ms. Resting heart rate in bpm, breathing per minute, oxygen in %. Temperature in \(UnitText.temperatureName), against what’s usual for you.")
                 Spacer(); Text("Page \(p + 1) of 2")
             }
             .font(f(8.5)).foregroundStyle(soft)
@@ -194,7 +208,7 @@ private struct PaperPage: View {
             }
             .padding(.top, 14)
             title("Your body").padding(.top, 18)
-            line(["", "Average", than, "Lowest", "Highest", "Normal for you"], head: true)
+            line(["", "Average", b.map { $0.known.isEmpty ? "" : Fmt.string($0.first, "MMMM") } ?? "", "Lowest", "Highest", "Normal for you"], head: true)
             ForEach([Signal.hrv, .rhr, .resp, .temp, .ox]) { s in
                 let v = m.days.compactMap { $0.flatMap { store.value(s, $0) } }
                 if let a = store.mean(s, m), let lo = v.min(), let hi = v.max() {
@@ -261,7 +275,7 @@ private struct PaperPage: View {
     private static let wide: [CGFloat] = [54, 46, 36, 40, 66, 34, 34, 42, 46, 36, 34, 39]
     private var table: some View {
         VStack(spacing: 0) {
-            cells(["", "Recovery", "Sleep", "Asleep", "From and to", "Strain", "HRV", "Resting", "Breathing", "Temp.", "Oxygen", "Steps"], soft)
+            cells(["", "Recovery", "Sleep", "Asleep", "From and to", "Strain", "HRV", "Resting", "Breathing", "Temp.", "Oxygen", walked ? "Steps" : ""], soft)
             ForEach(0..<(m.days.lastIndex { $0 != nil } ?? -1) + 1, id: \.self) { i in
                 let d = m.days[i], date = Calendar.current.date(byAdding: .day, value: i, to: m.first)!
                 let s = { (x: Signal) -> String in d.flatMap { store.value(x, $0) }.map(x.text) ?? "" }
