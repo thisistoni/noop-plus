@@ -14,6 +14,7 @@ struct DayView: View {
     @EnvironmentObject private var store: DayStore
     @State private var small = false
     @State private var sheet: How?
+    @ObservedObject private var door = Door.shared
 
     init(offset: Int, fromHistory: Bool = false, path: Binding<[Route]>, openSleep: @escaping () -> Void = {}, openBody: @escaping () -> Void = {}) {
         self.openSleep = openSleep; self.openBody = openBody
@@ -27,6 +28,7 @@ struct DayView: View {
         }) { header } content: {
             if store.loaded, let d = store.day(offset) { DayContent(d: d, path: $path, sheet: $sheet, openSleep: openSleep, openBody: openBody).transition(.opacity) }      // no "Connect your strap" while the history is still being read
         }
+        .onChange(of: door.log, initial: true) { if !fromHistory, door.log != nil, offset != 0 { withAnimation(.snappy(duration: 0.35)) { offset = 0 } } }
         .task(id: [offset, store.version]) { if store.day(offset).map({ store.details[$0.key] == nil }) ?? false { await store.loadDetail(offset, join: true) } }
         .formulaSheet($sheet)
         #if DEBUG

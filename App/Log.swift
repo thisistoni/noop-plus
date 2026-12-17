@@ -51,10 +51,12 @@ struct LogChips: View {
     @ObservedObject private var notes = Moments.shared
     @State private var last: Date?
     @State private var adding: AddLog.Start?
+    @ObservedObject private var door = Door.shared
+    @Environment(\.jump) private var jump
 
     var body: some View {
         let today = notes.entries(model).filter { Calendar.current.isDate($0.at, inSameDayAs: d.date) }
-        Section2("Log")
+        Section2("Log").id("log")
         // One line that's always there, so nothing below moves when it changes.
         HStack(spacing: 10) {
             if let l = last, model.moments.contains(l) {
@@ -81,8 +83,14 @@ struct LogChips: View {
                 .buttonStyle(Press()).accessibilityLabel("Log something else")
         }
         .padding(.top, 12)
-        Row("What it does", "To your heart, your sleep and your recovery") { path.append(.journal) }.padding(.top, 16)
+        Row("What it does", "To your heart, stress, sleep and recovery") { path.append(.journal) }.padding(.top, 16)
             .sheet(item: $adding) { s in Sheet { AddLog(start: s, edit: { adding = nil; path.append(.habits) }) { last = $0 } } }
+            // From the evening reminder: to the log, and for "Log it" the question when.
+            .onChange(of: door.log, initial: true) {
+                guard d.offset == 0, let l = door.log else { return }
+                door.log = nil
+                Task { try? await Task.sleep(for: .milliseconds(450)); jump("log"); if !l.tag.isEmpty { adding = .init(tag: l.tag, at: l.at) } }
+            }
             #if DEBUG
             .onAppear { if d.offset == 0, CommandLine.arguments.contains("--log-more") { adding = .init(tag: "") } }
             #endif
@@ -124,6 +132,7 @@ struct AddPlace: View {
 struct AddLog: View {
     struct Start: Identifiable {
         let tag: String; var day: Date? = nil       // an earlier day: the time starts at this time of day on it
+        var at: Date? = nil                         // where the time starts, as the usual time of it
         var id: String { tag + (day.map { "\($0.timeIntervalSince1970)" } ?? "") }
     }
     let start: Start
@@ -147,7 +156,7 @@ struct AddLog: View {
         Button("Save", action: save).buttonStyle(Big()).padding(.top, 14).disabled(start.tag.isEmpty && Tags.clean(text).isEmpty)
             .onAppear {
                 text = start.tag; focus = start.tag.isEmpty
-                if let day = start.day {
+                if let a = start.at { at = a } else if let day = start.day {
                     let c = Calendar.current, now = c.dateComponents([.hour, .minute], from: Date())
                     at = c.date(bySettingHour: now.hour ?? 12, minute: (now.minute ?? 0) / 5 * 5, second: 0, of: day) ?? day
                 } else if !start.tag.isEmpty { at = Date().addingTimeInterval(-3600) }
@@ -162,7 +171,7 @@ struct AddLog: View {
     }
 }
 
-/// What each logged thing does: to the heart right after, and to the night and morning after.
+/// What each logged thing does: to the heart right after, to stress in the hours after, and to the night and morning after.
 struct LogView: View {
     @Binding var path: [Route]
     @EnvironmentObject private var model: AppModel
@@ -174,12 +183,12 @@ struct LogView: View {
 
     var body: some View {
         Page { BackHeader("Back") } content: {
-            PageTitle("Your log", "What each thing does to your heart, your sleep and your recovery.").padding(.bottom, 6)
+            PageTitle("Your log", "What each thing does to your heart, your stress, your sleep and your recovery.").padding(.bottom, 6)
             if let c = cards {
                 if c.isEmpty { Text("Nothing logged yet. Tap Coffee or anything else on Today when it happens, and it builds up here.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 10) }
                 ForEach(c) { LogCardView(c: $0) }
                 if !c.isEmpty {
-                    Text("An effect shows once it’s bigger than everyday ups and downs and unlikely to be chance, with everything here tested together. Mornings are compared with mornings after a similar day, and mornings while ill are left out.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+                    Text("An effect shows once it’s bigger than everyday ups and downs and unlikely to be chance, with everything here tested together. Stress in the four hours after is compared with the same hours on similar days without it, and mornings with mornings after a similar day. Days while ill are left out.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
                 }
             }
             Section2("More")
@@ -190,7 +199,22 @@ struct LogView: View {
         .task(id: "\(store.version) \(model.moments.count)") {
             guard store.loaded else { return }
             answers = !(await model.repo.journalEntries()).isEmpty
-            cards = await LogCard.make(notes.entries(model), store, model)
+            let all = notes.entries(model), t0 = Date()
+            // Stress needs each earlier day worked out once. A few new ones are read before the page shows, so on most
+            // days it shows once and stays; after an update the rest follow in the background.
+            let keys = LogCard.stressKeys(all, store)
+            var s = await store.stressLevels(keys, most: 3)
+            cards = await LogCard.make(all, store, model, stress: s.days)
+            #if DEBUG
+            print("LOG shown in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress, \(s.owed) to read")
+            #endif
+            while s.owed > 0, !Task.isCancelled {
+                s = await store.stressLevels(keys, most: 20)
+                cards = await LogCard.make(all, store, model, stress: s.days)
+            }
+            #if DEBUG
+            print("LOG done in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress")
+            #endif
         }
     }
 }
@@ -205,8 +229,17 @@ struct LogCard: Identifiable {
     var id: String { tag }
 
     static let need = BehaviorInsights.minGroupForSignificance
+    /// How far back stress is read for the log: years of days would take too long, and old days say little about now.
+    static let stressDays = 120
 
-    @MainActor static func make(_ all: [Entry], _ store: DayStore, _ model: AppModel) async -> [LogCard] {
+    /// The earlier days whose stress the log needs: since the first thing was logged, at most `stressDays` back.
+    @MainActor static func stressKeys(_ all: [Entry], _ store: DayStore) -> Set<String> {
+        guard let first = all.map(\.at).min() else { return [] }
+        let from = Calendar.current.startOfDay(for: first)
+        return Set(store.days.dropFirst().prefix(stressDays).filter { $0.date >= from }.map(\.key))
+    }
+
+    @MainActor static func make(_ all: [Entry], _ store: DayStore, _ model: AppModel, stress: [String: [Double?]] = [:]) async -> [LogCard] {
         // Each entry belongs to the next night that starts within 18 hours, and so to the morning that night ends in.
         let nights = store.days.compactMap { d in d.night.map { (start: Double($0.start), key: d.key, date: d.date) } }.sorted { $0.start < $1.start }
         func morning(_ t: Date) -> String? {
@@ -243,6 +276,12 @@ struct LogCard: Identifiable {
                 if b.count >= 10, a.count >= 30 { deltas.append(a.reduce(0, +) / Double(a.count) - b.reduce(0, +) / Double(b.count)) }
             }
             if deltas.count >= 3 { changes.append(.init(tag: tag, outcome: "Heart rate", values: deltas, worth: 3)) }
+            // The hours after: from the first time each day, against the same hours on days without it (`LogStress`).
+            var at: [String: Int] = [:]
+            for x in e { let k = Repository.localDayKey(x.at); if at[k] == nil, stress[k] != nil, !ill.contains(k) { at[k] = LogStress.slot(x.at) } }
+            let on = Set(e.map { Repository.localDayKey($0.at) }), from = Repository.localDayKey(e[0].at)
+            let free = Set(stress.keys.filter { $0 >= from && !on.contains($0) && !ill.contains($0) })
+            if let s = LogStress.changes(tag: tag, at: at, days: stress, without: free, group: groups) { changes.append(s) }
             // The morning after, against mornings without it since it was first logged.
             let with = Set(e.compactMap { morning($0.at) }).subtracting(ill)
             let first = Calendar.current.startOfDay(for: e[0].at)
@@ -259,6 +298,14 @@ struct LogCard: Identifiable {
         for var c in cards {
             for r in results where r.tag == c.tag {
                 let shown = r.shown
+                if r.outcome == "Stress" {
+                    let m = (r.delta * 10).rounded() / 10, how = r.matched ? "" : ", not matched by kind of day"
+                    c.lines.append(.init(name: "Stress", short: shown ? (m == 0 ? "±0" : "\(m > 0 ? "+" : "−")\(String(format: "%.1f", abs(m)))") : "–",
+                                         text: shown ? "\(String(format: "%.1f", abs(m))) \(m > 0 ? "higher" : "lower") out of 3 in the four hours after, over \(r.nWith) days against \(r.nWithout)\(how)"
+                                             : "No clear change in the hours after yet, over \(r.nWith) days against \(r.nWithout)",
+                                         sure: shown, good: shown ? m < 0 : nil))
+                    continue
+                }
                 if r.outcome == "Heart rate" {
                     let m = Int(r.delta.rounded())
                     c.lines.append(.init(name: "Heart rate", short: shown ? (m == 0 ? "±0" : "\(m > 0 ? "+" : "−")\(abs(m))") : "–",
@@ -272,20 +319,22 @@ struct LogCard: Identifiable {
                     : "No clear effect yet, over \(r.nWith) mornings against \(r.nWithout)"
                 c.lines.append(.init(name: r.outcome, short: shown ? "\(d > 0 ? "+" : "−")\(abs(d))" : "–", text: text, sure: shown, good: shown ? (d > 0) == up : nil))
             }
-            c.lines.sort { a, b in a.name == "Heart rate" ? true : b.name == "Heart rate" ? false : outcomes.firstIndex { $0.0 == a.name }! < outcomes.firstIndex { $0.0 == b.name }! }
+            func rank(_ n: String) -> Int { n == "Heart rate" ? -2 : n == "Stress" ? -1 : outcomes.firstIndex { $0.0 == n } ?? 9 }
+            c.lines.sort { rank($0.name) < rank($1.name) }
             // A row for each clear effect; the rest named in one quiet line, with how much it rests on.
             let unclear = c.lines.filter { !$0.sure }.map(\.name)
             c.lines.removeAll { !$0.sure }
             if !unclear.isEmpty {
                 let mine = results.filter { $0.tag == c.tag && !$0.shown }
-                let hr = mine.first { $0.outcome == "Heart rate" }, am = mine.filter { $0.outcome != "Heart rate" }
+                let hr = mine.first { $0.outcome == "Heart rate" }, st = mine.first { $0.outcome == "Stress" }, am = mine.filter { $0.outcome != "Heart rate" && $0.outcome != "Stress" }
                 func span(_ v: [Int]) -> String { let a = v.min() ?? 0, b = v.max() ?? 0; return a == b ? "\(a)" : "\(a) to \(b)" }
                 var over: [String] = []
                 if let hr { over.append("\(hr.nWith) times") }
+                if let st { over.append("\(st.nWith) days against \(st.nWithout)") }
                 if !am.isEmpty { over.append("\(span(am.map(\.nWith))) mornings against \(span(am.map(\.nWithout)))") }
-                let names = unclear.map { $0 == "Heart rate" ? "heart rate in the hour after" : $0.lowercased() }
-                let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " or " + names.last!
-                c.quiet = "No clear effect yet on \(list), over \(over.joined(separator: " and "))."
+                let names = unclear.map { $0 == "Heart rate" ? "heart rate in the hour after" : $0 == "Stress" ? "stress in the hours after" : $0.lowercased() }
+                func list(_ v: [String], _ last: String) -> String { v.count == 1 ? v[0] : v.dropLast().joined(separator: ", ") + " \(last) " + v.last! }
+                c.quiet = "No clear effect yet on \(list(names, "or")), over \(list(over, "and"))."
             }
             out.append(c)
         }

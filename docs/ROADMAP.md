@@ -15,9 +15,8 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 ## Ideas for next
 
-- The log: what a thing does to the rest of the day (stress, strain), and a reminder for things you log daily
+- The log and strain for the rest of the day: left out, as there's no fair comparison. Someone who has a coffee may be about to train, and the day's plan drives both
 - Say which reading is missing when a day has no score
-- Period dates from Apple Health
 - Opening Ask: the tab bar and its Ask button melt together and become the text field. Build it as a test first and compare it with the simple fade. iOS draws the tab bar itself and doesn't let it turn into something else, so this needs our own glass bar
 - Your server: tell another service when a new day is ready (signed webhooks), and separate MCP tools for summaries and raw readings. Seen at [Open Wearables](https://openwearables.io)
 
@@ -25,6 +24,9 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 New on 17 Dec:
 
+- [ ] The log: stress in the four hours after, against the same hours on similar days. How long the first opening takes with years of strap data (it reads 3 days first, the rest after)
+- [ ] The evening reminder for things logged most days: comes about an hour before bed, "Log it" asks the time, "Not today", gone once logged, nothing while ill
+- [ ] Period dates from Apple Health with real flow data: the question from iOS, starts and ends, nothing twice, a removed one stays away
 - [ ] Alarm messages wait for the sync, and syncs at night bring data. Settings, hold down Version, "Share the night log": each sync start should end with more than 0 rows
 - [ ] A strap that refuses an alarm time: three tries, then the Alarm page says so
 - [ ] The scores of all past days worked out again once after the update, with the app open

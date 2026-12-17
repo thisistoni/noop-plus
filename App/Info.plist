@@ -68,7 +68,7 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Noop+ connects to your strap over Bluetooth to read heart rate, sleep and battery.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Noop+ reads workouts, steps and weight from Apple Health.</string>
+	<string>Noop+ reads workouts, sleep, steps and weight from Apple Health, and period dates if you ask for them on the cycle page.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Noop+ saves your strap's readings to Apple Health, only if you allow it.</string>
 	<key>NSLocalNetworkUsageDescription</key>

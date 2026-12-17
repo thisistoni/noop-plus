@@ -54,7 +54,7 @@ targets:
           - $(PRODUCT_BUNDLE_IDENTIFIER).stalebattery
         NSBluetoothAlwaysUsageDescription: Noop+ connects to your strap over Bluetooth to read heart rate, sleep and battery.
         NSLocationWhenInUseUsageDescription: Noop+ records your route during outdoor workouts. It stays on this iPhone.
-        NSHealthShareUsageDescription: Noop+ reads workouts, steps and weight from Apple Health.
+        NSHealthShareUsageDescription: Noop+ reads workouts, sleep, steps and weight from Apple Health, and period dates if you ask for them on the cycle page.
         NSHealthUpdateUsageDescription: Noop+ saves your strap's readings to Apple Health, only if you allow it.
         NSAlarmKitUsageDescription: Noop+ rings in the morning if your strap didn’t wake you.
         NSMotionUsageDescription: Noop+ counts steps during a walk or run.

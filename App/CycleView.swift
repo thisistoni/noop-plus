@@ -1,3 +1,4 @@
+import HealthKit
 import StrandAnalytics
 import SwiftUI
 
@@ -36,6 +37,68 @@ import SwiftUI
     }
 }
 
+/// Period dates from Apple Health, only once someone asks on the cycle page: read only, and only menstrual flow, with a
+/// question of its own (`PeriodImport`). Dates entered here win, and one taken out here doesn't come back.
+@MainActor enum PeriodHealth {
+    static let onKey = "cycle.health", lastKey = "cycle.health.last"
+    private static let starts = "cycle.health.starts", ends = "cycle.health.ends", hk = HKHealthStore()
+    static var on: Bool { UserDefaults.standard.bool(forKey: onKey) }
+    /// What the last read found and took: periods in Health, and how many of them were new.
+    static var last: (found: Int, added: Int)? { (UserDefaults.standard.array(forKey: lastKey) as? [Int]).flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil } }
+
+    /// iOS asks once. It never says whether reading is allowed: a no looks like no dates at all.
+    static func connect(_ s: DayStore) async {
+        guard let t = HKObjectType.categoryType(forIdentifier: .menstrualFlow), HKHealthStore.isHealthDataAvailable() else { return }
+        #if DEBUG
+        if Debug.arg("--demo-flow") == nil { _ = try? await hk.requestAuthorization(toShare: [], read: [t]) }
+        #else
+        _ = try? await hk.requestAuthorization(toShare: [], read: [t])
+        #endif
+        UserDefaults.standard.set(true, forKey: onKey)
+        await take(s)
+    }
+
+    /// Reads every flow day in Health, and adds the periods that aren't here yet.
+    static func take(_ s: DayStore) async {
+        guard on, let flow = await read() else { return }
+        let found = PeriodImport.periods(flow, today: DayStore.number(Date())), d = UserDefaults.standard
+        await s.loadPeriods()
+        let m = PeriodImport.merge(found, starts: s.periods, ends: s.periodEnds, seenStarts: Set(d.array(forKey: starts) as? [Int] ?? []), seenEnds: Set(d.array(forKey: ends) as? [Int] ?? []))
+        for n in m.starts { await s.model.repo.logPeriodStart(day: Repository.localDayKey(DayStore.date(n))) }
+        for n in m.ends { await s.model.repo.logPeriodEnd(day: Repository.localDayKey(DayStore.date(n))) }
+        d.set(Array(m.seenStarts).sorted(), forKey: starts); d.set(Array(m.seenEnds).sorted(), forKey: ends); d.set([found.count, m.starts.count], forKey: lastKey)
+        if !m.starts.isEmpty || !m.ends.isEmpty { await s.loadPeriods() }
+    }
+
+    /// Every flow day, nil when the read failed. A sample over several days counts for each of them.
+    private static func read() async -> [PeriodImport.Flow]? {
+        #if DEBUG
+        // `--demo-flow 7`: up to seven periods, the newest five beside the starts of `--demo-cycle 20`, some days light; `none`: nothing.
+        if let a = Debug.arg("--demo-flow") {
+            let today = DayStore.number(Date())
+            return (0..<min(7, Int(a) ?? 0)).flatMap { k -> [PeriodImport.Flow] in
+                let s = today - 19 - [0, 28, 57, 85, 115, 143, 171][k] + k % 2
+                return [.init(day: s - 2), .init(day: s, heavy: true, start: k % 2 == 0), .init(day: s + 1, heavy: true), .init(day: s + 2), .init(day: s + 4)]
+            }
+        }
+        #endif
+        guard let t = HKObjectType.categoryType(forIdentifier: .menstrualFlow) else { return nil }
+        let samples = await withCheckedContinuation { (c: CheckedContinuation<[(from: Date, to: Date, heavy: Bool, start: Bool)]?, Never>) in
+            hk.execute(HKSampleQuery(sampleType: t, predicate: nil, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
+                guard error == nil, let samples = samples as? [HKCategorySample] else { return c.resume(returning: nil) }
+                c.resume(returning: samples.filter { $0.value != HKCategoryValueMenstrualFlow.none.rawValue }.map { x in
+                    (x.startDate, x.endDate, [HKCategoryValueMenstrualFlow.medium.rawValue, HKCategoryValueMenstrualFlow.heavy.rawValue].contains(x.value),
+                     x.metadata?[HKMetadataKeyMenstrualCycleStart] as? Bool == true)
+                })
+            })
+        }
+        return samples?.flatMap { x -> [PeriodImport.Flow] in
+            let a = DayStore.number(x.from), b = max(a, DayStore.number(x.to.addingTimeInterval(-1)))
+            return (a...min(b, a + 13)).map { PeriodImport.Flow(day: $0, heavy: x.heavy, start: x.start && $0 == a) }
+        }
+    }
+}
+
 /// Where someone is in their cycle, when the next period is likely, every cycle before as a row of days,
 /// and the skin temperature that tells the two halves apart.
 struct CycleView: View {
@@ -44,6 +107,8 @@ struct CycleView: View {
     @State private var pick: DayPick.Kind?
     @State private var at: Int?
     @State private var edit: CycleDays?
+    @State private var health = PeriodHealth.on
+    @State private var reading = false
     private var today: Int { DayStore.number(Date()) }
 
     var body: some View {
@@ -56,15 +121,25 @@ struct CycleView: View {
             buttons(now)
             if all.contains(where: { $0.length != nil }) || now != nil { rows(all) }
             if let c = store.cycle, !c.stale, let now { warm(c, now) }
+            Row("Period dates from Apple Health", fromHealth, first: true) { Task { reading = true; health ? await PeriodHealth.take(store) : await PeriodHealth.connect(store); health = PeriodHealth.on; reading = false } }
+                .disabled(reading).padding(.top, 28)
             Text("An estimate. Don’t use it for contraception. The dates stay on this iPhone and in your backups.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 28)
         }
-        .task { await store.loadPeriods() }
+        .task { await store.loadPeriods(); if health { reading = true; await PeriodHealth.take(store); reading = false } }
         #if DEBUG
         .onAppear { if let p = Debug.arg("--pick").flatMap(Int.init) { at = p } }
+        .task { if CommandLine.arguments.contains("--flow-connect"), !health { try? await Task.sleep(for: .seconds(2)); await PeriodHealth.connect(store); health = PeriodHealth.on } }
         #endif
         .sheet(isPresented: $sheet) { Sheet { if let c = store.cycle { how(c) } } }
         .sheet(item: $pick) { k in Sheet { DayPick(kind: k, from: k == .end ? now?.start : nil) { d in Task { k == .end ? await store.addPeriodEnd(d) : await store.addPeriod(d) } } } }
         .sheet(item: $edit) { c in Sheet { CycleEdit(c: c) } }
+    }
+
+    /// What the row says: what it does, what it found, or what to do when it found nothing.
+    private var fromHealth: String {
+        guard health else { return "Only read, never written. Dates you enter here win." }
+        guard let l = PeriodHealth.last, l.found > 0 else { return "None found. If they’re in Health, let Noop+ read them: in Health, tap your picture, then Apps, Noop+." }
+        return "\(l.found) found, \(l.added == 0 ? "none" : "\(l.added)") new. New ones come in when you open this page."
     }
 
     // MARK: Now

@@ -149,11 +149,13 @@ struct RootView: View {
             if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
             if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
             if let b = Debug.arg("--demo-battery").flatMap(Double.init) { model.live.batteryPct = b; model.live.charging = false }
-            if CommandLine.arguments.contains("--demo-log") { Debug.log(model) }
+            if CommandLine.arguments.contains("--demo-log") || CommandLine.arguments.contains("--demo-habit") { Debug.log(model) }
             // `--take-off "Sauna,Night shift"` and `--put-back …`: the list of things to log, without tapping.
             for t in (Debug.arg("--take-off") ?? "").split(separator: ",") { Tags.shared.remove(String(t)) }
             for t in (Debug.arg("--put-back") ?? "").split(separator: ",") { Tags.shared.back(String(t)) }
             if let p = Debug.place { door.go(p) }
+            // `--log-ask Coffee` (or `-`): as "Log it" (or a tap) on the evening reminder, with 8:30 as the usual time.
+            if let t = Debug.arg("--log-ask") { door.log = .init(tag: t == "-" ? "" : t, at: Calendar.current.date(bySettingHour: 8, minute: 30, second: 0, of: Date())); door.go(.log) }
             if let k = Debug.draft { session.draft = k }
             if CommandLine.arguments.contains("--from-server") {
                 await server.refresh()
@@ -455,6 +457,10 @@ enum Debug {
     @MainActor static func heart(_ model: AppModel, _ store: DayStore) async {
         while !store.loaded { try? await Task.sleep(for: .milliseconds(200)) }
         let now = Int(Date().timeIntervalSince1970), from = now - 22 * 86_400
+        // `--demo-stress`: three tense hours after every coffee of `--demo-log`, so the log has a stress effect to show.
+        let tense = CommandLine.arguments.contains("--demo-stress")
+        if tense { log(model) }
+        let coffee = tense ? Moments.shared.entries(model).filter { $0.tag == "Coffee" }.map { Int($0.at.timeIntervalSince1970) } : []
         var hr: [HRSample] = []
         for t in stride(from: from, to: now, by: 10) {
             let x = Double(t), h = Calendar.current.component(.hour, from: Date(timeIntervalSince1970: x))
@@ -462,6 +468,7 @@ enum Debug {
             // A busy afternoon on some days, and the hour after lunch a little higher.
             let busy = (t / 86_400) % 3 != 1 && h >= 15 && h < 17 ? 16 + 6 * sin(x / 900) : 0
             var v = asleep ? 54 + 4 * sin(x / 5400) : 74 + 9 * sin(x / 2900) + 5 * sin(x / 611) + (h >= 12 && h < 14 ? 8 : 0) + busy
+            if !asleep, coffee.contains(where: { t >= $0 && t < $0 + 3 * 3600 }) { v += 16 }
             if let w = store.workouts.prefix(40).first(where: { t >= $0.row.startTs && t <= $0.row.endTs }) {
                 let p = Double(t - w.row.startTs); v = 92 + 52 * min(1, p / 500) + 13 * sin(p / 190)
             }
@@ -483,6 +490,7 @@ enum Debug {
             return (try? JSONSerialization.data(withJSONObject: o)).flatMap { try? JSONDecoder().decode(DailyMetric.self, from: $0) }
         }
         _ = try? await db.upsertDailyMetrics(daily, deviceId: model.repo.deviceId)
+        if tense { UserDefaults.standard.removeObject(forKey: "stress.levels") }      // worked out before these readings were in
         await model.repo.refresh()
     }
     /// Steps like real days, one sample a minute: on weekdays a walk to the train and back, a walk at lunch, a few steps
@@ -592,6 +600,11 @@ enum Debug {
     }
     /// `--demo-log` fills the log with coffee most afternoons and alcohol some evenings of the last five weeks.
     @MainActor static func log(_ m: AppModel) {
+        // `--demo-habit`: a big meal at lunch on each of the last six days, but not today, for the evening reminder.
+        if CommandLine.arguments.contains("--demo-habit"), !Moments.shared.entries(m).contains(where: { $0.tag == "Big meal" && !Calendar.current.isDateInToday($0.at) }) {
+            let day = Calendar.current.startOfDay(for: Date())
+            for o in 1...6 { Moments.shared.log("Big meal", at: day.addingTimeInterval(Double(-o) * 86_400 + 12.5 * 3600 + Double(o * 4) * 60), m) }
+        }
         guard !Moments.shared.entries(m).contains(where: { !Calendar.current.isDateInToday($0.at) }) else { return }
         let day = Calendar.current.startOfDay(for: Date())
         for o in 0..<35 {

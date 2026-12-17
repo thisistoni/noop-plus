@@ -6,12 +6,12 @@ import WidgetKit
 
 /// Everything Noop+ may tell you about.
 enum Alert: String, CaseIterable, Identifiable {
-    case morning, bedtime, workout, health, battery, target, week
+    case morning, bedtime, workout, health, battery, target, week, habit
     var id: String { rawValue }
     var name: String {
         switch self {
         case .morning: "Recovery is ready"; case .bedtime: "Time for bed"; case .workout: "Workout recognised"; case .health: "Unusual readings"
-        case .battery: "Strap battery"; case .target: "Strain target reached"; case .week: "Your week"
+        case .battery: "Strap battery"; case .target: "Strain target reached"; case .week: "Your week"; case .habit: "Things you log most days"
         }
     }
     var sub: String {
@@ -23,9 +23,10 @@ enum Alert: String, CaseIterable, Identifiable {
         case .battery: "Before it would miss a night"
         case .target: "When you’ve done enough for the day"
         case .week: "Monday mornings"
+        case .habit: "In the evening, when one is still missing"
         }
     }
-    var place: Place { switch self { case .morning: .recovery; case .bedtime: .sleep; case .workout: .detected; case .health: .body; case .battery: .strap; case .target: .today; case .week: .week } }
+    var place: Place { switch self { case .morning: .recovery; case .bedtime: .sleep; case .workout: .detected; case .health: .body; case .battery: .strap; case .target: .today; case .week: .week; case .habit: .log } }
 }
 
 /// Sends notifications and keeps the widgets up to date. Both follow the same event: new data from the strap.
@@ -38,22 +39,28 @@ enum Alert: String, CaseIterable, Identifiable {
     private var shown = Glance(), drawn = Date.distantPast
     private let d = UserDefaults.standard, center = UNUserNotificationCenter.current()
 
-    func on(_ a: Alert) -> Bool { a == .battery ? model?.behavior.batteryAlerts ?? true : d.object(forKey: "alert." + a.rawValue) as? Bool ?? (a != .target) }
+    func on(_ a: Alert) -> Bool { a == .battery ? model?.behavior.batteryAlerts ?? true : d.object(forKey: "alert." + a.rawValue) as? Bool ?? (a != .target && a != .habit) }
     func set(_ a: Alert, _ v: Bool) {
         objectWillChange.send()
         d.set(v, forKey: "alert." + a.rawValue)
         if a == .battery { model.behavior.batteryAlerts = v }
         if a == .bedtime { v ? bedtime() : center.removePendingNotificationRequests(withIdentifiers: ["bedtime"]) }
+        if a == .habit { habits() }
     }
 
     func attach(_ m: AppModel, _ s: DayStore) {
         model = m; store = s; center.delegate = self
         m.behavior.illnessWatch = true; m.behavior.strainTargetNudge = false        // ours says it
         let save = UNNotificationAction(identifier: "save", title: "Save"), no = UNNotificationAction(identifier: "no", title: "Not a workout")
-        center.setNotificationCategories([UNNotificationCategory(identifier: "workout", actions: [save, no], intentIdentifiers: [])])
+        // "Log it" opens the app to ask when: the effects go by the time, so it isn't guessed.
+        let log = UNNotificationAction(identifier: "log", title: "Log it", options: .foreground), skip = UNNotificationAction(identifier: "skip", title: "Not today")
+        center.setNotificationCategories([UNNotificationCategory(identifier: "workout", actions: [save, no], intentIdentifiers: []),
+                                          UNNotificationCategory(identifier: "habit", actions: [log, skip], intentIdentifiers: [])])
         s.$version.dropFirst().debounce(for: .seconds(4), scheduler: DispatchQueue.main).sink { [weak self] _ in Task { await self?.changed() } }.store(in: &bag)
         s.$details.dropFirst().debounce(for: .seconds(3), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.glance() }.store(in: &bag)
         m.live.$batteryPct.combineLatest(m.live.$charging).dropFirst().debounce(for: .seconds(5), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.charge() }.store(in: &bag)
+        m.$moments.map { _ in () }.merge(with: Moments.shared.objectWillChange, SpellStore.shared.objectWillChange, Tags.shared.objectWillChange)
+            .debounce(for: .seconds(1), scheduler: DispatchQueue.main).sink { [weak self] in self?.habits() }.store(in: &bag)
         Task { await refresh() }
     }
     func refresh() async {
@@ -62,14 +69,14 @@ enum Alert: String, CaseIterable, Identifiable {
     }
     func ask() async {
         if denied { if let u = URL(string: UIApplication.openNotificationSettingsURLString) { await UIApplication.shared.open(u) }; return }
-        _ = try? await center.requestAuthorization(options: [.alert, .sound]); await refresh(); bedtime()
+        _ = try? await center.requestAuthorization(options: [.alert, .sound]); await refresh(); bedtime(); habits()
     }
 
     // MARK: When new data is in
 
     private func changed() async {
         guard store.loaded else { return }
-        glance(); await look(); bedtime(); charge()
+        glance(); await look(); bedtime(); charge(); habits()
         guard let t = store.today else { return }
         let now = Date(), hour = Calendar.current.component(.hour, from: now)
         // The first version of a night can still grow, so it has to be over for a while.
@@ -142,6 +149,39 @@ enum Alert: String, CaseIterable, Identifiable {
         center.add(UNNotificationRequest(identifier: id, content: c, trigger: t.timeIntervalSince(now) < 5 ? nil : UNCalendarNotificationTrigger(dateMatching: cal.dateComponents([.year, .month, .day, .hour, .minute], from: t), repeats: false)))
     }
 
+    /// One evening reminder, about an hour before bed, for things logged on at least 5 of the last 7 days and not yet today
+    /// (`LogReminder`). Not while ill, not after "Not today", and gone again once they're logged.
+    func habits() {
+        let id = "habit", cal = Calendar.current, now = Date(), today = Repository.localDayKey(now)
+        guard let model, let store, store.loaded else { return }
+        let all = Moments.shared.entries(model), logged = Dictionary(grouping: all, by: \.tag).mapValues { Set($0.map { Repository.localDayKey($0.at) }) }
+        let before = (1...LogReminder.days).compactMap { cal.date(byAdding: .day, value: -$0, to: now).map(Repository.localDayKey) }
+        var asked = on(.habit) && allowed == true
+        #if DEBUG
+        if CommandLine.arguments.contains("--habit-anyway") { asked = true }     // the simulator can't allow notifications without a tap
+        #endif
+        let miss = asked && SpellStore.shared.ill == nil && d.string(forKey: "alert.done.habit") != today
+            ? LogReminder.missing(logged, today: today, before: before, order: Tags.shared.list) : []
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        // What was asked about this evening and has been answered since: the notification goes.
+        if miss.isEmpty || d.string(forKey: "alert.habit.asked") != today { center.removeDeliveredNotifications(withIdentifiers: [id]) }
+        var at = cal.startOfDay(for: now).addingTimeInterval(Double(LogReminder.time(bedtime: store.bedtime)) * 60)
+        #if DEBUG
+        if CommandLine.arguments.contains("--habit-soon") { at = now.addingTimeInterval(8) }
+        print("HABIT missing \(miss) at \(Fmt.string(at, "HH:mm")), allowed \(allowed as Any)")
+        #endif
+        guard !miss.isEmpty, at > now else { return }
+        let c = UNMutableNotificationContent(); c.title = LogReminder.title(miss); c.sound = .default
+        c.body = miss.count == 1 ? "You log it most days, and not yet today." : "You log them most days, and not yet today."
+        if miss.count == 1, let t = miss.first {
+            c.categoryIdentifier = "habit"
+            let usual = LogReminder.usual(all.filter { $0.tag == t && $0.at > now.addingTimeInterval(-8 * 86_400) }.map { cal.component(.hour, from: $0.at) * 60 + cal.component(.minute, from: $0.at) })
+            c.userInfo = ["tag": t, "day": today, "usual": usual ?? -1]
+        } else { c.userInfo = ["day": today] }
+        d.set(today, forKey: "alert.habit.asked")
+        center.add(UNNotificationRequest(identifier: id, content: c, trigger: UNCalendarNotificationTrigger(dateMatching: cal.dateComponents([.year, .month, .day, .hour, .minute], from: at), repeats: false)))
+    }
+
     // MARK: Widgets
 
     private func glance() {
@@ -169,9 +209,17 @@ enum Alert: String, CaseIterable, Identifiable {
     nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
         let id = r.notification.request.identifier, act = r.actionIdentifier
         let i = r.notification.request.content.userInfo
+        if id == "habit" { await habit(act, i["tag"] as? String, i["day"] as? String, i["usual"] as? Int); return }
         var w: Draft?
         if let a = i["from"] as? Double, let b = i["to"] as? Double, let s = i["sport"] as? String { w = Draft(kind: .found, start: Date(timeIntervalSince1970: a), end: Date(timeIntervalSince1970: b), sport: s) }
         await tapped(id, act, w)         // iOS may stop the app as soon as this returns
+    }
+    /// "Not today" counts for that day only. "Log it" and a tap open Today at the log; "Log it" asks when, from the usual time.
+    private func habit(_ act: String, _ tag: String?, _ day: String?, _ usual: Int?) {
+        if act == "skip" { if let day { d.set(day, forKey: "alert.done.habit") }; center.removeDeliveredNotifications(withIdentifiers: ["habit"]); return }
+        let at = usual.flatMap { $0 >= 0 ? Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double($0) * 60) : nil }.map { min($0, Date()) }
+        Door.shared.log = .init(tag: act == "log" ? tag ?? "" : "", at: at)
+        Door.shared.go(.log)
     }
     private func tapped(_ id: String, _ act: String, _ w: Draft?) async {
         if act == "save" || act == "no" {

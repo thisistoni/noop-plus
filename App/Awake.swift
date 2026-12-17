@@ -31,6 +31,14 @@ struct Awake {
             return p.maskedForActivity ? "w" : Usual.code(p.level)
         })
     }
+    /// The level in each half hour from midnight, as numbers: nothing where `code` has sleep, a nap or a workout.
+    func levels(_ h: Happened) -> [Double?] {
+        (0..<48).map { i in
+            let t = day + i * 1800
+            guard h.span(t, 1800) == nil, t < to, let p = level(t), !p.maskedForActivity else { return nil }
+            return p.level
+        }
+    }
 }
 
 @MainActor extension DayStore {
@@ -83,5 +91,23 @@ struct Awake {
         }
         UserDefaults.standard.set(kept.filter { k, _ in days.prefix(40).contains { $0.key == k } }, forKey: "stress.days")
         return out
+    }
+
+    /// Stress in each half hour of earlier days (`Awake.levels`), for the log. Worked out once and kept, like `stressDays`,
+    /// one day at a time, newest first, and at most `most` new days each time. `owed`: the days still to read.
+    func stressLevels(_ keys: Set<String>, most: Int) async -> (days: [String: [Double?]], owed: Int) {
+        var kept = UserDefaults.standard.dictionary(forKey: "stress.levels") as? [String: String] ?? [:], read = 0, owed = 0
+        for d in days.dropFirst() where keys.contains(d.key) && kept[d.key] == nil {
+            guard let n = d.night else { continue }
+            guard read < most, !Task.isCancelled else { owed += 1; continue }
+            read += 1
+            let to = day(d.offset - 1)?.night.map(\.start) ?? n.end + 16 * 3600
+            let naps = d.naps.map { ($0.start, $0.end) }.filter { $0.1 > n.end && $0.0 < to }
+            let a = await stretch(from: n.end, to: to, naps: naps, past: true)
+            // Nothing from a recent day: it may still sync. From an older one it stays nothing.
+            if !a.r.scored.isEmpty { kept[d.key] = LogStress.encode(a.levels(happened(from: a.day, to: a.day + 86_400))) } else if d.offset > 3 { kept[d.key] = "" }
+        }
+        if read > 0 { UserDefaults.standard.set(kept.filter { k, _ in days.prefix(LogCard.stressDays + 10).contains { $0.key == k } }, forKey: "stress.levels") }
+        return (kept.filter { keys.contains($0.key) && !$0.value.isEmpty }.mapValues(LogStress.decode), owed)
     }
 }

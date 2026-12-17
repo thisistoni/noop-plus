@@ -221,6 +221,7 @@ struct Page<H: View, B: View>: View {
                 .offset(y: 120).ignoresSafeArea().allowsHitTesting(false).offset(y: Self.fade)
             }
             .environment(\.toTop, { withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) } })
+            .environment(\.jump, { id in withAnimation(.snappy(duration: 0.45)) { proxy.scrollTo(id, anchor: .top) } })
             .safeAreaInset(edge: .top, spacing: 0) {
                 // A coloured bar fades into the page below it instead of ending in a hard edge.
                 header.frame(height: 52).padding(.horizontal, 24).background(bar.ignoresSafeArea(edges: .top))
@@ -235,6 +236,9 @@ struct Page<H: View, B: View>: View {
 }
 private struct ToTopKey: EnvironmentKey { static let defaultValue: () -> Void = {} }
 extension EnvironmentValues { var toTop: () -> Void { get { self[ToTopKey.self] } set { self[ToTopKey.self] = newValue } } }
+/// Scrolls the page to the part with this id.
+private struct JumpKey: EnvironmentKey { static let defaultValue: (String) -> Void = { _ in } }
+extension EnvironmentValues { var jump: (String) -> Void { get { self[JumpKey.self] } set { self[JumpKey.self] = newValue } } }
 
 struct BackButton: View {
     let title: String

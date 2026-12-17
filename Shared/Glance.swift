@@ -101,6 +101,6 @@ struct OpenPlace: AppIntent {
 
 /// Where a widget, a notification or a shortcut leads.
 enum Place: String {
-    case today, sleep, training, body, ask, recovery, workout, detected, week, strap, ecg, breathe, moments, notifications
+    case today, sleep, training, body, ask, recovery, workout, detected, week, strap, ecg, breathe, moments, notifications, log
     var url: URL { URL(string: "noopplus://\(rawValue)")! }
 }
