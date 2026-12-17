@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
 import { handle } from './mcp.mjs'
-import { fetchJson, peer } from './net.mjs'
+import { fetchJson, peer, TUNNEL, trustOk, tunnelUnset } from './net.mjs'
 import * as pages from './pages.mjs'
 import { KINDS, clean, code, hash, now, openStore, secret } from './store.mjs'
 
@@ -39,7 +39,7 @@ const WORDS = ('amber apple arrow bamboo beach berry birch cactus canyon cedar c
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const isLocal = h => /^([\w-]+|[\w.-]+\.local|127(\.\d+){3}|10(\.\d+){3}|192\.168(\.\d+){2}|169\.254(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|\[[\da-f:]+\])(:\d+)?$/i.test(h)
 
-export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustProxy = process.env.TRUST_PROXY, slow = 1000, fetchClient = fetchJson } = {}) {
+export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustProxy = process.env.TRUST_PROXY?.trim(), slow = 1000, fetchClient = fetchJson } = {}) {
   /** This server's address as seen from outside. Proxies often hide that they speak https, so only local addresses count as http. */
   const base = q => {
     if (publicUrl) return publicUrl.replace(/\/+$/, '')
@@ -53,6 +53,13 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
   // replaced. A new code starts both afresh, and approving in the app needs no code at all.
   // Linking a phone and signing an AI app in count on their own, so a stranger at one door can't close the other.
   const who = q => peer(q, trustProxy)
+  if (!trustOk(trustProxy)) console.warn(`TRUST_PROXY is "${trustProxy}", which isn't a number or ${TUNNEL}, so it's ignored.`)
+  let hinted = false
+  const hint = q => {
+    if (hinted || !tunnelUnset(q, trustProxy)) return
+    hinted = true
+    console.warn(`Requests seem to come through a Cloudflare tunnel, so all visitors look like one. If the tunnel is the only way to this server, set TRUST_PROXY=${TUNNEL}.`)
+  }
   const wrong = { link: [], ai: [] }, tries = { link: { code: '', n: 0 }, ai: { code: '', n: 0 } }
   const current = door => door === 'link' ? hash(store.meta('code') ?? '') : JSON.parse(store.meta('ai-code') ?? '{}').hash ?? ''
   const guess = async (door, q, ok) => {
@@ -348,6 +355,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
 
   return createServer(async (q, r) => {
     try {
+      hint(q)
       const url = new URL(q.url, 'http://x'), key = `${q.method} ${url.pathname.replace(/(.)\/$/, '$1')}`
       if (key === 'GET /health') return json(r, 200, { ok: true })
       if (key === 'GET /') return html(r, 200, pages.home(store.linked() > 0))

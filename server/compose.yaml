@@ -6,6 +6,6 @@ services:
     volumes: ["noop-plus:/data"]
     # environment:
     #   PUBLIC_URL: https://noop.example.com   # only if the address isn't recognised on its own
-    #   TRUST_PROXY: 1                         # when Caddy, Traefik, Nginx or a Cloudflare tunnel stands in front
+    #   TRUST_PROXY: 1                         # behind Caddy, Traefik or Nginx. Behind a Cloudflare tunnel: cloudflare-tunnel
 volumes:
   noop-plus:

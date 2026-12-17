@@ -15,10 +15,6 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - README, its pictures and the film still show the look before the rings
 - The charge warning "before bed" only comes very late on an MG whose battery use isn't known yet
 
-## Server and AI access
-
-- Behind a Cloudflare tunnel and Traefik together, the server sees only the tunnel, so wrong codes of all people count as one person's. Nobody gets in, but a stranger could block typing a code for ten minutes. "Approve" in the app still works. It needs its own setting for a tunnel, and the README says it too simply
-
 ## Ideas for next
 
 - The log: what a thing does to the rest of the day (stress, strain), and a reminder for things you log daily

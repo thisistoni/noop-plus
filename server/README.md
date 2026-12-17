@@ -27,9 +27,19 @@ To reach it from anywhere, put it behind something that adds https: Caddy, Traef
 | Setting | |
 |---|---|
 | `PUBLIC_URL` | The address from outside, like `https://noop.example.com`. Only needed if the app shows a wrong one under AI access. |
-| `TRUST_PROXY` | How many proxies stand in front, so wrong codes are counted for each person and not for the proxy. `1` behind Traefik, Caddy, Nginx or a Cloudflare tunnel (Dokploy and Coolify too), also with Cloudflare in front of the proxy. Leave it out when nothing stands in front: then headers that anyone could fake are never read. |
+| `TRUST_PROXY` | What stands in front of the server, see below |
 | `PORT` | 8080 unless you change it |
 | `DATA` | Where everything is stored, `/data` in the container |
+
+The server limits wrong codes per visitor. Behind a proxy or a tunnel it needs `TRUST_PROXY` to tell visitors apart:
+
+| How people reach the server | `TRUST_PROXY` |
+|---|---|
+| Directly, in your home network or over a VPN | leave it out |
+| Through Caddy, Traefik or Nginx (also on Dokploy and Coolify), with or without Cloudflare's normal proxy before it | `1` |
+| Through a Cloudflare tunnel, with or without Caddy, Traefik or Nginx after it | `cloudflare-tunnel` |
+
+Everything works without it, but then all visitors count as one, and a stranger's wrong codes can make you wait ten minutes too. Use `cloudflare-tunnel` only if the tunnel is the only way in from outside, so with the server's ports closed. Otherwise people could make up an address and get around the limit per visitor. The limit of 50 wrong tries for each code holds either way.
 
 ## Let an AI app read your data
 

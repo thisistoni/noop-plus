@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
-import { fetchJson, peer } from './net.mjs'
+import { fetchJson, isPublic, peer, TUNNEL, trustOk, tunnelUnset } from './net.mjs'
 import { makeServer } from './server.mjs'
 import { openStore } from './store.mjs'
 
@@ -213,12 +213,33 @@ test('client ID documents are only read from public https addresses', async () =
     await assert.rejects(fetchJson(u), /private|https/, u)
 })
 
+test('which addresses are public', () => {
+  for (const a of ['81.2.3.4', '8.8.8.8', '104.18.0.1', '::ffff:8.8.8.8', '2606:4700::1', '2a02:8388::7']) assert.equal(isPublic(a), true, a)
+  for (const a of ['10.0.0.1', '127.0.0.1', '172.18.0.3', '192.168.1.5', '100.64.0.1', '169.254.169.254', '0.0.0.0', '::ffff:10.0.0.1', '::ffff:7f00:1', '::ffff:a00:1', '::', '::1', 'fe80::1', 'fd00::1', '64:ff9b::a00:1', 'nonsense', '', undefined])
+    assert.equal(isPublic(a), false, String(a))
+})
+
 test('which address a request comes from', () => {
   const q = (remote, headers = {}) => ({ socket: { remoteAddress: remote }, headers })
   assert.equal(peer(q('::ffff:172.18.0.3', { 'x-forwarded-for': '6.6.6.6', 'cf-connecting-ip': '7.7.7.7' })), '172.18.0.3', 'headers count only when set up')
   assert.equal(peer(q('172.18.0.3', { 'x-forwarded-for': '6.6.6.6, 81.2.3.4' }), '1'), '81.2.3.4', 'what Traefik added, not what was sent')
   assert.equal(peer(q('172.18.0.3', { 'x-forwarded-for': '162.158.1.1', 'cf-connecting-ip': '81.2.3.4' }), '1'), '81.2.3.4', 'through Cloudflare')
   assert.equal(peer(q('172.18.0.3', { 'x-forwarded-for': '81.9.9.9', 'cf-connecting-ip': '1.1.1.1' }), '1'), '81.9.9.9', 'CF-Connecting-IP from someone who isn’t Cloudflare')
+})
+
+test('which address a request through a Cloudflare tunnel comes from', () => {
+  const q = (remote, headers = {}) => ({ socket: { remoteAddress: remote }, headers })
+  const proxied = q('172.18.0.3', { 'x-forwarded-for': '172.18.0.9', 'cf-connecting-ip': '81.2.3.4' })                // tunnel, Traefik, server
+  const straight = q('::ffff:172.18.0.9', { 'x-forwarded-for': '6.6.6.6, 81.2.3.4', 'cf-connecting-ip': '81.2.3.4' })   // tunnel, server
+  assert.equal(peer(proxied, TUNNEL), '81.2.3.4'); assert.equal(peer(straight, TUNNEL), '81.2.3.4')
+  assert.equal(peer(q('172.18.0.3', { 'x-forwarded-for': '172.18.0.9', 'cf-connecting-ip': '2a02:8388::7' }), TUNNEL), '2a02:8388::7')
+  assert.equal(peer(q('172.18.0.3', { 'x-forwarded-for': '81.9.9.9', 'cf-connecting-ip': '1.1.1.1' }), TUNNEL), '81.9.9.9', 'past the tunnel to the proxy, with a made-up header')
+  assert.equal(peer(q('81.9.9.9', { 'cf-connecting-ip': '1.1.1.1' }), TUNNEL), '81.9.9.9', 'straight to the server, with a made-up header')
+  assert.equal(peer(q('192.168.1.5'), TUNNEL), '192.168.1.5', 'from the home network'); assert.equal(peer(q('172.18.0.3', { 'cf-connecting-ip': 'nonsense' }), TUNNEL), '172.18.0.3')
+  assert.equal(peer(proxied, '1'), '172.18.0.9', 'a number never trusts it from a private address'); assert.equal(peer(proxied), '172.18.0.3')
+  assert.ok(tunnelUnset(proxied) && tunnelUnset(proxied, '1') && !tunnelUnset(proxied, TUNNEL) && !tunnelUnset(q('192.168.1.5')))
+  assert.ok(!tunnelUnset(q('172.18.0.3', { 'x-forwarded-for': '162.158.1.1', 'cf-connecting-ip': '81.2.3.4' }), '1'), 'Cloudflare without a tunnel is fine')
+  assert.ok([undefined, '', '1', '2', TUNNEL].every(trustOk) && !['yes', 'cloudflare', '-1'].some(trustOk))
 })
 
 test('the new MCP version', async () => {
@@ -342,6 +363,16 @@ test('wrong codes: a header can’t dodge the limit, a new code starts afresh, a
   for (let i = 0; i < 50; i++) await call('POST', '/api/link', { base, body: { code: 'WRONG-WRONG' }, headers: { 'x-forwarded-for': `9.9.${i >> 3}.${i}` } })
   assert.notEqual(store.linkCode(), before, 'the code was replaced')
   assert.equal((await call('POST', '/api/link', { base, body: { code: before }, headers: { 'x-forwarded-for': '5.5.5.5' } })).status, 403)
+  s2.closeAllConnections(); s2.close()
+})
+
+test('through a tunnel, a stranger’s wrong codes don’t lock the owner out', async () => {
+  const s2 = makeServer(store, { slow: 0, trustProxy: TUNNEL }); await new Promise(r => s2.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${s2.address().port}`, code = store.linkCode(true)
+  const link = (c, ip) => call('POST', '/api/link', { base, body: { code: c }, headers: { 'x-forwarded-for': '172.18.0.9', 'cf-connecting-ip': ip } }).then(r => r.status)
+  for (let i = 0; i < 10; i++) assert.equal(await link('WRONG-WRONG', '81.9.9.9'), 403)
+  assert.equal(await link(code, '81.9.9.9'), 429, 'the stranger waits')
+  assert.equal(await link(code, '81.2.3.4'), 200, 'the owner doesn’t')
   s2.closeAllConnections(); s2.close()
 })
 
