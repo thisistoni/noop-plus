@@ -297,13 +297,13 @@ final class DayStore: ObservableObject {
     @Published private(set) var awakeNights: Set<String> = []
     /// Need, debt, aim and score for every night, oldest first, then recovery's parts, which use that score.
     private func workOutBook() {
-        let ill = illDays
+        let ill = illDays, wakes = Alarm.shared.wakes()
         let input = days.reversed().map { d -> SleepBook.Day in
             let first = { (n: Night) in n.start < d.night?.start ?? 0 }
             return SleepBook.Day(day: d.key, metric: d.metric, start: d.night?.start, end: d.night?.end,
                                  napBefore: d.naps.filter(first).reduce(0) { $0 + $1.asleepMin },
                                  napAfter: d.naps.filter { !first($0) }.reduce(0) { $0 + $1.asleepMin },
-                                 awake: awakeNights.contains(d.key), woke: ill.contains(d.key) ? .unknown : d.night.map { Alarm.shared.woke(d.key, end: $0.end) } ?? .unknown)
+                                 awake: awakeNights.contains(d.key), woke: ill.contains(d.key) ? .unknown : d.night.map { wakes.woke(d.key, end: $0.end) } ?? .unknown)
         }
         let r = SleepBook.build(input, settings: .init(age: model.profile.age > 0 ? model.profile.age : nil, own: ownNeed))
         var all = days
@@ -326,11 +326,17 @@ final class DayStore: ObservableObject {
     /// with other ones: all of them once, then only what changed.
     private var lastHeal = Date.distantPast
     private func keep(_ r: SleepBook.Result) {
-        var s = SleepBook.Saved(tonight: r.tonight.need.minutes)
-        for e in r.entries where e.score != nil { s.need[e.day] = e.need.minutes; if let g = e.regularity { s.regularity[e.day] = g } }
+        // Built whole, so its days are put in order once.
+        var need: [String: Double] = [:], regularity: [String: Double] = [:]
+        for e in r.entries where e.score != nil { need[e.day] = e.need.minutes; if let g = e.regularity { regularity[e.day] = g } }
+        let s = SleepBook.Saved(need: need, regularity: regularity, tonight: r.tonight.need.minutes)
         if s != SleepBook.Saved.load() { s.save() }
-        guard model.repo.loaded, !model.intelligence.computing, Date().timeIntervalSince(lastHeal) > 600 else { return }
-        let first = !UserDefaults.standard.bool(forKey: "sleep.book.rescored"), used = SleepBook.Saved.loadUsed()
+        // Never in the background, where iOS can end it and it would start again each time; not while an earlier pass
+        // is owed, nor before the engine's full-history repair, which does this job as well (one pass, not two).
+        guard model.repo.loaded, !model.intelligence.computing, Date().timeIntervalSince(lastHeal) > 600,
+              !RescoreBackgroundScheduler.isBackgrounded, !RescoreBackgroundScheduler.isRescoreOwed,
+              !IntelligenceEngine.historyRepairPending else { return }
+        let first = !UserDefaults.standard.bool(forKey: SleepBook.Saved.rescoredKey), used = SleepBook.Saved.loadUsed()
         let stale = first ? days.last { $0.sleepMin != nil } : days.last { d in
             guard let u = used[d.key], u.count == 2 else { return false }
             let now = s.used(d.key)
@@ -339,8 +345,10 @@ final class DayStore: ObservableObject {
         guard let o = stale?.offset else { return }
         lastHeal = Date()
         Task {
+            // Checked again here: the app can have left the screen since. A pass cut short is not marked done.
+            guard !RescoreBackgroundScheduler.isBackgrounded else { lastHeal = .distantPast; return }
             await model.intelligence.analyzeRecent(maxDays: o + 2, triggerLabel: "sleep need", preserveUnscoredHistory: true) {
-                if first { UserDefaults.standard.set(true, forKey: "sleep.book.rescored") }
+                if first { UserDefaults.standard.set(true, forKey: SleepBook.Saved.rescoredKey) }
             }
         }
     }

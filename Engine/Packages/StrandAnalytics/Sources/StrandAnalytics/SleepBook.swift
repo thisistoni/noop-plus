@@ -66,6 +66,21 @@ public enum SleepBook {
 
     public enum Wake: Equatable, Sendable { case own, alarm, unknown }
 
+    /// The mornings the alarm could have woken someone, read once for a whole history.
+    /// - first: by wake day, the first moment the alarm could go off. - since: the first day this was kept.
+    /// - used: whether the alarm was ever used before that.
+    public struct Mornings: Sendable {
+        public let first: [String: Int], since: String?, used: Bool
+        public init(first: [String: Int], since: String?, used: Bool) { self.first = first; self.since = since; self.used = used }
+        /// Whether a night that ended at `end` on `day` ended without the alarm: none was set, or they were up 20
+        /// minutes before it. Before this was kept, only someone who never used the alarm is known to have woken alone.
+        public func woke(_ day: String, end: Int) -> Wake {
+            if let a = first[day] { return end <= a - Int(SleepBook.wokeBeforeAlarmMin * 60) ? .own : .alarm }
+            if let since, day >= since { return .own }
+            return used ? .unknown : .own
+        }
+    }
+
     /// One calendar day: the main night that ended on it, and other sleep that day.
     public struct Day: @unchecked Sendable {
         public var day: String
@@ -298,6 +313,8 @@ public enum SleepBook {
         }
         public static func == (a: Saved, b: Saved) -> Bool { a.need == b.need && a.regularity == b.regularity && a.tonight == b.tonight }
         public static let key = "sleep.book.v1", usedKey = "sleep.book.used.v1"
+        /// Set once every stored night has been scored with a saved need, or by a full pass that noted what it used.
+        public static let rescoredKey = "sleep.book.rescored"
 
         /// The need for a day the app hasn't seen yet: after the newest day it knows, tonight's; else the newest
         /// one before it; else 8 h.
@@ -315,12 +332,22 @@ public enum SleepBook {
         public func used(_ day: String) -> [Double] { [need(on: day), regularity[day] ?? -1] }
 
         public static func load(_ d: UserDefaults = .standard) -> Saved? {
-            d.data(forKey: key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+            decoded(d, key) { try? JSONDecoder().decode(Saved.self, from: $0) }
         }
         public func save(_ d: UserDefaults = .standard) { if let x = try? JSONEncoder().encode(self) { d.set(x, forKey: Self.key) } }
         public static func loadUsed(_ d: UserDefaults = .standard) -> [String: [Double]] {
-            d.data(forKey: usedKey).flatMap { try? JSONDecoder().decode([String: [Double]].self, from: $0) } ?? [:]
+            decoded(d, usedKey) { try? JSONDecoder().decode([String: [Double]].self, from: $0) } ?? [:]
         }
+        /// The app reads these on every refresh: decoded again only when the stored bytes changed.
+        private static func decoded<T>(_ d: UserDefaults, _ key: String, _ decode: (Data) -> T?) -> T? {
+            guard let data = d.data(forKey: key) else { return nil }
+            lock.lock(); defer { lock.unlock() }
+            if let c = decodedCache[key], c.data == data { return c.value as? T }
+            let v = decode(data)
+            decodedCache[key] = (data, v as Any)
+            return v
+        }
+        nonisolated(unsafe) private static var decodedCache: [String: (data: Data, value: Any)] = [:]
         public static func noteUsed(_ u: [String: [Double]], _ d: UserDefaults = .standard) {
             guard !u.isEmpty else { return }
             let all = loadUsed(d).merging(u) { _, b in b }

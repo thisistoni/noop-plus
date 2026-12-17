@@ -30,9 +30,9 @@ struct ServerView: View {
         .onAppear { server.watching = true; server.knock = nil }
         .onDisappear { server.watching = false }
         .onChange(of: phase) { _, p in if p == .active { Task { await server.refresh(); await server.checkAsks() } } }
-        // While the page is open, a sign-in shows up within a few seconds.
-        .task(id: server.remote?.mcp.on == true && server.remote?.asksSent == true) {
-            while server.remote?.mcp.on == true, server.remote?.asksSent == true, !Task.isCancelled {
+        // While the page is open and on screen, a sign-in shows up within a few seconds. Not in the background.
+        .task(id: phase == .active && server.remote?.mcp.on == true && server.remote?.asksSent == true) {
+            while phase == .active, server.remote?.mcp.on == true, server.remote?.asksSent == true, !Task.isCancelled {
                 await server.checkAsks()
                 try? await Task.sleep(for: .seconds(3))
             }

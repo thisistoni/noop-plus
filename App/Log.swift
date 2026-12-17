@@ -165,7 +165,8 @@ struct LogView: View {
 struct LogCard: Identifiable {
     struct Line { let name: String, short: String, text: String, sure: Bool, good: Bool? }
     let tag: String, count: Int, last: Date
-    var lines: [Line] = []
+    var lines: [Line] = []        // only the measures with a clear effect
+    var quiet: String?            // the others, folded into one line
     var missing = 0               // days with it still needed before the morning after says anything
     var id: String { tag }
 
@@ -238,6 +239,20 @@ struct LogCard: Identifiable {
                 c.lines.append(.init(name: r.outcome, short: shown ? "\(d > 0 ? "+" : "−")\(abs(d))" : "–", text: text, sure: shown, good: shown ? (d > 0) == up : nil))
             }
             c.lines.sort { a, b in a.name == "Heart rate" ? true : b.name == "Heart rate" ? false : outcomes.firstIndex { $0.0 == a.name }! < outcomes.firstIndex { $0.0 == b.name }! }
+            // A row for each clear effect; the rest named in one quiet line, with how much it rests on.
+            let unclear = c.lines.filter { !$0.sure }.map(\.name)
+            c.lines.removeAll { !$0.sure }
+            if !unclear.isEmpty {
+                let mine = results.filter { $0.tag == c.tag && !$0.shown }
+                let hr = mine.first { $0.outcome == "Heart rate" }, am = mine.filter { $0.outcome != "Heart rate" }
+                func span(_ v: [Int]) -> String { let a = v.min() ?? 0, b = v.max() ?? 0; return a == b ? "\(a)" : "\(a) to \(b)" }
+                var over: [String] = []
+                if let hr { over.append("\(hr.nWith) times") }
+                if !am.isEmpty { over.append("\(span(am.map(\.nWith))) mornings against \(span(am.map(\.nWithout)))") }
+                let names = unclear.map { $0 == "Heart rate" ? "heart rate in the hour after" : $0.lowercased() }
+                let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " or " + names.last!
+                c.quiet = "No clear effect yet on \(list), over \(over.joined(separator: " and "))."
+            }
             out.append(c)
         }
         let order = Tags.shared.list
@@ -258,6 +273,9 @@ private struct LogCardView: View {
                 Row(title: l.name, sub: l.text, first: i == 0) {
                     Text(l.short).foregroundStyle(!l.sure ? C.grey : l.good == false ? C.runDownText : .white).fixedSize()
                 }
+            }
+            if let q = c.quiet {
+                Text(q).font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, c.lines.isEmpty ? 10 : 12)
             }
             if c.missing > 0 {
                 Text("Log it on \(c.missing) more \(c.missing == 1 ? "day" : "days") to see what it does to your sleep and recovery. Days you don’t log it count as days without it.")

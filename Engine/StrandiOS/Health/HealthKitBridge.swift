@@ -608,7 +608,9 @@ final class HealthKitBridge: ObservableObject {
         }
 
         // Sleep minutes per day (asleep stages summed; attributed to wake day).
-        await collectSleep(start: start, end: end) { day, asleepMin, deepMin, remMin, coreMin in
+        // Noop+: read from 18:00 the evening before, so the first day's night is whole, and keep no night before it.
+        await collectSleep(start: AppleSleepNights.readStart(day: start, calendar: cal), end: end,
+                           firstDay: HealthKitBridge.dayString(start)) { day, asleepMin, deepMin, remMin, coreMin in
             var a = agg(day)
             a.asleepMin = asleepMin; a.deepMin = deepMin; a.remMin = remMin; a.coreMin = coreMin
             byDay[day] = a
@@ -1547,7 +1549,7 @@ final class HealthKitBridge: ObservableObject {
         }
     }
 
-    private func collectSleep(start: Date, end: Date,
+    private func collectSleep(start: Date, end: Date, firstDay: String,
                               sink: @escaping (String, Double?, Double?, Double?, Double?) -> Void) async {
         guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return }
         let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -1571,7 +1573,7 @@ final class HealthKitBridge: ObservableObject {
                                                          end: Int(s.endDate.timeIntervalSince1970), stage: stage,
                                                          source: s.sourceRevision.source.bundleIdentifier))
                 }
-                let nights = AppleSleepNights.nights(parts) { HealthKitBridge.dayString(Date(timeIntervalSince1970: TimeInterval($0))) }
+                let nights = AppleSleepNights.nights(parts, dayOf: { HealthKitBridge.dayString(Date(timeIntervalSince1970: TimeInterval($0))) }, from: firstDay)
                 for (day, n) in nights {
                     sink(day, n.asleepMin, n.deepMin > 0 ? n.deepMin : nil, n.remMin > 0 ? n.remMin : nil, n.coreMin > 0 ? n.coreMin : nil)
                 }

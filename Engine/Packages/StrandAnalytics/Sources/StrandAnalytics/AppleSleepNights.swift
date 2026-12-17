@@ -32,6 +32,20 @@ public enum AppleSleepNights {
     /// Local hour a night starts from: sleep that ends after it counts for the next day.
     public static let eveningHour = 18
 
+    /// Where a read must begin for the night of `day` to be whole: 18:00 the evening before. A read from midnight
+    /// misses what was slept before it, and the stored night would be replaced by the shorter one.
+    public static func readStart(day: Date, calendar: Calendar = .current) -> Date {
+        let evening = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: day)) ?? day
+        return calendar.date(bySettingHour: eveningHour, minute: 0, second: 0, of: evening) ?? evening
+    }
+
+    /// The nights of `firstDay` and after, from samples read from `readStart(day:)` of that day: each of them is
+    /// whole. A sample that ends after 18:00 on the evening before belongs to `firstDay` already, so nothing earlier
+    /// is kept, also not a day before the first one someone wants read.
+    public static func nights(_ samples: [Sample], dayOf: (Int) -> String, from firstDay: String) -> [String: Night] {
+        nights(samples, dayOf: dayOf).filter { $0.key >= firstDay }
+    }
+
     /// Nights keyed `yyyy-MM-dd` by wake day. `dayOf` gives the local day key of a unix time.
     public static func nights(_ samples: [Sample], dayOf: (Int) -> String) -> [String: Night] {
         var bySource: [String: [String: Night]] = [:]

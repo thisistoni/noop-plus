@@ -64,3 +64,7 @@ Changed here:
 - `StrandAnalytics/LogEffects`: log effects against matched days (weekday or weekend, strain the day before), Welch test otherwise, Benjamini-Hochberg across all tests, shown only when clear and big enough.
 - `SleepBook.debt`: capped at one night's need (`ceiling(need:)`), after Van Dongen 2003.
 - `AppleDemoSeeder`: efficiency is asleep / (asleep + awake), and the time in bed includes the awake minutes (demo data only).
+- `AlarmSendGate.Tries`: at most 3 writes per alarm slot and link for the same wanted time, so a strap that answers a write with another time isn't written to all night; another time or a new link starts again. `AlarmSendGate.syncWait`, `BLEManager.requestSync`: a sync waits for alarm messages to settle 30 s in all at most.
+- `IntelligenceEngine` history repair: when it completes it also marks the app's one-time sleep-need pass done (`SleepBook.Saved.rescoredKey`), since it noted what it used for every night; `historyRepairPending`.
+- `AppleSleepNights.readStart`, `nights(_:dayOf:from:)`, `HealthKitBridge.collectSleep`: Apple Health sleep is read from 18:00 the evening before the first day, so the first night of a read is whole and no longer replaces the stored one with a shorter one; no night before the first day is kept.
+- `SleepBook.Saved.load`, `loadUsed`: decoded again only when the stored bytes changed. `SleepBook.Mornings`: which mornings the alarm could have woken someone, read once for the whole history.

@@ -919,6 +919,8 @@ public final class BLEManager: NSObject, ObservableObject {
     /// up in the offload.
     private var lastAlarmCommandAt: Date?
     static let alarmSettleSeconds: TimeInterval = 4
+    /// Noop: since when a sync has been waiting for alarm messages to settle (see `AlarmSendGate.syncWait`).
+    private var syncHeldSince: Date?
     /// #613: set for one restored session when CoreBluetooth hands back an ALREADY-connected peripheral
     /// via `willRestoreState`. The inherited notify subscriptions come back reported-active but no longer
     /// deliver, and the subscribe loops skip anything already `isNotifying` — so nothing re-arms and no live
@@ -5093,7 +5095,7 @@ public final class BLEManager: NSObject, ObservableObject {
     /// (persisted) and starts the offload.
     func requestSync(_ trigger: BackfillTrigger) {
         guard BLEManager.shouldRunPeriodicBackfill(
-            connected: state.connected, bonded: state.bonded, backfilling: backfilling) else { return }
+            connected: state.connected, bonded: state.bonded, backfilling: backfilling) else { syncHeldSince = nil; return }
         let now = Date().timeIntervalSince1970
         let last = UserDefaults.standard.object(forKey: BLEManager.backfillLastAtKey) as? Double
         // #160: a future-dated-clock strap's recurring automatic offloads (#928/#1012) are near-useless
@@ -5108,14 +5110,19 @@ public final class BLEManager: NSObject, ObservableObject {
                                        emptyStreak: max(emptySyncTracker.consecutiveEmptySyncs, consecutiveEmptyOffloads),
                                        clockUntrusted: clockUntrusted) else {
             log("Backfill: \(trigger) skipped (rate-limited; last \(last.map { Int(now - $0) } ?? -1)s ago)")
+            syncHeldSince = nil
             return
         }
-        // Noop: right after an alarm message, wait until its answer is in. Checked again when the wait is over.
-        if let at = lastAlarmCommandAt, case let wait = Self.alarmSettleSeconds - Date().timeIntervalSince(at), wait > 0 {
+        // Noop: right after an alarm message, wait until its answer is in. Checked again when the wait is over; 30 s in
+        // all at most, so a run of alarm messages can't keep the sync from ever starting.
+        if let wait = AlarmSendGate.syncWait(now: Date(), lastAlarm: lastAlarmCommandAt, settle: Self.alarmSettleSeconds, heldSince: syncHeldSince) {
+            if syncHeldSince == nil { syncHeldSince = Date() }
             log("Backfill: \(trigger) waits \(String(format: "%.1f", wait))s for an alarm message to settle")
             DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.05) { [weak self] in self?.requestSync(trigger) }
             return
         }
+        if let held = syncHeldSince, Date().timeIntervalSince(held) >= AlarmSendGate.syncHoldLongest { NightLog.note("sync stops waiting for alarm messages") }
+        syncHeldSince = nil
         if beginBackfill() {
             UserDefaults.standard.set(now, forKey: BLEManager.backfillLastAtKey)
             NightLog.note("sync start (\(trigger))")
@@ -6548,6 +6555,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         cmdNotifyConfirmedActive = false   // #34: a fresh connection needs its own notify-confirm + settle
         connectSettledSignaled = false
         syncKicks.removeAll()              // Noop: a kick still waiting belongs to the link that just went
+        syncHeldSince = nil
         if backfilling { NightLog.note("sync end (link lost), \(backfiller?.sessionRowsPersisted ?? 0) rows, \(state.syncChunksThisSession) chunks") }
         NightLog.note("disconnect\(error.map { " (\(($0 as NSError).code))" } ?? "")")
         restoreNeedsResubscribe = false    // #613: a real reconnect isn't a restore — never force-toggle here

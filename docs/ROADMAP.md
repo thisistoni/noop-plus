@@ -4,46 +4,20 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 ## Numbers you can trust
 
-Found on 17 Dec by reading every formula and running the engine on real nights. In this order.
-
-- Alarm and sync: the alarm is sent to the strap again right when the history sync starts. Probably the reason for empty syncs at night. Send it after the sync, then compare a night's log
-- A hole in the data counts as sleep, in whatever stage came before it. It should stay a hole, and the night should say so
-- One sleep need everywhere. Now the page, the bedtime and the debt each measure against their own, and the score on screen isn't the one that's stored
-- A sleep need that learns: from nights without an alarm and how your body answers, between 7:00 and 9:30 h, moving slowly. Someone who sleeps 7 h and is fine is told 9:13 h for ever, because the debt can't clear
-- Recovery: past days are scored again with later nights in their normal. Freeze them. Let a lasting change in HRV become the new normal, and count breathing and skin temperature as unusual in both directions, without the warm half of a cycle
-- Breathing rate: it only takes values like 16.0 and 17.1, because breaths are measured in quarter seconds. Finding the peak between two samples makes it smooth
-- Sleep stages: deep and REM come out too high, because each night is split by its own percentages. Compare with the person's own normal instead, and call them an estimate
-- "Regular hours" in the sleep score, from real bed and wake times
-- Fitness age uses the lowest heart rate in sleep, so it comes out too young
-- Strain target from what you're used to, not the same band for everyone
-- The log: fewer false effects (many things are tested at once), and entries that matter. "Ill" pauses the training advice, "night shift" moves the expected sleep
-- Say why a night was good or bad in one line, and whether a reading is good for you
-- Check against a second device: a week or two of nights with an Apple Watch, and a chest strap for HRV
+- Sleep stages: deep and REM come out too high, because each night is split by its own percentages. Compare with the person's own normal instead, and call them an estimate. First a few nights with an Apple Watch next to the strap, to know how far off they are
+- Check HRV against a chest strap
+- A smart alarm hides who wakes up on their own: every night with one counts as ended by the alarm unless you were up before its three hours began, so the sleep need hardly learns. If the strap held no early time that night, it can count
+- The guessed values to check with real nights: the pulse awake when nothing better is known, and getting up at 15:00 after a night shift
 - Take from the original Noop's open changes: sleep after an evening on the charger, battery after a restart, fewer stops by iOS during a sync
 
-## The next look
+## The look
 
-- Today's three scores as circles (three versions to choose from)
-- Body: a colour and a form for each reading, the usual range in words, one sign for "outside your usual"
-- What happened when: sleep, workouts and logged things as icons over the stress chart, and against a usual weekday
-- A sleep widget in the look of the Sleep page, small, medium and lock screen
-- Cycle: the phase by name, expected days as hollow dots, past cycles as rows of dots, the end of a period
-- Own icons for sports, also in the workout rows. Names of readings stay in words
-- Sleep: the usual range on each stage, usual bed and wake times on the week, times you woke up
-- Workouts against your usual for that sport, and the heart rate range on each zone
-- Four dots that fill while recovery learns, and a strap battery that turns red with "charge before bed"
-- First pages: the texts overlap for a moment when a page changes, no help when no strap is found, and "Oura, Fitbit or Garmin" looks like a button
-- Stress: "A calm day" over a medium right now. The headline and the numbers must agree
+- README, its pictures and the film still show the look before the rings
+- The charge warning "before bed" only comes very late on an MG whose battery use isn't known yet
 
 ## Server and AI access
 
-- Notes and logs for the tools, so "what does coffee do to my sleep" can be answered
-- Heart rate during a workout, minute by minute
-- A tool that compares two periods, and one for the effect of a habit on any reading
-- Time zone and age of the data in every answer
-- Wrong codes: a stranger can lock the owner out, and the address it counts by can be made up
-- Sign-in: the newer way for apps to introduce themselves, Cursor's address, and "Approve" in the app instead of a code to type
-- Tell connected apps apart, and replace the old entry when one connects again
+- The test server still runs the version before: the new tools and "Approve" in the app work once it's updated. Behind a proxy it needs `TRUST_PROXY=1`
 
 ## Ideas for next
 
@@ -55,6 +29,25 @@ Found on 17 Dec by reading every formula and running the engine on real nights. 
 - Your server: tell another service when a new day is ready (signed webhooks), and separate MCP tools for summaries and raw readings. Seen at [Open Wearables](https://openwearables.io)
 
 ## Built, but not yet proven on a real strap and iPhone
+
+New on 17 Dec:
+
+- [ ] Alarm messages wait for the sync, and syncs at night bring data. Settings, hold down Version, "Share the night log": each sync start should end with more than 0 rows
+- [ ] A strap that refuses an alarm time: three tries, then the Alarm page says so
+- [ ] The scores of all past days worked out again once after the update, with the app open
+- [ ] The sleep need that learns, and a debt that clears
+- [ ] Holes in the data left out of the night
+- [ ] Breathing rate in fine steps, recovery that no longer changes afterwards
+- [ ] The rings and Body moving smoothly on a real iPhone
+- [ ] The sleep widget, small, medium and on the lock screen
+- [ ] What happened when, above the stress and heart rate charts
+- [ ] The cycle page with an ended period and expected days
+- [ ] Fitness age from the pulse awake, and the strain target from your own days
+- [ ] "Ill" and "Night shift" in the log: no strain target, another bedtime
+- [ ] Approve or refuse an AI app's sign-in in Noop+
+- [ ] Nights of an Apple Watch next to the strap's, whole from the evening on
+
+From before:
 
 - [ ] Alarm: "Buzz in 15 seconds"
 - [ ] Alarm: a fixed one with the iPhone locked, and the iPhone ringing three minutes later

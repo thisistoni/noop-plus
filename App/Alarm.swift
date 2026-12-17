@@ -37,6 +37,10 @@ import WhoopProtocol
     /// After a connect the strap is asked what it holds before anything is written: it can have lost it to another
     /// app, a reset or new firmware, and a rewrite of what it already has isn't worth a message.
     private var checked = true, asked: Date?, heard = Set<UInt8>()
+    /// Writes per slot on this link, so a strap that answers with another time isn't written to all night.
+    private var tries = AlarmSendGate.Tries()
+    /// The slots the strap doesn’t take their time for, on this link.
+    @Published private(set) var refusedNoted = Set<UInt8>()
     /// Since when messages wait for a sync to end, on this link. A new link starts its own wait.
     private var waitingSince: Date?, retryAt: Date?, retryJob: Task<Void, Never>?
 
@@ -116,6 +120,8 @@ import WhoopProtocol
 
     /// The first moment the alarm could wake someone, by the day of that morning. Mornings still ahead follow the
     /// plan; once the moment has passed it stays. The sleep need learns only from mornings it didn't.
+    /// A smart alarm can buzz up to `window` before the latest time, and when exactly is only known if this app
+    /// hears the strap (`began`), so until then its first moment is the start of that window.
     private var mornings: [String: Int] {
         get { (d.dictionary(forKey: "alarm.mornings") as? [String: Int]) ?? [:] }
         set { d.set(newValue, forKey: "alarm.mornings") }
@@ -123,16 +129,17 @@ import WhoopProtocol
     private func noteMorning(_ now: Date) {
         let t = Int(now.timeIntervalSince1970), old = mornings
         var m = old.filter { $0.value <= t && $0.value > t - 400 * 86_400 }
-        if let n = next, n > now { m[Repository.localDayKey(n)] = Int(n.timeIntervalSince1970) }
+        if let n = next, n > now {
+            let key = Repository.localDayKey(n), first = Int(n.timeIntervalSince1970) - (plan.smart ? Int(Self.window) : 0)
+            // A buzz heard inside the window is when it really went off, and stays.
+            if let heard = m[key], heard <= t, heard > first {} else { m[key] = first }
+        }
         if m != old { mornings = m }
         if d.string(forKey: "alarm.mornings.since") == nil { d.set(Repository.localDayKey(now), forKey: "alarm.mornings.since") }
     }
-    /// Whether a night that ended at `end` on `day` ended without the alarm: none was set, or they were up 20
-    /// minutes before it. Before this was kept, only someone who never used the alarm is known to have woken alone.
-    func woke(_ day: String, end: Int) -> SleepBook.Wake {
-        if let a = mornings[day] { return end <= a - Int(SleepBook.wokeBeforeAlarmMin * 60) ? .own : .alarm }
-        if let since = d.string(forKey: "alarm.mornings.since"), day >= since { return .own }
-        return d.bool(forKey: "alarm.used") ? .unknown : .own
+    /// What's needed to tell for each night whether it ended without the alarm, read once (`SleepBook.Mornings.woke`).
+    func wakes() -> SleepBook.Mornings {
+        .init(first: mornings, since: d.string(forKey: "alarm.mornings.since"), used: d.bool(forKey: "alarm.used"))
     }
 
     // MARK: The strap
@@ -141,11 +148,11 @@ import WhoopProtocol
     private func linked() {
         let id = model.ble.connectedPeripheralUUID
         if id != strap || model.live.isFour { stored = [:] }
-        strap = id; checked = model.live.isFour; asked = nil; heard = []; waitingSince = nil
+        strap = id; checked = model.live.isFour; asked = nil; heard = []; waitingSince = nil; tries = .init(); refusedNoted = []
         later(2)
     }
     private func answered(_ id: UInt8, _ at: Int) {
-        stored[id] = at; heard.insert(id)
+        stored[id] = at; heard.insert(id); tries.answered(id, at)
         if asked != nil, heard.isSuperset(of: [1, 2]) { asked = nil }
         // Not for the test's slot, nor a 4.0, which "answers" its own writes: that would undo "Buzz in 15 seconds".
         if id <= 2, !model.live.isFour { later(1) }
@@ -165,7 +172,13 @@ import WhoopProtocol
         }
         let untouched = !plan.on && !d.bool(forKey: "alarm.used")
         let verify = !checked && !untouched
-        let change = AlarmSendGate.changes(want: want, known: verify ? [:] : stored, now: t, untouched: untouched)
+        let wished = AlarmSendGate.changes(want: want, known: verify ? [:] : stored, now: t, untouched: untouched)
+        let (change, refused) = verify ? (wished, []) : tries.allowed(wished)
+        for id in refused where !refusedNoted.contains(id) {
+            refusedNoted.insert(id)
+            NightLog.note("alarm slot \(id): the strap keeps answering \(NightLog.clock(stored[id] ?? 0)) to \(NightLog.clock(wished[id] ?? 0)), no more writes on this link")
+        }
+        if !refusedNoted.isSubset(of: refused) { refusedNoted.formIntersection(refused) }
         guard verify || !change.isEmpty else { checked = true; waitingSince = nil; return }
         // Out of reach the next link brings it, and answers still on their way are worth waiting for.
         guard model.ble.alarmReachable, asked == nil else { return }
@@ -185,7 +198,9 @@ import WhoopProtocol
         }
         checked = true
         for (id, at) in change.sorted(by: { $0.key < $1.key }) {
-            if model.ble.storeAlarm(id, at: at == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(at))), at > 0 { d.set(true, forKey: "alarm.used") }
+            guard model.ble.storeAlarm(id, at: at == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(at))) else { continue }
+            tries.sent(id, at)
+            if at > 0 { d.set(true, forKey: "alarm.used") }
         }
     }
     /// The heart rate's `check` comes by every few seconds at night, the task is for when it doesn't.
@@ -195,6 +210,9 @@ import WhoopProtocol
     }
     /// The strap has said it holds the next latest time.
     var onStrap: Bool { next.map { n in [1, 2].contains { stored[$0] == Int(n.timeIntervalSince1970) } } ?? false }
+
+    /// The strap keeps answering the latest time with another one.
+    var strapRefuses: Bool { !onStrap && refusedNoted.contains(model.live.isFour ? 1 : 2) }
 
     private func strapFired() {
         strapRang = Date(); NightLog.note("alarm: the strap says it buzzed")
@@ -350,6 +368,9 @@ struct AlarmView: View {
         guard a.plan.on else { return "Turn it on to be woken by your strap." }
         guard let n = a.next else { return "Choose at least one day." }
         let when = day(n).prefix(1).uppercased() + day(n).dropFirst()
+        if a.strapRefuses, live.connected {
+            return "\(when). Your strap doesn’t take this time. " + (a.plan.phone && !a.refused ? "Your iPhone rings at \(Fmt.string(n.addingTimeInterval(Alarm.phoneDelay), "HH:mm"))." : "Let your iPhone ring too, below.")
+        }
         if !a.onStrap { return "\(when). \(live.connected ? "Sending it to your strap." : "Your strap gets it once it’s in reach.")" }
         if let e = a.early { return "\(when), probably at about \(Fmt.string(e, "HH:mm"))." }
         return "\(when). It’s on your strap."

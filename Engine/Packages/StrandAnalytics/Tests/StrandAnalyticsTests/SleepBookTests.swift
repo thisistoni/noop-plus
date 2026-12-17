@@ -177,4 +177,48 @@ final class SleepBookTests: XCTestCase {
         XCTAssertEqual(SleepBook.usualWake([420, 425, 410, 430, 600])?.minutes, 425)
         XCTAssertNil(SleepBook.usualWake([420, 425]))
     }
+
+    // MARK: Read once, build once: the same answers
+
+    func testASavedBookBuiltWholeAnswersLikeOneBuiltDayByDay() {
+        var oneByOne = SleepBook.Saved(tonight: 470), need: [String: Double] = [:], reg: [String: Double] = [:]
+        for i in stride(from: 0, to: 120, by: 3) {
+            let v = 420 + wobble[i % 10]; oneByOne.need[key(i)] = v; need[key(i)] = v
+            if i % 2 == 0 { oneByOne.regularity[key(i)] = 0.8; reg[key(i)] = 0.8 }
+        }
+        let whole = SleepBook.Saved(need: need, regularity: reg, tonight: 470)
+        XCTAssertEqual(whole, oneByOne)
+        for i in 0..<125 { XCTAssertEqual(whole.used(key(i)), oneByOne.used(key(i))) }
+        XCTAssertEqual(whole.need(on: "2025-12-31"), oneByOne.need(on: "2025-12-31"))
+        XCTAssertEqual(whole.need(on: "2027-01-01"), 470)
+    }
+
+    func testSavedValuesReadAgainFollowWhatIsStored() {
+        let d = UserDefaults(suiteName: "SleepBookTests.saved")!
+        d.removePersistentDomain(forName: "SleepBookTests.saved")
+        XCTAssertNil(SleepBook.Saved.load(d))
+        XCTAssertEqual(SleepBook.Saved.loadUsed(d), [:])
+        let a = SleepBook.Saved(need: [key(1): 450], tonight: 460)
+        a.save(d)
+        XCTAssertEqual(SleepBook.Saved.load(d), a)
+        XCTAssertEqual(SleepBook.Saved.load(d), a)                       // the second read from the kept copy
+        let b = SleepBook.Saved(need: [key(1): 455], tonight: 460)
+        b.save(d)
+        XCTAssertEqual(SleepBook.Saved.load(d), b)                       // changed bytes, read again
+        SleepBook.Saved.noteUsed([key(1): [450, -1]], d)
+        XCTAssertEqual(SleepBook.Saved.loadUsed(d), [key(1): [450, -1]])
+        SleepBook.Saved.noteUsed([key(2): [455, 0.7]], d)
+        XCTAssertEqual(SleepBook.Saved.loadUsed(d), [key(1): [450, -1], key(2): [455, 0.7]])
+        d.removePersistentDomain(forName: "SleepBookTests.saved")
+    }
+
+    func testMorningsReadOnceJudgeLikeBefore() {
+        let t = base + 10 * 86_400
+        let m = SleepBook.Mornings(first: [key(10): t + 420 * 60], since: key(5), used: true)
+        XCTAssertEqual(m.woke(key(10), end: t + 400 * 60), .own)          // up 20 minutes before it
+        XCTAssertEqual(m.woke(key(10), end: t + 401 * 60), .alarm)
+        XCTAssertEqual(m.woke(key(8), end: t), .own)                      // kept since, no alarm that morning
+        XCTAssertEqual(m.woke(key(2), end: t), .unknown)                  // before it was kept, and the alarm was in use
+        XCTAssertEqual(SleepBook.Mornings(first: [:], since: nil, used: false).woke(key(2), end: t), .own)
+    }
 }

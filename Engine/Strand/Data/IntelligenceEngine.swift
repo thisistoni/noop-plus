@@ -681,6 +681,11 @@ final class IntelligenceEngine: ObservableObject {
     static func historyRepairIsPending(effortDone: Bool, sleepWearDone: Bool) -> Bool {
         !effortDone || !sleepWearDone
     }
+    /// Noop+: the full-history repair hasn't completed yet.
+    static var historyRepairPending: Bool {
+        historyRepairIsPending(effortDone: UserDefaults.standard.bool(forKey: effortRescoreFlagKey),
+                               sleepWearDone: UserDefaults.standard.bool(forKey: sleepWearRescoreFlagKey))
+    }
 
     func runSleepWearRescoreIfNeeded(historyDays: Int = 4000) async {
         await runHistoryRepairIfNeeded(historyDays: historyDays)
@@ -699,6 +704,9 @@ final class IntelligenceEngine: ObservableObject {
                             preserveUnscoredHistory: true) {
             UserDefaults.standard.set(true, forKey: Self.effortRescoreFlagKey)
             UserDefaults.standard.set(true, forKey: Self.sleepWearRescoreFlagKey)
+            // Noop+: this pass noted the need and regular hours it used for every night it scored, so the app's
+            // own full sleep-need pass isn't needed after it; nights whose need differs are found one by one.
+            UserDefaults.standard.set(true, forKey: SleepBook.Saved.rescoredKey)
         }
     }
 
