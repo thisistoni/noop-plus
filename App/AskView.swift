@@ -106,7 +106,8 @@ struct AskView: View {
     @EnvironmentObject private var model: AppModel
     @State private var text = ""
     @State private var tall: CGFloat = 600
-    @State private var open = false          // the round Ask button grows into the text field
+    @State private var open = false          // the page itself
+    @State private var ready = false         // the text field, which waits until the tab bar with its Ask button is gone
     @FocusState private var typing: Bool
     @ObservedObject private var door = Door.shared
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -141,6 +142,11 @@ struct AskView: View {
             Color.clear.frame(width: 18).contentShape(Rectangle()).padding(.top, 60).padding(.bottom, 110).gesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.width > 60 { leave() } }).accessibilityHidden(true)
         }
         .onChange(of: active, initial: true) { withAnimation(calm ? nil : active ? .spring(duration: 0.5, bounce: 0.16).delay(0.04) : nil) { open = active } }
+        .task(id: active) {
+            guard active else { ready = false; return }
+            try? await Task.sleep(for: .milliseconds(340))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.22)) { ready = true } }
+        }
         .onChange(of: door.question, initial: true) { asked() }.onChange(of: ai.ready) { asked() }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: Debug.film)) { if $0.object as? Int == -1 { leave() } }
@@ -172,10 +178,10 @@ struct AskView: View {
         Button { Haptic.tick(); typing = false; go() } label: { Image(systemName: n).font(.system(size: 18, weight: .medium)).frame(width: 40, height: 44) }
             .buttonStyle(Press()).foregroundStyle(on ? .white : C.pill).disabled(!on).accessibilityLabel(l)
     }
-    /// The field folds back into the round button, then the tab bar returns.
+    /// The field goes first, then the tab bar returns. They are never there together.
     private func leave() {
         Haptic.tick(); typing = false
-        withAnimation(calm ? nil : .spring(duration: 0.28, bounce: 0)) { open = false }
+        withAnimation(calm ? nil : .easeOut(duration: 0.15)) { open = false; ready = false }
         Task { try? await Task.sleep(for: .milliseconds(calm ? 0 : 170)); close() }
     }
     private func asked() { if ai.ready, let q = door.question, !chat.busy { door.question = nil; if !q.isEmpty { chat.new(); send(q) } } }
@@ -212,14 +218,13 @@ struct AskView: View {
     private var field: some View {
         HStack(alignment: .bottom, spacing: 0) {
             TextField("Ask about your body", text: $text, axis: .vertical).lineLimit(1...6).font(.g(17)).focused($typing).submitLabel(.send)
-                .padding(.leading, 20).padding(.vertical, 17).frame(maxWidth: open ? .infinity : 0).opacity(open ? 1 : 0)
+                .padding(.leading, 20).padding(.vertical, 17).frame(maxWidth: .infinity)
                 .onChange(of: text) { if text.contains("\n") { text = text.replacingOccurrences(of: "\n", with: ""); go() } }
             Button { Haptic.tick(); if chat.busy { chat.stop() } else { go() } } label: {
                 ZStack {
-                    Circle().fill(.white.opacity(open ? (!chat.busy && empty ? 0.14 : 1) : 0))
-                    AskGlyph().opacity(open ? 0 : 1)
+                    Circle().fill(.white.opacity(!chat.busy && empty ? 0.14 : 1))
                     Image(systemName: chat.busy ? "stop.fill" : "arrow.up").font(.system(size: chat.busy ? 15 : 19, weight: .semibold)).contentTransition(.symbolEffect(.replace))
-                        .foregroundStyle(!chat.busy && empty ? C.grey : .black).opacity(open ? 1 : 0)
+                        .foregroundStyle(!chat.busy && empty ? C.grey : .black)
                 }
                 .frame(width: 44, height: 44)
             }
@@ -227,6 +232,7 @@ struct AskView: View {
         }
         .background(C.card, in: RoundedRectangle(cornerRadius: 28)).overlay { RoundedRectangle(cornerRadius: 28).stroke(.white.opacity(typing ? 0.16 : 0.07), lineWidth: 1) }
         .contentShape(Rectangle()).onTapGesture { typing = true }
+        .opacity(ready ? 1 : 0).offset(y: ready || calm ? 0 : 8).allowsHitTesting(ready)
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 14).padding(.top, 8).padding(.bottom, typing ? 10 : 4)
         .background(LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .center).ignoresSafeArea())
         .animation(.easeOut(duration: 0.2), value: empty)
