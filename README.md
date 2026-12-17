@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/logo.png" width="120" alt="Noop+ logo: a disc of dots from blue to orange"></p>
 
-<p align="center"><img src="docs/hero.png" alt="Noop+ on five iPhones: training, last night's sleep, today, body and Ask"></p>
+<p align="center"><img src="docs/hero.png" alt="Noop+ on five iPhones: training, last night's sleep, today with its three rings, body and Ask"></p>
 
 <p align="center">
 <b>Recovery, sleep, strain and every reading behind them,<br>straight from the strap to your iPhone.</b><br><br>
@@ -13,18 +13,18 @@ It runs on the engine of [Noop](https://github.com/ryanbr/noop), the open-source
 
 <table>
 <tr>
-<td width="34%"><img src="docs/film.gif" alt="The dots in the charts move as you go through days and tabs"></td>
+<td width="34%"><img src="docs/film.gif" alt="The rings and charts move as you go through days and tabs"></td>
 <td>
 
 ### One look in the morning
 
-Three scores, one sentence on what they mean, and what suits today. The charts are made of dots and light, and they move when the day changes.
+Three scores as rings of light, one sentence on what they mean, and what suits today. Every reading has its own colour and chart, and they move when the day changes.
 
-- **Today**: recovery, sleep, strain, a plan, stress, and your heart rate over 24 hours or down to 10 minutes
-- **Sleep**: your night in stages, what you needed and what you got, naps included. Wrong times? Correct them, and the scores follow
-- **Training**: live workouts with zones and routes, and a target that fits your recovery, and whether you do more than your body is used to
-- **Body**: HRV, resting heart rate, breathing, skin temperature, blood oxygen and steps, next to what's normal for *you*, plus your fitness age
-- **Journal**: tap what was different yesterday, and see what it does to your recovery
+- **Today**: recovery, sleep, strain, a plan, stress, and your heart rate over 24 hours or down to 10 minutes, with marks for what happened when
+- **Sleep**: your night in stages, what you needed and what you got, naps included. What you need is learned from your own nights. Wrong times? Correct them, and the scores follow
+- **Training**: live workouts with zones and routes, a target from your own days and your recovery, and whether you do more than your body is used to
+- **Body**: HRV, resting heart rate, breathing, skin temperature, blood oxygen and steps, next to what's normal for *you*, plus your fitness age from your pulse while awake
+- **Log**: tap coffee, alcohol or anything else when it happens, and see what it does to your sleep and recovery once the effect is clear. Ill or on a night shift? Tap that too, and the plan follows
 - **History**: every day you ever recorded, by week and by month
 
 </td>
@@ -33,16 +33,16 @@ Three scores, one sentence on what they mean, and what suits today. The charts a
 
 ## More than scores
 
-<p align="center"><img src="docs/more.png" alt="An ECG recording, the widgets and the lock screen workout, a day of stress, and a month at a glance"></p>
+<p align="center"><img src="docs/more.png" alt="An ECG recording, the widgets and the lock screen workout, the last 24 hours with what happened when, and past cycles as rows of days"></p>
 
 - **ECG** on a WHOOP MG: touch the clasp, hold still, and share the result as a PDF
 - **Workouts it notices**: forgot to press start? Noop+ finds the workout and asks if you want to keep it
 - **On your lock screen**: the running workout with heart rate, zone and time, also in the Dynamic Island
-- **Widgets** for the home and lock screen
+- **Widgets** for the home and lock screen, one of them for last night's sleep
 - **Moments**: double tap the strap to mark one, and see later what your heart did
 - **Sleep debt**: how much you owe, where it comes from and when it's gone
 - **A monthly report** as a PDF, to keep or to show a doctor
-- **Cycle tracking**: the next period from your own cycles, and the warmer nights of the second half
+- **Cycle tracking**: the next period from your own cycles, past cycles as rows of days, and the warmer nights of the second half
 - **Alarms** on the strap: at a fixed time, or as soon as you've slept enough, with the iPhone as a backup
 - **Breathing exercises** the strap guides with a gentle buzz
 - **Notifications** when your recovery is ready, it's time for bed or the strap needs charging. Each one can be switched off
@@ -56,7 +56,7 @@ Three scores, one sentence on what they mean, and what suits today. The charts a
 
 Every score has an info button. It opens the real formula, filled in with your own numbers from that day.
 
-If your recovery is 87, you can see that 0.72 of it came from your HRV, 0.18 from your resting heart rate, and check the sum yourself.
+If your recovery is 97, you can see that +2.03 came from your HRV, −0.06 from your resting heart rate, and check the sum yourself.
 
 </td>
 <td width="34%"><img src="docs/formula.png" alt="The recovery formula with each reading, its weight and what it added"></td>
@@ -86,10 +86,10 @@ You choose who answers: **Claude, ChatGPT, Gemini**, or a model on **your own ma
 
 Optional, and entirely yours. One small container keeps a copy of your history and a full backup every day.
 
-Switch on **AI access**, and Claude or ChatGPT can read your data outside the app too, over [MCP](https://modelcontextprotocol.io). Read only, and you can revoke it any time.
+Switch on **AI access**, and Claude or ChatGPT can read your data outside the app too, over [MCP](https://modelcontextprotocol.io). Each new sign-in waits until you tap **Approve** in Noop+, next to the same word your browser shows. Read only, and you can revoke it any time.
 
 </td>
-<td width="34%"><img src="docs/server.png" alt="The server page: synced, with a switch for AI access"></td>
+<td width="34%"><img src="docs/server.png" alt="The server page: synced, AI access on, and an AI app's sign-in waiting for Approve"></td>
 </tr>
 </table>
 
@@ -123,9 +123,9 @@ All of them go from 0 to 100.
 
 | | What goes in | How it adds up |
 |---|---|---|
-| **Recovery** | HRV 55%, resting heart rate 20%, sleep 15%, breathing 5%, skin temperature 5% | Each reading is compared with your own normal. A night exactly at your normal gives 58. From 67 you're recovered, below 34 you're run down. |
-| **Sleep** | Time asleep, efficiency, deep and REM sleep, regular hours | Sleeping long enough counts most. The goal is 8 hours. |
-| **Strain** | Every minute from the first heart rate zone up | Harder zones count more, and each extra point takes more work than the last. 100 is almost out of reach. |
+| **Recovery** | HRV 55%, resting heart rate 20%, sleep 15%, breathing 5%, skin temperature 5% | Each reading is compared with your normal from the three weeks before that morning. A night exactly at your normal gives 58. From 67 you're recovered, below 34 you're run down. |
+| **Sleep** | Time asleep 50%, efficiency 20%, deep and REM sleep 20%, regular hours 10% | Time asleep is measured against your need. It starts at what's usual for your age and learns from nights you wake on your own. |
+| **Strain** | Every minute from the first heart rate zone up | Harder zones count more, and each extra point takes more work than the last. 100 is almost out of reach. The day's target comes from your own last four weeks and your recovery. |
 
 The numbers aren't WHOOP's and will differ from them. Both judge the same signals, but WHOOP doesn't publish its formulas.
 

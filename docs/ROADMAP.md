@@ -12,7 +12,6 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 ## The look
 
-- README, its pictures and the film still show the look before the rings
 - The charge warning "before bed" only comes very late on an MG whose battery use isn't known yet
 
 ## Ideas for next
@@ -73,6 +72,7 @@ From before:
 ## Known problems
 
 - After iOS restarts the app in the background at night, syncs can come back empty. The smart alarm depends on them
+- Stress in the first days: "usual after 3 days" stands there three times and overlaps. And the headline once named a high stretch at another time than the chart, seen with made-up data
 - UI tests don't start on the development Mac, so pages are checked by screenshot
 
 ## Before the first release
