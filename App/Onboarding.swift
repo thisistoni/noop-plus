@@ -15,6 +15,7 @@ struct Onboarding: View {
     @State private var forward = true
     @State private var kind = WhoopModel.whoop5mg
     @State private var sheet: ImportSource?
+    @State private var other = false
     @State private var restart = false
     @State private var problem: String?
     private static let last = 5
@@ -42,12 +43,22 @@ struct Onboarding: View {
             }
             .frame(height: 52).opacity((1..<Self.last).contains(step) ? 1 : 0).disabled(!(1..<Self.last).contains(step))
             ZStack(alignment: .top) {
-                page.id(step).transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: forward ? 36 : -36)), removal: .opacity))
+                // The old page is gone before the new one comes in, so no two pages' words lie over each other.
+                page.id(step).transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: forward ? 36 : -36)).animation(.snappy(duration: 0.4).delay(0.14)),
+                                                     removal: .opacity.animation(.easeOut(duration: 0.12))))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .padding(.horizontal, 24).background(Color.black.ignoresSafeArea()).foregroundStyle(.white).preferredColorScheme(.dark)
         .sheet(item: $sheet) { s in Sheet { ImportSteps(s: s) } }
+        .sheet(isPresented: $other) {
+            Sheet {
+                Text("Which one?").font(.g(20, .medium)).tracking(-0.2).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+                ForEach(Array([ImportSource.oura, .fitbit, .garmin].enumerated()), id: \.element) { i, s in
+                    Row(s.name, s.steps.first ?? "", first: i == 0) { other = false; Task { try? await Task.sleep(for: .milliseconds(450)); sheet = s } }
+                }
+            }
+        }
         .alert("Your history is in.", isPresented: $restart) { Button("Close Noop+") { finish(); exit(0) } } message: { Text("Close Noop+ and open it again to see it.") }
         .alert("That didn’t work.", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) { Button("OK") {} } message: { Text(problem ?? "") }
     }
@@ -82,7 +93,7 @@ struct Onboarding: View {
             VStack(spacing: 0) {
                 ScrollView {
                     PageTitle("About you.", "This sets your heart rate zones.").padding(.bottom, 14)
-                    ProfileFields()
+                    ProfileFields(ask: true)
                 }
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
                 Button("Continue") { go(1) }.buttonStyle(Big()).padding(.vertical, 12)
@@ -98,7 +109,7 @@ struct Onboarding: View {
                     Row("Apple Health", health.auth == .authorized ? "Connected" : "Steps, sleep and workouts from other apps", value: health.auth == .authorized ? "✓" : "") {
                         if health.auth != .authorized { reach = true }
                     }
-                    Row("Oura, Fitbit or Garmin", "Later, in Settings under Bring your history")
+                    Row("Oura, Fitbit or Garmin", ImportSource.oura.brings) { other = true }
                 }
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
                 Button("Continue") { go(1) }.buttonStyle(Big()).padding(.vertical, 12)
@@ -146,12 +157,24 @@ private struct Finding: View {
     @EnvironmentObject private var ble: BLEManager
     @EnvironmentObject private var live: LiveState
     @State private var picked = false
+    @State private var long = false          // twenty seconds and nothing found
+    @State private var round = 0
+    private var none: Bool { !picked && !live.connected && ble.discoveredWhoops.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageTitle(live.connected ? "Connected." : picked ? "Connecting." : ble.discoveredWhoops.isEmpty ? "Looking for your strap." : "Is this yours?",
-                      live.connected ? "\(live.advertisingName ?? "Your strap") is linked to this iPhone." : "Keep it on your wrist. If the WHOOP app or the original Noop is open, close it, the strap talks to one app at a time.")
+            PageTitle(live.connected ? "Connected." : picked ? "Connecting." : !ble.discoveredWhoops.isEmpty ? "Is this yours?" : long ? "Not found yet." : "Looking for your strap.",
+                      live.connected ? "\(live.advertisingName ?? "Your strap") is linked to this iPhone." : long && none ? "These three things usually help." : "Keep it on your wrist, close to this iPhone.")
             Ring(thinking: !live.connected).frame(height: 230).frame(maxWidth: .infinity).padding(.vertical, 22)
+            if none {
+                // What helps, there from the start, so the page isn't empty while it looks. After a while it's said louder.
+                VStack(alignment: .leading, spacing: 14) {
+                    tip(1, "Charged, and on your wrist")
+                    tip(2, "Bluetooth on for Noop+, in iOS Settings")
+                    tip(3, "The WHOOP app and the original Noop closed. The strap talks to one app at a time.")
+                }
+                .foregroundStyle(long ? .white : C.grey).animation(.easeOut(duration: 0.4), value: long)
+            }
             if !picked {
                 ForEach(Array(ble.discoveredWhoops.prefix(4).enumerated()), id: \.element.uuid) { i, s in
                     Row(title: s.name.isEmpty ? "WHOOP" : s.name, sub: s.rssi > -60 ? "Very close" : s.rssi > -80 ? "Nearby" : "Far away", first: i == 0, action: {
@@ -162,11 +185,27 @@ private struct Finding: View {
             if let h = live.pairingHint, picked { Text(h).font(.g(15)).foregroundStyle(C.amber).fixedSize(horizontal: false, vertical: true) }
             Spacer(minLength: 0)
             if live.connected { Button("Continue", action: next).buttonStyle(Big()).padding(.vertical, 12) }
+            else if long && none { Button("Try again") { Haptic.tick(); long = false; round += 1 }.buttonStyle(Big()).padding(.vertical, 12).transition(.opacity) }
         }
-        .task {
-            while !Task.isCancelled, !picked, ble.discoveredWhoops.isEmpty { model.presentWhoopScan(model: kind); try? await Task.sleep(for: .seconds(4)) }
+        .task(id: round) {
+            model.stopWhoopScan()
+            let began = Date()
+            while !Task.isCancelled, !picked, ble.discoveredWhoops.isEmpty {
+                model.presentWhoopScan(model: kind); try? await Task.sleep(for: .seconds(4))
+                if Date().timeIntervalSince(began) >= 20, !long { withAnimation(.easeOut(duration: 0.3)) { long = true } }
+            }
         }
         .onDisappear { if !picked { model.stopWhoopScan() } }
+    }
+}
+
+private extension Finding {
+    func tip(_ n: Int, _ t: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("\(n)").font(.g(15, .semi)).monospacedDigit().frame(width: 26, height: 26).background(C.card, in: Circle())
+            Text(t).font(.g(17)).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

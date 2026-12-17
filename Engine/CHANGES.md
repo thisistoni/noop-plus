@@ -51,3 +51,7 @@ Changed here:
 - `NightNote` (StrandAnalytics): one plain line on what stood out in a night (late, short, broken, heart rate slow to settle, logged that evening), from facts only.
 - `IntelligenceEngine`, `Repository.dailyColumn`: the stored sleep score uses the need and regular hours the app saved for that night (`SleepBook.Saved`), and notes what it used, so the app can rescore days whose need changed. Formula version `formula3`.
 - `AppleDemoSeeder`: demo days get their sleep score and recovery from the real formulas, so the recovery breakdown adds up.
+- `StrandAnalytics/Usual`: the usual range of a set of readings, a value against earlier ones, marks that crowd together, and time low, medium and high against usual days.
+- `StrandAnalytics/CycleDays`: past cycles with their period days, from logged starts and (new) logged ends; the stage of the cycle; whether it is regular.
+- `CycleTrackingStore`: the last day of a period can be logged and removed (`period_end`); forgetting all starts forgets the ends too.
+- `AppleDemoSeeder`: two short wakings inside each night (demo data only).

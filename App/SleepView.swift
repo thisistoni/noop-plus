@@ -7,6 +7,7 @@ struct SleepView: View {
     var back: String?
     var openAlarm: () -> Void = {}, openDebt: () -> Void = {}
     @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var live: LiveState
     @State private var sheet: How?
     @State private var small = false
     @State private var draft: SleepDraft?
@@ -120,10 +121,10 @@ struct SleepView: View {
         }
         if let m = d.metric, let l = m.lightMin, let r = m.remMin, let p = m.deepMin, l + r + p > 0 {
             Section2("What it was made of")
-            let top = max(l + r + p, 1)
-            part("Light", l, 0, top, .blue, 0)
-            part("REM", r, l, top, RGB(0xB9CEFF), 1)
-            part("Deep", p, l + r, top, .deep, 2)
+            let top = max(l + r + p, 1), before = (1...30).compactMap { store.day(d.offset + $0)?.metric }
+            part("Light", l, 0, top, .blue, 0, Usual.range(before.compactMap(\.lightMin)))
+            part("REM", r, l, top, RGB(0xB9CEFF), 1, Usual.range(before.compactMap(\.remMin)))
+            part("Deep", p, l + r, top, .deep, 2, Usual.range(before.compactMap(\.deepMin)))
         }
         if !d.naps.isEmpty {
             Section2("Also asleep")
@@ -154,10 +155,15 @@ struct SleepView: View {
         .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading).accessibilityElement(children: .combine)
     }
     /// Each stage lit over its share of the night, one after the other, so the three rows add up to the whole.
-    private func part(_ n: String, _ v: Double, _ from: Double, _ top: Double, _ c: RGB, _ i: Int) -> some View {
+    /// Your usual range for it is a quiet stretch on the same dots.
+    private func part(_ n: String, _ v: Double, _ from: Double, _ top: Double, _ c: RGB, _ i: Int, _ u: (low: Double, mid: Double, high: Double)?) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack { Text(n); Spacer(); Text(Fmt.hours(v)).monospacedDigit().contentTransition(.numericText()) }.font(.g(17, .medium))
-            DotBar(from: from / top, to: (from + v) / top, col: c, order: i)
+            HStack(alignment: .firstTextBaseline) {
+                Text(n).font(.g(17, .medium))
+                if let u { Text("usually \(Fmt.hm(u.low)) to \(Fmt.hours(u.high))").font(.g(15)).foregroundStyle(C.grey).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8) }
+                Spacer(); Text(Fmt.hours(v)).font(.g(17, .medium)).monospacedDigit().contentTransition(.numericText())
+            }
+            DotBar(from: from / top, to: (from + v) / top, col: c, order: i, usual: u.map { (from + $0.low) / top...(from + $0.high) / top })
         }
         .padding(.vertical, 9).accessibilityElement(children: .combine)
     }
@@ -179,12 +185,13 @@ struct SleepView: View {
                     .buttonStyle(Press()).padding(.vertical, -12).accessibilityLabel("How tonight’s sleep is worked out")
             }
             HStack(spacing: 12) {
-                end("moon.fill", Color(hex: 0xFFF6DE), Fmt.clock(minutes: b), "In bed")
+                end(.moon, Color(hex: 0xFFF6DE), Fmt.clock(minutes: b), "In bed")
                 Line().stroke(C.blue, style: .init(lineWidth: 3.2, lineCap: .round, dash: [0.1, 9])).frame(height: 4)
-                end("sun.max.fill", Color(hex: 0xFFC46B), Fmt.clock(minutes: w), store.wakeIsAlarm ? "Alarm" : store.wakeName)
+                end(.sun, Color(hex: 0xFFC46B), Fmt.clock(minutes: w), store.wakeIsAlarm ? "Alarm" : store.wakeName)
             }
             .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
             Text("Gives you \(Fmt.span(Double(w - b - 10))), with 10 minutes to fall asleep: \(plan(n))").fixedSize(horizontal: false, vertical: true).font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)
+            if charge(b, w) { Text("Charge your strap before bed").font(.g(15, .medium)).foregroundStyle(C.runDownText).padding(.top, 8) }
             if let o = store.debt() { Row("Sleep debt", o < 1 ? "Nothing owed" : "Built up over the last two weeks", value: Fmt.hours(o), action: openDebt).padding(.top, 14) }
         }
     }
@@ -209,9 +216,17 @@ struct SleepView: View {
                                 settleMin: store.settled[d.key], usualSettleMin: mid(settles), evening: evening)
         return NightNote.line(f) { length($0) }
     }
-    private func end(_ i: String, _ c: Color, _ t: String, _ n: String) -> some View {
+    /// The strap won't last until the wake-up after tonight at the rate it's going.
+    private func charge(_ bed: Int, _ wake: Int) -> Bool {
+        guard live.charging != true, let pct = live.batteryPct ?? store.savedBattery else { return false }
+        let day = Calendar.current.startOfDay(for: Date()), now = Date()
+        guard let b = [bed, bed + 1440].map({ day.addingTimeInterval(Double($0) * 60) }).first(where: { $0 > now }) else { return false }
+        let up = b.addingTimeInterval(Double((wake - bed + 1440) % 1440) * 60), left = live.batteryEstimate?.remainingHours ?? pct / 100 * live.batteryRatedHours
+        return left < up.timeIntervalSince(now) / 3600 + 1
+    }
+    private func end(_ i: Glyph, _ c: Color, _ t: String, _ n: String) -> some View {
         VStack(spacing: 3) {
-            Image(systemName: i).font(.system(size: 20)).foregroundStyle(c).frame(height: 24)
+            GlyphView(g: i, color: c, size: 24)
             Text(tight: t, -0.5).font(.g(24, .medium)).monospacedDigit(); Text(n).font(.g(14)).foregroundStyle(C.grey)
         }
         .fixedSize().accessibilityElement(children: .combine)
@@ -233,8 +248,12 @@ struct SleepView: View {
         if all.count > 1 {
             let a = floor(all.map(\.0).min()! / 60) * 60, b = ceil(all.map(\.1).max()! / 60) * 60
             let marks = Array(stride(from: a, to: b - 60, by: (b - a) > 780 ? 240 : 180))
+            // Your usual bed and wake time, from the four weeks before.
+            let earlier = (1...28).compactMap { store.day(d.offset + $0) }.compactMap(span)
+            let usual = [Usual.range(earlier.map(\.0))?.mid, Usual.range(earlier.map(\.1))?.mid].map { $0.flatMap { (a...b).contains($0) ? $0 : nil } }
             Section2("Seven nights, to the hour")
             VStack(spacing: 0) {
+                VStack(spacing: 0) {
                 ForEach(nights) { x in
                     HStack(spacing: 8) {
                         Text(Fmt.string(x.date, "EEE")).font(.g(13)).foregroundStyle(x.id == d.id ? .white : C.grey).frame(width: 34, alignment: .leading)
@@ -250,10 +269,27 @@ struct SleepView: View {
                     .frame(height: 30).accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(x.name), \(x.sleepMin.map { "slept \(Fmt.span($0))" } ?? "no sleep recorded")")
                 }
+                }
+                .background {
+                    GeometryReader { g in
+                        let w = g.size.width - 98
+                        ForEach(usual.compactMap { $0 }, id: \.self) { u in
+                            Path { $0.move(to: CGPoint(x: 42 + (u - a) / (b - a) * w, y: 2)); $0.addLine(to: CGPoint(x: 42 + (u - a) / (b - a) * w, y: g.size.height - 2)) }
+                                .stroke(C.steady, style: .init(lineWidth: 1.6, lineCap: .round, dash: [0.01, 4.5]))
+                        }
+                    }
+                }
                 GeometryReader { g in
                     ForEach(marks, id: \.self) { m in Text(Fmt.clock(minutes: Int(m) + 720)).font(.g(13)).foregroundStyle(C.grey).offset(x: (m - a) / (b - a) * g.size.width) }
                 }
                 .frame(height: 18).padding(.leading, 42).padding(.trailing, 44).padding(.top, 6).accessibilityHidden(true)
+                if let bed = usual[0], let up = usual[1] {
+                    HStack(spacing: 8) {
+                        Path { $0.move(to: CGPoint(x: 1, y: 6)); $0.addLine(to: CGPoint(x: 1, y: 18)) }.stroke(C.steady, style: .init(lineWidth: 1.6, lineCap: .round, dash: [0.01, 4.5])).frame(width: 2, height: 24)
+                        Text("Usually in bed at \(Fmt.clock(minutes: Int(bed) + 720)), up at \(Fmt.clock(minutes: Int(up) + 720))").font(.g(13)).foregroundStyle(C.grey).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10)
+                }
             }
             .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.large)
         }
@@ -277,9 +313,20 @@ struct DepthChart: View {
             return t.max { $0.value < $1.value }?.key ?? "wake"
         }
     }
+    /// Each time you woke up in the night, a minute or longer, the pieces of one waking taken together.
+    private var woke: [(start: Int, end: Int)] {
+        let s = n.stages
+        guard let f = s.firstIndex(where: { $0.stage != "wake" }), let l = s.lastIndex(where: { $0.stage != "wake" }) else { return [] }
+        var out: [(start: Int, end: Int)] = []
+        for x in s[f...l] where x.stage == "wake" { if let p = out.last, x.start - p.end < 60 { out[out.count - 1].end = x.end } else { out.append((x.start, x.end)) } }
+        return out.filter { $0.end - $0.start >= 60 }
+    }
     var body: some View {
-        let st = stages
-        Text(at.map { "\(Fmt.clock(n.start + Int((Double($0) + 0.5) * Double(n.end - n.start) / Double(Self.cols))))  \(name(st[$0]))" } ?? "The lower, the deeper you slept")
+        let st = stages, wk = woke, w = Double(n.end - n.start) / Double(Self.cols)
+        Text(at.map { c in
+            let t = n.start + Int(Double(c) * w), up = wk.first { $0.end > t && $0.start < t + Int(w) }
+            return "\(Fmt.clock(n.start + Int((Double(c) + 0.5) * w)))  " + (up.map { "Awake for \(max(1, ($0.end - $0.start + 30) / 60)) min" } ?? name(st[c]))
+        } ?? (wk.isEmpty ? "The lower, the deeper you slept" : "Woke up \(wk.count == 1 ? "once" : "\(wk.count) times"). The lower, the deeper you slept"))
             .font(.g(15)).foregroundStyle(at == nil ? C.grey : .white).monospacedDigit().padding(.top, 24)
         Dots("\(n.start)\(n.end)\(st.joined())") { s in
             st.enumerated().flatMap { c, q in
@@ -293,7 +340,15 @@ struct DepthChart: View {
                 }
             }
         }
-        .frame(height: 142).padding(.top, 10)
+        .frame(height: 142).padding(.top, 12)
+        .overlay(alignment: .top) { GeometryReader { g in
+            // Small marks where you woke up, above the columns.
+            let len = CGFloat(max(1, n.end - n.start)), gw = g.size.width
+            ForEach(Array(wk.enumerated()), id: \.offset) { _, x in
+                let wide: CGFloat = max(5, CGFloat(x.end - x.start) / len * gw), mid: CGFloat = (CGFloat(x.start + x.end) / 2 - CGFloat(n.start)) / len * gw
+                Capsule().fill(.white).frame(width: wide, height: 5).position(x: mid, y: 2.5)
+            }
+        } }
         .overlay { GeometryReader { g in
             if let at { Rectangle().fill(.white.opacity(0.35)).frame(width: 1).position(x: (CGFloat(at) + 0.5) * g.size.width / 44, y: g.size.height / 2) }
             Scrub { f in let v = f.map { min(Self.cols - 1, max(0, Int($0 * CGFloat(Self.cols)))) }; if v != at { if v != nil { Haptic.tick() }; at = v } }

@@ -139,6 +139,7 @@ final class DayStore: ObservableObject {
     @Published var periods: [Int] = [] {                   // first days, as day numbers, oldest first
         didSet { if periods != oldValue, model.repo.loaded { rebuild() } }    // they decide the warm half of the cycle in recovery
     }
+    @Published var periodEnds: [Int] = []                  // last days of a period, as day numbers, oldest first
     @Published var rescoring = false         // after sleep was changed by hand
     @Published var found: Draft?                           // looks like a workout, not saved yet
 

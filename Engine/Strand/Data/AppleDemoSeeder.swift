@@ -281,9 +281,10 @@ enum AppleDemoSeeder {
             parts.append("{\"start\":\(t),\"end\":\(t + secs),\"stage\":\"\(stage)\"}")
             t += secs
         }
-        seg("light", light * 0.35); seg("deep", deep * 0.6); seg("light", light * 0.30)
-        seg("rem", rem * 0.6); seg("deep", deep * 0.4); seg("light", light * 0.35)
-        seg("rem", rem * 0.4); seg("wake", awakeMin)
+        // Noop+: two short wakings inside the night as well as the one at its end, as real nights have.
+        seg("light", light * 0.35); seg("deep", deep * 0.6); seg("wake", max(1.5, awakeMin * 0.25)); seg("light", light * 0.30)
+        seg("rem", rem * 0.6); seg("wake", max(1.2, awakeMin * 0.2)); seg("deep", deep * 0.4); seg("light", light * 0.35)
+        seg("rem", rem * 0.4); seg("wake", awakeMin * 0.55)
         return "[" + parts.joined(separator: ",") + "]"
     }
 }

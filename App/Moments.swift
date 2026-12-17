@@ -76,7 +76,7 @@ struct MomentRow: View {
     @ObservedObject private var notes = Moments.shared
     var body: some View {
         let t = notes.note(at)
-        Row(t.isEmpty ? "Moment" : t, Fmt.string(at, day ? "EEE d MMM, HH:mm" : "HH:mm"), dot: day ? nil : .white, first: first, action: open)
+        Row(t.isEmpty ? "Moment" : t, Fmt.string(at, day ? "EEE d MMM, HH:mm" : "HH:mm"), glyph: day ? nil : (t.isEmpty ? .mark : .logged(t), C.sub), first: first, action: open)
     }
 }
 

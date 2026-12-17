@@ -176,6 +176,7 @@ private struct FormulaView: View {
             table("Part", "Weight", "Adds", n.indices.map { (.white, n[$0].0, n[$0].1, pct(w[$0]), String(format: "%.1f", p[$0] * w[$0] * 100)) })
             result([("Sleep score", "\(Int(score.rounded()))")])
             note("Time asleep is measured against your need as it was known that evening, not against the catch-up aim. Naps don’t change the score. Little deep sleep lowers the deep and REM part. Recovery uses this same score.")
+            note("Light, deep and REM sleep are an estimate from your heart rate and movement, not measured like in a sleep lab.").padding(.top, 14)
         }
     }
 

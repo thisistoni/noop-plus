@@ -4,6 +4,8 @@ import SwiftUI
 struct Dot: Equatable {
     var x: CGFloat, y: CGFloat, r: CGFloat, c: RGB
     var delay: Double = 0
+    /// Drawn as a ring, for what's only expected.
+    var ring = false
 }
 /// A chart made of dots. They appear where they belong, and travel when the values change.
 /// Every dot has its own spring, so the clock only runs until they have all come to rest.
@@ -31,8 +33,8 @@ struct Dots: View {
                     let s = CGSize(width: size.width - 16, height: size.height - 16)
                     under?(ctx, s, sim.p.map { CGPoint(x: $0.x, y: $0.y) })
                     for p in sim.p where p.r > 0.25 {
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - p.r, y: p.y - p.r, width: 2 * p.r, height: 2 * p.r)),
-                                 with: .color(.sRGB, red: p.c.r / 255, green: p.c.g / 255, blue: p.c.b / 255))
+                        let o = CGRect(x: p.x - p.r, y: p.y - p.r, width: 2 * p.r, height: 2 * p.r), c = Color(.sRGB, red: p.c.r / 255, green: p.c.g / 255, blue: p.c.b / 255)
+                        if p.to.ring { ctx.stroke(Path(ellipseIn: o.insetBy(dx: 0.8, dy: 0.8)), with: .color(c), lineWidth: min(1.7, p.r * 0.45)) } else { ctx.fill(Path(ellipseIn: o), with: .color(c)) }
                     }
                 }
                 .padding(-8)

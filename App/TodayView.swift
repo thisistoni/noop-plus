@@ -117,10 +117,10 @@ struct StrapBadge: View {
                 Image(systemName: "applewatch.side.right").font(.system(size: 17)).hidden().overlay { StrapGlyph() }
                 Text(pct.map { "\(Int($0.rounded()))%" } ?? "–").font(.g(15, .medium)).monospacedDigit()
             }
-            .frame(width: 70, height: 44, alignment: .trailing).foregroundStyle(live.connected ? .white : C.grey)
+            .frame(width: 70, height: 44, alignment: .trailing).foregroundStyle((pct ?? 100) < 15 ? C.runDownText : live.connected ? .white : C.grey)
         }
         .buttonStyle(Press())
-        .accessibilityLabel(pct.map { "Strap battery \(Int($0.rounded())) percent" } ?? "Strap, not connected")
+        .accessibilityLabel(pct.map { "Strap battery \(Int($0.rounded())) percent\($0 < 15 ? ", low" : "")" } ?? "Strap, not connected")
     }
 }
 
@@ -343,16 +343,6 @@ private struct DayChart: View {
     private var x: DayDetail { store.details[d.key] ?? DayDetail() }
     private var w: HeartWindow { zoom == .day ? x.heart : near ?? x.heart }
 
-    /// Names above the workouts. Those too close for two names share one.
-    private func labels(_ h: HeartWindow) -> [(at: Double, text: String)] {
-        var groups: [[(at: Double, name: String)]] = []
-        for w in x.workouts where w.endTs > h.from && w.startTs < h.to {
-            let a = max(w.startTs, h.from), b = min(w.endTs, h.to)
-            let w = (at: (Double(a + b) / 2 - Double(h.from)) / Double(h.zoom.step), name: Say.sport(w.sport))
-            if let l = groups.last?.last, w.at - l.at < 5 { groups[groups.count - 1].append(w) } else { groups.append([w]) }
-        }
-        return groups.map { g in (g.map(\.at).reduce(0, +) / Double(g.count), g.count == 1 ? g[0].name : "\(g.count) workouts") }
-    }
     /// What the bottom and the top of the chart stand for. A full day always starts at 40, so days compare.
     private func scale(_ h: HeartWindow) -> (low: Double, high: Double) {
         guard let l = h.low, let t = h.high else { return (40, 150) }
@@ -423,9 +413,11 @@ private struct DayChart: View {
             HStack(spacing: 0) { arrow(-1, "Earlier"); arrow(1, "Later") }
                 .padding(.vertical, -12).padding(.trailing, -12).opacity(zoom == .day ? 0 : 1).disabled(zoom == .day).accessibilityHidden(zoom == .day)
         }
-        Text(read(x, w)).accessibilityIdentifier("dayRead").font(.g(17)).monospacedDigit().foregroundStyle(C.sub)
+        let h = store.happened(from: w.from, to: w.to, workouts: x.workouts)
+        Text(read(x, w, h)).accessibilityIdentifier("dayRead").font(.g(17)).monospacedDigit().foregroundStyle(C.sub)
             .lineLimit(1).minimumScaleFactor(0.75).frame(height: 24, alignment: .leading)
         if store.details[d.key] == nil || x.heart.low != nil {
+        HappenedLane(h: w.from == 0 ? Happened() : h, from: w.from, to: w.to).padding(.trailing, Self.axis).padding(.top, 12)
         GeometryReader { g in
             let width = g.size.width - Self.axis
             Dots(w.columns.map { "\($0.bpm)/\($0.top)\($0.kind)" } + ["\(sc.low)-\(sc.high)"]) { dots(w, $0) }
@@ -437,15 +429,6 @@ private struct DayChart: View {
                 Text("\(Int((sc.low + (sc.high - sc.low) * f).rounded()))").font(.g(13)).monospacedDigit().foregroundStyle(C.grey).fixedSize()
                     .frame(width: Self.axis, alignment: .trailing).position(x: g.size.width - Self.axis / 2, y: g.size.height * (1 - f) + (f == 0 ? -6 : f == 1 ? 6 : 0))
             }
-            ForEach(Array(labels(w).enumerated()), id: \.offset) { _, l in
-                let col = min(n - 1, max(0, Int(l.at))), top = w.columns[max(0, col - 1)...min(n - 1, col + 1)].map { level($0.top, sc) }.max() ?? 1
-                Text(l.text).font(.g(13, .semi)).foregroundStyle(C.amber).fixedSize()
-                    .position(x: min(0.9, max(0.1, l.at / Double(n))) * width, y: CGFloat(12 - top) * g.size.height / 12 - 12)
-            }
-            ForEach(marks, id: \.self) { m in
-                let p = (m.timeIntervalSince1970 - Double(w.from)) / Double(w.zoom.length)
-                if p >= 0, p < 1 { Circle().stroke(.white, lineWidth: 1.6).frame(width: 7, height: 7).position(x: p * width, y: g.size.height + 5) }
-            }
             Scrub { f in
                 let v = f.map { min(n - 1, max(0, Int($0 * CGFloat(n)))) }
                 if let v { touched = w.from + v * w.zoom.step + w.zoom.step / 2 }
@@ -453,8 +436,8 @@ private struct DayChart: View {
             }
             .frame(width: width)
         }
-        .frame(height: 140).padding(.top, 24).accessibilityIdentifier("dayChart").dynamicTypeSize(...DynamicTypeSize.large)
-        .accessibilityElement().accessibilityLabel("Heart rate. \(String(read(x, w).characters))")
+        .frame(height: 140).padding(.top, 2).accessibilityIdentifier("dayChart").dynamicTypeSize(...DynamicTypeSize.large)
+        .accessibilityElement().accessibilityLabel("Heart rate. \(String(read(x, w, h).characters)). " + h.spans.map { "\(Happened.say($0)) \(Fmt.clock($0.from)) to \(Fmt.clock($0.to))" }.joined(separator: ". "))
         GeometryReader { g in
             ForEach(Array(stride(from: 0, to: n, by: w.zoom.tick)), id: \.self) { c in
                 Text(w.from == 0 ? "" : Fmt.clock(w.from + c * w.zoom.step)).font(.g(13)).monospacedDigit().foregroundStyle(C.grey).offset(x: CGFloat(c) / CGFloat(n) * (g.size.width - Self.axis))
@@ -466,14 +449,14 @@ private struct DayChart: View {
         VStack(spacing: 0) {
             ForEach(Array(x.workouts.enumerated()), id: \.offset) { i, w in
                 Row(Say.sport(w.sport), "\(when(w.startTs))\(Fmt.clock(w.startTs)) to \(Fmt.clock(w.endTs))",
-                    value: w.strain.map { String(Int($0.rounded())) } ?? "", dot: C.amber) { path.append(.workout(Workout(row: w))) }
+                    value: w.strain.map { String(Int($0.rounded())) } ?? "", glyph: (.sport(w.sport), C.amber)) { path.append(.workout(Workout(row: w))) }
             }
             ForEach(marks, id: \.self) { m in MomentRow(at: m) { open = Marked(at: m) } }
-            if x.workouts.isEmpty { Row("No workout", d.offset == 0 ? "In the last 24 hours" : "", dot: C.faint) }
+            if x.workouts.isEmpty { Row("No workout", d.offset == 0 ? "In the last 24 hours" : "", glyph: (.any, C.faint)) }
             if let m = d.sleepMin, let n = d.night {
-                Row("Slept \(Fmt.hours(m))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", dot: C.blue) { path.append(.sleep(d.offset)) }
+                Row("Slept \(Fmt.hours(m))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
                 ForEach(d.naps, id: \.start) { n in
-                    Row("Also slept \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", dot: C.blue) { path.append(.sleep(d.offset)) }
+                    Row("Also slept \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
                 }
             }
         }
@@ -497,7 +480,7 @@ private struct DayChart: View {
     private func when(_ ts: Int) -> String {
         d.offset == 0 && !Calendar.current.isDateInToday(Date(timeIntervalSince1970: TimeInterval(ts))) ? "Yesterday, " : ""
     }
-    private func read(_ x: DayDetail, _ w: HeartWindow) -> AttributedString {
+    private func read(_ x: DayDetail, _ w: HeartWindow, _ hap: Happened) -> AttributedString {
         let step = w.zoom.step
         if let at, w.columns.indices.contains(at), w.columns[at].bpm > 0 {
             let h = w.columns[at], t = w.from + at * step
@@ -505,7 +488,8 @@ private struct DayChart: View {
             a.foregroundColor = .white; a.font = .g(17, .medium)
             let k = h.kind == .workout ? Say.sport(x.workouts.first { $0.endTs > t && $0.startTs < t + step }?.sport ?? "") :
                 h.kind == .deep ? "Deep sleep" : h.kind == .sleep ? "Asleep" : "Awake"
-            return a + AttributedString("  \(k)  \(h.bpm) bpm\(h.top > h.bpm ? ", up to \(h.top)" : "")")
+            let logged = hap.logged(t, step).joined(separator: ", ")
+            return a + AttributedString("  \(k)  \(h.bpm) bpm\(h.top > h.bpm ? ", up to \(h.top)" : "")") + AttributedString(logged.isEmpty ? "" : ", \(logged)")
         }
         if let l = w.low, let h = w.high { return AttributedString("\(l) to \(h) bpm\(w.peak.map { ", highest at \(Fmt.clock($0))" } ?? "")") }
         return AttributedString(store.details[d.key] == nil ? " " : "No heart rate recorded")

@@ -14,7 +14,19 @@ struct Awake {
         let by = Dictionary(r.timeline.map { ($0.startTs, $0) }, uniquingKeysWith: { a, _ in a })
         return stride(from: a, through: b, by: 1800).map { by[$0] ?? .init(hour: 0, startTs: $0, level: nil, meanHR: nil, rmssd: nil) }
     }
-    func napping(_ t: Int) -> Bool { naps.contains { $0.0 < t + 2700 && $0.1 > t + 900 } }
+    /// The calendar day it belongs to, as midnight.
+    var day: Int { Int(Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(from))).timeIntervalSince1970) }
+    /// Its level in each half hour from midnight, or nil.
+    func level(_ t: Int) -> DaytimeStress.HourPoint? { r.timeline.last { $0.startTs <= t && t < $0.startTs + 1800 } }
+    /// The day as one character per half hour (`Usual.code`), with sleep and naps as "s" and workouts as "w".
+    func code(_ h: Happened) -> String {
+        String((0..<48).map { i in
+            let t = day + i * 1800
+            if let s = h.span(t, 1800) { return s.kind == .workout ? "w" : "s" }
+            guard let p = level(t), t < to else { return "." }
+            return p.maskedForActivity ? "w" : Usual.code(p.level)
+        })
+    }
 }
 
 @MainActor extension DayStore {
@@ -30,9 +42,16 @@ struct Awake {
         if back == 1 { to = nights.first.map { from == $0.end ? $0.start : from } ?? from; from = nights.first { $0.end < to && to - $0.end < 86_400 }?.end ?? to - 16 * 3600 }
         guard to > from else { return nil }
         let naps = days.prefix(4).flatMap(\.naps).map { ($0.start, $0.end) }.filter { $0.1 > from && $0.0 < to }
-        var a = Awake(from: from, to: to, naps: naps, past: back == 1)
         let repo = model.repo, key = "\(from) \(back == 1 ? to : 0) \(naps.map { "\($0.0)-\($0.1)" }) " + (await repo.hrFingerprintUnion(from: from, to: to))
-        if let k = Self.kept[back], k.key == key { a.r = k.a.r; return a }
+        if let k = Self.kept[back], k.key == key { return k.a }
+        let a = await stretch(from: from, to: to, naps: naps, past: back == 1)
+        Self.kept[back] = (key, a); return a
+    }
+
+    /// Stress from `from` to `to`, with the naps left out.
+    private func stretch(from: Int, to: Int, naps: [(Int, Int)], past: Bool) async -> Awake {
+        var a = Awake(from: from, to: to, naps: naps, past: past)
+        let repo = model.repo
         let hr = await repo.hrSamples(from: from, to: to, limit: 200_000).filter { s in !naps.contains { $0.0 <= s.ts && s.ts <= $0.1 } }
         if hr.count >= DaytimeStress.minHourHRSamples {
             let gravity = await repo.gravitySamplesUnion(from: from, to: to, limit: 200_000)
@@ -40,6 +59,25 @@ struct Awake {
             let mode = await DaytimeStressMode.selected(repo: repo, startOfToday: Calendar.current.startOfDay(for: start), personalBaseline: true)
             a.r = await Task.detached(priority: .utility) { DaytimeStress.analyze(hr: hr, rr: [], gravity: gravity, tzOffsetSeconds: tz, mode: mode, includeTimeline: true, anyHour: true) }.value
         }
-        Self.kept[back] = (key, a); return a
+        return a
+    }
+
+    /// Earlier whole days, each as its weekday and one character per half hour (`Awake.code`). Worked out once and kept,
+    /// as a day that's over doesn't change. Four weeks back, so each weekday can have its usual.
+    func stressDays() async -> [(weekday: Int, day: String)] {
+        var kept = UserDefaults.standard.dictionary(forKey: "stress.days") as? [String: String] ?? [:], out: [(weekday: Int, day: String)] = []
+        for o in 1...28 {
+            guard let d = day(o) else { continue }
+            if kept[d.key] == nil, let n = d.night {
+                let to = day(o - 1)?.night.map(\.start) ?? n.end + 16 * 3600
+                let naps = d.naps.map { ($0.start, $0.end) }.filter { $0.1 > n.end && $0.0 < to }
+                let a = await stretch(from: n.end, to: to, naps: naps, past: true)
+                guard !Task.isCancelled else { return out }
+                if !a.r.scored.isEmpty { kept[d.key] = a.code(happened(from: a.day, to: a.day + 86_400)) }      // none yet: it may still sync
+            }
+            if let c = kept[d.key] { out.append((Calendar.current.component(.weekday, from: d.date), c)) }
+        }
+        UserDefaults.standard.set(kept.filter { k, _ in days.prefix(40).contains { $0.key == k } }, forKey: "stress.days")
+        return out
     }
 }

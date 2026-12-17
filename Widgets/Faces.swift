@@ -231,7 +231,9 @@ struct HeartFace: View {
                 }
             }
             if !lock, g.until > 0 {
-                HStack { Text("Last 24 hours"); Spacer(); if f == .systemMedium { Text("until ") + Text(Date(timeIntervalSince1970: Double(g.until)), style: .time) } }.font(W.f(11)).foregroundStyle(W.grey).lineLimit(1).minimumScaleFactor(0.8)
+                // Said plainly: the chart is the last 24 hours, or, once it's older, the 24 hours up to when it ends.
+                let end = Date(timeIntervalSince1970: Double(g.until))
+                HStack { if end.timeIntervalSinceNow > -5400 { Text("Last 24 hours") } else { Text("24 hours to ") + Text(end, style: .time) }; Spacer() }.font(W.f(11)).foregroundStyle(W.grey).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
         .foregroundStyle(.white).widgetURL(Place.today.url).accessibilityElement().accessibilityLabel(v.isEmpty ? "No heart rate" : "Heart rate from \(g.low ?? 0) to \(g.high ?? 0) in the last 24 hours")

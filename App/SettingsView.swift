@@ -91,14 +91,31 @@ struct ProfileView: View {
 }
 
 struct ProfileFields: View {
+    /// On the first pages: nothing is chosen for the birth date until the person chooses it.
+    var ask = false
+    @AppStorage("profile.dobChosen") private var chosen = false
+    @State private var picking = false
     @EnvironmentObject private var p: ProfileStore
     @AppStorage(UnitPrefs.systemKey) private var system = ""
     @AppStorage(DayStore.cycleKey) private var cycles = true
     private var imperial: Bool { UnitText.imperial }
     var body: some View {
         VStack(spacing: 0) {
-            Row(title: "Date of birth") {
-                DatePicker("", selection: $p.dateOfBirth, in: ProfileStore.dateOfBirthRange, displayedComponents: .date).labelsHidden().tint(C.blue)
+            if ask, !chosen {
+                Row(title: "Date of birth", sub: "Not chosen yet", first: true) {
+                    Button("Choose") { Haptic.tick(); picking = true }.font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(.white, in: Capsule()).foregroundStyle(.black).buttonStyle(Press())
+                }
+                .sheet(isPresented: $picking) {
+                    Sheet {
+                        Text("When were you born?").font(.g(20, .medium)).tracking(-0.2).accessibilityAddTraits(.isHeader)
+                        DatePicker("Date of birth", selection: $p.dateOfBirth, in: ProfileStore.dateOfBirthRange, displayedComponents: .date).datePickerStyle(.wheel).labelsHidden().frame(maxWidth: .infinity)
+                        Button("Done") { Haptic.tick(); chosen = true; picking = false }.buttonStyle(Big()).padding(.top, 10)
+                    }
+                }
+            } else {
+                Row(title: "Date of birth", first: true) {
+                    DatePicker("", selection: Binding(get: { p.dateOfBirth }, set: { p.dateOfBirth = $0; chosen = true }), in: ProfileStore.dateOfBirthRange, displayedComponents: .date).labelsHidden().tint(C.blue)
+                }
             }
             Row(title: "Units") {
                 Picker("Units", selection: Binding(get: { UnitText.imperial }, set: { system = $0 ? "imperial" : "metric" })) { Text("Metric").tag(false); Text("Imperial").tag(true) }.tint(.white)
@@ -109,7 +126,7 @@ struct ProfileFields: View {
                 Picker("Sex", selection: $p.sex) { Text("Male").tag("male"); Text("Female").tag("female"); Text("Nonbinary").tag("nonbinary") }.tint(.white)
             }
             if p.cycleAwarenessApplies { Row(title: "Cycle tracking", sub: "On the Body page") { Toggle("", isOn: $cycles).labelsHidden().tint(C.blue) } }
-            step("Highest heart rate", "\(p.hrMax) bpm", p.hrMaxOverride > 0 ? "Set by you" : "208 − 0.7 × your age") { p.hrMaxOverride = min(230, max(130, p.hrMax + Int($0))) }
+            step("Highest heart rate", "\(p.hrMax) bpm", p.hrMaxOverride > 0 ? "Set by you" : ask && !chosen ? "Follows your birth date" : "208 − 0.7 × your age") { p.hrMaxOverride = min(230, max(130, p.hrMax + Int($0))) }
             if p.hrMaxOverride > 0 { Row("Use the formula again") { p.hrMaxOverride = 0 } }
         }
     }

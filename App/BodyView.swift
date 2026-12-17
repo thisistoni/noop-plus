@@ -146,7 +146,7 @@ struct BodyView: View {
             Row("Fitness age", store.fitness() == nil ? "After four nights" : "And your VO₂ max", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true) { path.append(.fitness) }
             Row("Stress", "Through the day") { path.append(.stress) }
             Row("Breathe", "Calm down, with the strap as your guide") { path.append(.breathe) }
-            if profile.cycleAwarenessApplies, cycles { Row("Cycle", "Your period and the next one", value: store.cycle.map { $0.stale ? "" : "Day \($0.day)" } ?? "") { path.append(.cycle) } }
+            if profile.cycleAwarenessApplies, cycles { Row("Cycle", store.cycleLine ?? "Your period and the next one") { path.append(.cycle) } }
             if ecg { Row("ECG", "40 seconds, right on the strap") { path.append(.ecg) } }
         }
         .task { if profile.cycleAwarenessApplies { await store.loadPeriods() } }
@@ -266,7 +266,11 @@ struct SignalView: View {
 private struct SignalChart: View {
     let s: Signal, days: Int
     @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var profile: ProfileStore
+    @AppStorage(DayStore.cycleKey) private var cycles = true
     @State private var at: Int?
+    /// The cycle's halves under heart rate variability, resting heart rate and temperature, while cycle tracking is on.
+    private var strip: Bool { [.hrv, .rhr, .temp].contains(s) && days <= 30 && profile.cycleAwarenessApplies && cycles && !store.periods.isEmpty }
 
     /// One dot a day. The year is drawn as weekly averages, so it stays a line you can follow.
     private var count: Int { days == 30 ? store.span30 : days == 7 ? 7 : min(52, max(8, store.oldest / 7 + 1)) }
@@ -287,14 +291,19 @@ private struct SignalChart: View {
         }
         return stride(from: b, through: a, by: -(days == 7 ? 1 : max(1, (b - a + 3) / 4))).map { ($0, name($0)) }
     }
+    private func said(_ q: (i: Int, v: Double, day: Day)) -> String {
+        let when = days == 365 ? "Week of \(Fmt.string(q.day.date, "d MMM"))" : q.day.short
+        let cyc = strip ? store.cycleDay(q.day.date).map { ", cycle day \($0.day)" } ?? "" : ""
+        return when + ", \(s.text(q.v)) \(s.unit)" + cyc
+    }
     var body: some View {
         let p = points, n = store.normal(s), sel = at.flatMap { a in p.first { $0.i == a } }
         let a = p.first?.i ?? 0, b = p.last?.i ?? 0, from = s.line ? a : 0, to = s.line ? b : count - 1
         HStack {
             Text(days == 365 ? "Average each week" : s == .steps ? "Each day" : "Each night").font(.g(15, .semi))
             Spacer()
-            Text(sel.map { (days == 365 ? "Week of \(Fmt.string($0.day.date, "d MMM"))" : $0.day.short) + ", \(s.text($0.v)) \(s.unit)" } ?? "")
-                .font(.g(15)).monospacedDigit()
+            Text(sel.map(said) ?? "")
+                .font(.g(15)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
         }
         .dynamicTypeSize(...DynamicTypeSize.large)
         GeometryReader { g in
@@ -305,6 +314,14 @@ private struct SignalChart: View {
                 if k != at { if k != nil { Haptic.tick() }; at = k }
             }
             .frame(width: w)
+            if strip {
+                let marks: [(Int, RGB)] = (from...max(from, to)).compactMap { i in store.day(count - 1 - i).flatMap { store.cycleDay($0.date) }.map { (i, $0.col) } }
+                let step = w / CGFloat(max(1, s.line ? to - from : count))
+                Canvas { c, _ in
+                    for (i, col) in marks { c.fill(Path(roundedRect: CGRect(x: x(i) - step / 2 + 1, y: 0.5, width: max(2, step - 2), height: 3), cornerRadius: 1.5), with: .color(col.color)) }
+                }
+                .frame(width: g.size.width, height: 4).offset(y: h + 10).allowsHitTesting(false)
+            }
             ForEach(ticks(from, to), id: \.i) { t in
                 let half = CGFloat(t.t.count) * 4
                 Text(t.t).font(.g(13)).foregroundStyle(t.i == to ? .white : C.grey).fixedSize().position(x: min(max(half, x(t.i)), w), y: h + 30)
@@ -313,8 +330,16 @@ private struct SignalChart: View {
         .frame(height: 220).padding(.top, 24).padding(.bottom, 42).monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large)
         .accessibilityElement().accessibilityLabel("\(s.name) over time, between \(s.text(p.map(\.v).min() ?? 0)) and \(s.text(p.map(\.v).max() ?? 0)) \(s.unit)")
         .onChange(of: days) { at = nil }
+        .task { if [.hrv, .rhr, .temp].contains(s), profile.cycleAwarenessApplies, store.periods.isEmpty { await store.loadPeriods() } }
         #if DEBUG
         .onAppear { let a = CommandLine.arguments; if let i = a.firstIndex(of: "--pick"), a.indices.contains(i + 1) { at = Int(a[i + 1]) } }
         #endif
+        if strip {
+            HStack(spacing: 7) {
+                Capsule().fill(C.runDown).frame(width: 10, height: 3); Text("Period").padding(.trailing, 10)
+                Capsule().fill(C.amber).frame(width: 10, height: 3); Text("Second half of your cycle")
+            }
+            .font(.g(13)).foregroundStyle(C.grey).padding(.bottom, 4).accessibilityHidden(true).dynamicTypeSize(...DynamicTypeSize.xLarge)
+        }
     }
 }

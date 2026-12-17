@@ -21,6 +21,7 @@ struct LiveView: View {
             HStack(spacing: 4) {
                 Button { Haptic.tick(); session.live = false } label: { Chevron(size: 20).rotationEffect(.degrees(-90)).frame(width: 30, height: 44, alignment: .leading).contentShape(Rectangle()) }
                     .buttonStyle(Press()).accessibilityLabel("Keep it running and go back")
+                GlyphView(g: .sport(w.sport), size: 20).padding(.trailing, 4)
                 Text(Say.sport(w.sport)).font(.g(17, .semi))
                 Spacer()
                 Clock(w: w).font(.g(22, .medium))
@@ -136,7 +137,7 @@ struct LivePill: View {
     var body: some View {
         Button { Haptic.tick(); open() } label: {
             HStack(spacing: 10) {
-                Circle().fill(C.amber).frame(width: 9, height: 9)
+                GlyphView(g: .sport(w.sport), size: 20)
                 Text(Say.sport(w.sport)).lineLimit(1)
                 Spacer()
                 Text(w.isPaused ? "Paused" : model.bpm.map { "\($0) bpm" } ?? "").foregroundStyle(C.grey).monospacedDigit()

@@ -1,3 +1,4 @@
+import StrandAnalytics
 import SwiftUI
 import WhoopStore
 
@@ -42,13 +43,15 @@ struct HeartLine {
 
 struct Three: View {
     let items: [(String, String)]
-    init(_ i: [(String, String)]) { items = i }
+    var notes: [String?] = []           // a quiet line under each, such as "4 more than usual"
+    init(_ i: [(String, String)], notes: [String?] = []) { items = i; self.notes = notes }
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(items.indices, id: \.self) { i in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tight: items[i].0, -0.7).font(.g(28, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
                     Text(items[i].1).font(.g(15)).foregroundStyle(C.grey)
+                    if notes.contains(where: { $0 != nil }) { Text(notes.indices.contains(i) ? notes[i] ?? " " : " ").font(.g(13)).foregroundStyle(C.grey).monospacedDigit().lineLimit(2).fixedSize(horizontal: false, vertical: true).padding(.trailing, 8) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
             }
@@ -80,17 +83,22 @@ struct WorkoutView: View {
                      info: r.strain != nil && x?.zones.count == 6 ? { if let x { sheet = .workout(w, x) } } : nil)
             if let x {
                 if x.line.count > 2 { WorkoutChart(x: x, from: r.startTs, to: r.endTs).padding(.top, 26) }
-                Three([(r.avgHr.map(String.init) ?? "–", "Average bpm"), (r.maxHr.map(String.init) ?? "–", "Highest"), w.minutes < 60 ? (String(Int(w.minutes.rounded())), "Minutes") : (Fmt.hm(w.minutes), "Hours")]).padding(.top, 28)
+                let was = earlier
+                Three([(r.avgHr.map(String.init) ?? "–", "Average bpm"), (r.maxHr.map(String.init) ?? "–", "Highest"), w.minutes < 60 ? (String(Int(w.minutes.rounded())), "Minutes") : (Fmt.hm(w.minutes), "Hours")],
+                      notes: [r.avgHr.flatMap { Self.than(Double($0), was.compactMap { $0.avgHr.map(Double.init) }) { "\(Int($0.rounded()))" } },
+                              r.maxHr.flatMap { Self.than(Double($0), was.compactMap { $0.maxHr.map(Double.init) }) { "\(Int($0.rounded()))" } },
+                              Self.than(w.minutes, was.map { Workout(row: $0).minutes }) { "\(Int($0.rounded()))" }]).padding(.top, 28)
                 if let m = r.distanceM, m >= 50 {
                     let onFoot = WorkoutCatalog.isOnFoot(r.sport), km = m / 1000
                     Three([(UnitText.far(m), UnitText.farName),
                            onFoot ? (UnitText.pace(w.minutes * 60 / km), UnitText.paceName) : (UnitText.speed(m / (w.minutes * 60)), UnitText.speedName),
-                           (r.energyKcal.map { String(Int($0.rounded())) } ?? "–", "Calories")]).padding(.top, 20)
+                           (r.energyKcal.map { String(Int($0.rounded())) } ?? "–", "Calories")],
+                          notes: [Self.than(m, was.compactMap(\.distanceM), still: UnitText.imperial ? 160.9 : 100) { UnitText.far($0) }]).padding(.top, 20)
                 } else if let k = r.energyKcal {
                     Three([(String(Int(k.rounded())), "Calories")]).padding(.top, 20)
                 }
                 if x.route.count > 1 { Section2("Route"); RouteShape(p: x.route) }
-                if x.zones.dropFirst().reduce(0, +) >= 0.5 { Section2("Time in each zone"); ZoneBars(zones: x.zones) }
+                if x.zones.dropFirst().reduce(0, +) >= 0.5 { Section2("Time in each zone"); ZoneBars(zones: x.zones, resting: x.resting, highest: x.highest) }
                 if let d = x.drop, d.end > d.after {
                     Section2("After you stopped")
                     Row("Your heart rate fell by \(d.end - d.after)", "In the first minute, from \(d.end) to \(d.after) bpm. The faster, the fitter.", first: true)
@@ -113,6 +121,14 @@ struct WorkoutView: View {
             Button("Delete", role: .destructive) { Task { await model.repo.deleteWorkout(w.row); dismiss(); await store.workoutsChanged() } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Your heart rate and the day’s strain stay.") }
+    }
+
+    /// The last ten of the same sport before this one.
+    private var earlier: [WorkoutRow] { Array(store.workouts.map(\.row).filter { $0.sport == w.row.sport && $0.startTs < w.row.startTs }.prefix(10)) }
+    /// "4 more than usual", from three of the same sport before it or more. Within `still` of the usual, it's "as usual".
+    static func than(_ v: Double, _ earlier: [Double], still: Double = 1, _ say: (Double) -> String) -> String? {
+        guard let d = Usual.against(v, earlier) else { return nil }
+        return abs(d) < still ? "as usual" : "\(say(abs(d))) \(d > 0 ? "more" : "less") than usual"
     }
 
     private func change(_ sport: String) {

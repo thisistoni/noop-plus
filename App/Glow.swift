@@ -168,13 +168,15 @@ struct Dotted: View {
 struct DotBar: View {
     let from: Double, to: Double, col: RGB
     var order = 0                       // rows below start a little later
+    var usual: ClosedRange<Double>?     // the usual stretch, as quiet dots where nothing is lit
     var body: some View {
-        Dots("\(from) \(to) \(col.r) \(col.g) \(col.b)") { s in
+        Dots("\(from) \(to) \(col.r) \(col.g) \(col.b) \(usual.map { "\($0)" } ?? "")") { s in
             let n = max(8, Int(s.width / 8.4)), step = s.width / CGFloat(n), first = min(n - 1, Int(from * Double(n)))
             return (0..<n).map { i in
                 // Something to see even when the share is smaller than one dot.
                 let m = (Double(i) + 0.5) / Double(n), on = (m >= from && m <= to) || (i == first && to > from)
-                return Dot(x: (CGFloat(i) + 0.5) * step, y: s.height / 2, r: on ? min(3.4, step * 0.4) : 1.3, c: on ? col : .dim, delay: Double(order) * 0.06 + Double(i) * 0.008)
+                let quiet = !on && usual?.contains(m) == true
+                return Dot(x: (CGFloat(i) + 0.5) * step, y: s.height / 2, r: on ? min(3.4, step * 0.4) : quiet ? 2.3 : 1.3, c: on ? col : quiet ? col.times(0.5) : .dim, delay: Double(order) * 0.06 + Double(i) * 0.008)
             }
         }
         .frame(height: 12)

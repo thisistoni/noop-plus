@@ -384,8 +384,12 @@ struct AlarmView: View {
                     // An empty choice would mean every day, so the last one stays.
                     if !on { a.plan.days.insert(w) } else if a.plan.days.count > 1 { a.plan.days.remove(w) }
                 } label: {
-                    Text(cal.veryShortStandaloneWeekdaySymbols[w - 1]).font(.g(15, .semi)).foregroundStyle(on ? .black : C.grey)
-                        .frame(width: 40, height: 40).background(on ? .white : C.card, in: Circle()).frame(maxWidth: .infinity, minHeight: 48)
+                    // While the alarm is off, its days stay marked, but quietly, so nothing looks switched on.
+                    let lit = on && a.plan.on
+                    Text(cal.veryShortStandaloneWeekdaySymbols[w - 1]).font(.g(15, .semi)).foregroundStyle(lit ? .black : on ? C.sub : C.faint)
+                        .frame(width: 40, height: 40).background(lit ? .white : C.card, in: Circle())
+                        .overlay { if on && !lit { Circle().strokeBorder(C.faint, lineWidth: 1.5) } }
+                        .frame(maxWidth: .infinity, minHeight: 48).animation(.easeOut(duration: 0.2), value: lit)
                 }
                 .buttonStyle(Press()).accessibilityLabel(cal.weekdaySymbols[w - 1]).accessibilityAddTraits(on ? .isSelected : [])
             }

@@ -101,6 +101,7 @@ struct RootView: View {
         #if DEBUG
             .overlay { if CommandLine.arguments.contains("--faces") { Faces() } }
             .overlay { if CommandLine.arguments.contains("--rings") { RingStates() } }
+            .overlay { if CommandLine.arguments.contains("--glyphs") { GlyphSheet() } }
         #endif
     }
     private var content: some View {
@@ -130,9 +131,11 @@ struct RootView: View {
             if CommandLine.arguments.contains("--film-ask") { tab = .ask; try? await Task.sleep(for: .seconds(2.5)); NotificationCenter.default.post(name: Debug.film, object: -1) }
             if CommandLine.arguments.contains("--server-actions") { await Debug.actions(server) }
             if let l = Debug.link { await server.link(l.0, code: l.1) }
+            if CommandLine.arguments.contains("--demo-day") { await Debug.day(model, store) }
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
             if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
             if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
+            if let b = Debug.arg("--demo-battery").flatMap(Double.init) { model.live.batteryPct = b; model.live.charging = false }
             if CommandLine.arguments.contains("--demo-log") { Debug.log(model) }
             if let p = Debug.place { door.go(p) }
             if let k = Debug.draft { session.draft = k }
@@ -412,15 +415,35 @@ enum Debug {
         m.live.connected = true; m.live.encryptedBond = true; m.live.batteryPct = 80
         Task { var t = 0.0; while true { m.live.heartRate = Int(71 + 5 * sin(t / 9)); t += 1; try? await Task.sleep(for: .seconds(1)) } }
     }
-    /// `--demo-heart` gives the last three days of the demo a made-up heart rate, so the day charts have something to show.
+    /// `--demo-day` fills today, once: coffee twice and a big meal, a nap, and two workouts close together, spread over the hours awake so far.
+    @MainActor static func day(_ model: AppModel, _ store: DayStore) async {
+        while !store.loaded { try? await Task.sleep(for: .milliseconds(200)) }
+        let now = Int(Date().timeIntervalSince1970), up = store.today?.night?.end ?? now - 6 * 3600, span = Double(max(4 * 3600, now - up))
+        let at = { (f: Double) in up + Int(span * f) }, date = { (t: Int) in Date(timeIntervalSince1970: Double(t)) }
+        if !Moments.shared.entries(model).contains(where: { Calendar.current.isDateInToday($0.at) }) {
+            Moments.shared.log("Coffee", at: date(at(0.08)), model); Moments.shared.log("Coffee", at: date(at(0.3)), model); Moments.shared.log("Big meal", at: date(at(0.32)), model)
+        }
+        if store.today?.naps.isEmpty != false { await store.addSleep(start: date(at(0.4)), end: date(at(0.4) + 1500)) }
+        if !store.workouts.contains(where: { $0.row.source == "manual" && Calendar.current.isDateInToday($0.start) }) {
+            for (f, len, sport, avg, strain, km) in [(0.6, 0.12, "Cycling", 141, 38.0, 14_200.0), (0.75, 0.08, "Strength", 118, 19.0, 0)] {
+                let s = at(f), e = s + Int(span * len)
+                await model.repo.saveManualWorkout(WorkoutRow(startTs: s, endTs: e, sport: sport, source: "manual", durationS: Double(e - s), energyKcal: Double(e - s) / 6, avgHr: avg,
+                                                              maxHr: avg + 24, strain: strain, distanceM: km > 0 ? km : nil, zonesJSON: nil, notes: nil, steps: nil))
+            }
+            await store.workoutsChanged()
+        }
+    }
+    /// `--demo-heart` gives the last three weeks of the demo a made-up heart rate, so the day charts and the usual stress have something to show.
     @MainActor static func heart(_ model: AppModel, _ store: DayStore) async {
-        let now = Int(Date().timeIntervalSince1970), from = now - 3 * 86_400
+        let now = Int(Date().timeIntervalSince1970), from = now - 22 * 86_400
         var hr: [HRSample] = []
         for t in stride(from: from, to: now, by: 20) {
             let x = Double(t), h = Calendar.current.component(.hour, from: Date(timeIntervalSince1970: x))
-            let asleep = store.days.prefix(4).contains { $0.night.map { t >= $0.start && t <= $0.end } ?? false }
-            var v = asleep ? 54 + 4 * sin(x / 5400) : 74 + 9 * sin(x / 2900) + 5 * sin(x / 611) + (h >= 12 && h < 14 ? 8 : 0)
-            if let w = store.workouts.prefix(20).first(where: { t >= $0.row.startTs && t <= $0.row.endTs }) {
+            let asleep = store.days.prefix(25).contains { $0.night.map { t >= $0.start && t <= $0.end } ?? false || $0.naps.contains { t >= $0.start && t <= $0.end } }
+            // A busy afternoon on some days, and the hour after lunch a little higher.
+            let busy = (t / 86_400) % 3 != 1 && h >= 15 && h < 17 ? 16 + 6 * sin(x / 900) : 0
+            var v = asleep ? 54 + 4 * sin(x / 5400) : 74 + 9 * sin(x / 2900) + 5 * sin(x / 611) + (h >= 12 && h < 14 ? 8 : 0) + busy
+            if let w = store.workouts.prefix(40).first(where: { t >= $0.row.startTs && t <= $0.row.endTs }) {
                 let p = Double(t - w.row.startTs); v = 92 + 52 * min(1, p / 500) + 13 * sin(p / 190)
             }
             if CommandLine.arguments.contains("--demo-found"), t > now - 10_800, t < now - 7_800 { let p = Double(t - now + 10_800); v = 88 + 60 * min(1, p / 400) + 9 * sin(p / 150) }
@@ -479,6 +502,8 @@ enum Debug {
         await model.repo.deleteAllPeriodStarts()
         let first = DayStore.number(Date()) - day + 1, starts = [0, 28, 57, 85, 115].map { first - $0 }
         for s in starts { await model.repo.logPeriodStart(day: Repository.localDayKey(DayStore.date(s))) }
+        // Ends for most of them: the one now once it's over, and all but one before it, which keeps only its start, as older logs do.
+        for (i, s) in starts.enumerated() where (i == 0 && day > 6) || i == 1 || i >= 3 { await model.repo.logPeriodEnd(day: Repository.localDayKey(DayStore.date(s + (i == 1 ? 5 : 4)))) }
         guard let db = try? await model.repo.storeHandle() else { return }
         let rows = ((try? await db.dailyMetrics(deviceId: model.repo.deviceId, from: "2000-01-01", to: "2100-01-01")) ?? []).compactMap { d -> DailyMetric? in
             guard let data = try? JSONEncoder().encode(d), var o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let x = store.days.first(where: { $0.key == d.day }) else { return nil }
@@ -500,7 +525,7 @@ enum Debug {
     }
     /// `--demo-log` fills the log with coffee most afternoons and alcohol some evenings of the last five weeks.
     @MainActor static func log(_ m: AppModel) {
-        guard Moments.shared.entries(m).isEmpty else { return }
+        guard !Moments.shared.entries(m).contains(where: { !Calendar.current.isDateInToday($0.at) }) else { return }
         let day = Calendar.current.startOfDay(for: Date())
         for o in 0..<35 {
             let d = day.addingTimeInterval(Double(-o) * 86_400)

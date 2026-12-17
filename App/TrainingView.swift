@@ -88,7 +88,7 @@ struct TrainingView: View {
             }
             if let z = store.weekZones, z.dropFirst().reduce(0, +) >= 1 {
                 Section2("Time in each zone, last 7 days")
-                ZoneBars(zones: z)
+                ZoneBars(zones: z, resting: store.resting(store.today), highest: store.highest)
             }
         }
         .formulaSheet($sheet)
@@ -128,7 +128,7 @@ struct WorkoutLine: View {
     let open: () -> Void
     var body: some View {
         Row(w.name, "\(w.when), \(Fmt.span(w.minutes).replacingOccurrences(of: " minutes", with: " min"))",
-            value: w.row.strain.map { String(Int($0.rounded())) } ?? "", dot: C.amber, first: first, action: open)
+            value: w.row.strain.map { String(Int($0.rounded())) } ?? "", glyph: (.sport(w.row.sport), C.amber), first: first, action: open)
     }
 }
 
@@ -173,6 +173,7 @@ private struct WeekChart: View {
 /// One bar for each of the five zones.
 struct ZoneBars: View {
     let zones: [Double]
+    var resting: Double?, highest: Double?
     @State private var on = false
     @Environment(\.accessibilityReduceMotion) private var calm
     var body: some View {
@@ -180,7 +181,14 @@ struct ZoneBars: View {
         ForEach(1..<6, id: \.self) { i in
             if zones.count == 6 {
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack { Text(Say.zones[i]); Spacer(); Text(time(zones[i])).monospacedDigit() }.font(.g(17, .medium))
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(Say.zones[i]).font(.g(17, .medium))
+                        if let r = resting, let h = highest, h > r {
+                            let edge = { (k: Int) in Int((r + (h - r) * Double(40 + k * 10) / 100).rounded(.up)) }
+                            Text(i == 5 ? "\(edge(5)) bpm and up" : "\(edge(i)) to \(edge(i + 1) - 1) bpm").font(.g(15)).foregroundStyle(C.grey).monospacedDigit()
+                        }
+                        Spacer(); Text(time(zones[i])).font(.g(17, .medium)).monospacedDigit()
+                    }
                     GeometryReader { g in
                         Rectangle().fill(zones[i] >= 0.5 ? C.zones[i] : C.line).frame(width: max(2, zones[i] / top * g.size.width))
                             .scaleEffect(x: on ? 1 : 0, anchor: .leading)
@@ -233,7 +241,7 @@ struct StartSheet: View {
             SportPicker(title: "Start a workout") { go($0) }
         } else {
             Text("Start a workout").font(.g(20, .medium)).tracking(-0.2).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
-            ForEach(Array(usual.enumerated()), id: \.element.name) { i, s in Row(s.name, s.sub, first: i == 0) { go(s.name) } }
+            ForEach(Array(usual.enumerated()), id: \.element.name) { i, s in Row(s.name, s.sub, glyph: (.sport(s.name), C.amber), first: i == 0) { go(s.name) } }
             Row("Something else", "Pick from the full list") { withAnimation(.snappy) { all = true } }
             Row("Add one you’ve already done", "Your strap has the heart rate for it") {
                 session.choosing = false
@@ -257,7 +265,7 @@ struct SportPicker: View {
         TextField("Search", text: $q).font(.g(17)).autocorrectionDisabled().submitLabel(.done)
             .padding(.horizontal, 18).frame(height: 52).background(Color(hex: 0x0B0D11), in: RoundedRectangle(cornerRadius: 18)).padding(.top, 14).padding(.bottom, 6)
         LazyVStack(spacing: 0) {
-            ForEach(Array(WorkoutCatalog.matching(q).enumerated()), id: \.element.id) { i, s in Row(s.name, first: i == 0) { pick(s.name) } }
+            ForEach(Array(WorkoutCatalog.matching(q).enumerated()), id: \.element.id) { i, s in Row(s.name, glyph: (.sport(s.name), C.amber), first: i == 0) { pick(s.name) } }
         }
         .frame(minHeight: 520, alignment: .top)
     }

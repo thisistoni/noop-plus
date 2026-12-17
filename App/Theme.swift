@@ -150,6 +150,8 @@ struct Row<Trail: View>: View {
     let title: String
     var sub = ""
     var dot: Color?
+    /// A drawing before the title, in place of the dot: a sport, the moon, what was logged.
+    var glyph: (Glyph, Color)?
     var first = false
     var action: (() -> Void)?
     @ViewBuilder var trail: Trail
@@ -163,7 +165,7 @@ struct Row<Trail: View>: View {
     }
     private var content: some View {
         HStack(spacing: 14) {
-            if let dot { Circle().fill(dot).frame(width: 9, height: 9) }
+            if let glyph { GlyphView(g: glyph.0, color: glyph.1, size: 22).padding(.horizontal, -3) } else if let dot { Circle().fill(dot).frame(width: 9, height: 9) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.g(17))
                 if !sub.isEmpty { Text(sub).font(.g(15)).foregroundStyle(C.grey) }
@@ -176,9 +178,9 @@ struct Row<Trail: View>: View {
     }
 }
 extension Row where Trail == Text {
-    init(_ title: String, _ sub: String = "", value: String = "", dot: Color? = nil, first: Bool = false,
+    init(_ title: String, _ sub: String = "", value: String = "", dot: Color? = nil, glyph: (Glyph, Color)? = nil, first: Bool = false,
          action: (() -> Void)? = nil) {
-        self.init(title: title, sub: sub, dot: dot, first: first, action: action) { Text(value) }
+        self.init(title: title, sub: sub, dot: dot, glyph: glyph, first: first, action: action) { Text(value) }
     }
 }
 

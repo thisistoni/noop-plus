@@ -143,6 +143,9 @@ struct LogView: View {
             if let c = cards {
                 if c.isEmpty { Text("Nothing logged yet. Tap Coffee or anything else on Today when it happens, and it builds up here.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 10) }
                 ForEach(c) { LogCardView(c: $0) }
+                if c.contains(where: { $0.lines.contains { !$0.sure } }) {
+                    Text("A number in grey could still be chance. It firms up the more you log.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+                }
             }
             Section2("More")
             Row("All entries", "Also the moments you marked on the strap", first: true) { path.append(.moments) }
@@ -208,7 +211,7 @@ struct LogCard: Identifiable {
                     guard let r = BehaviorInsights.effect(behaviorDays: with, controlDays: Set(since), outcomeByDay: v, behavior: tag, outcome: name) else { continue }
                     let d = Int(r.delta.rounded())
                     let word = (d == 0 ? "The same" : "\(abs(d))\(unit) \(d < 0 ? "lower" : "higher")") + " the morning after, over \(r.nWith) mornings"
-                    c.lines.append(.init(name: name, short: d == 0 ? "±0" : "\(d > 0 ? "+" : "−")\(abs(d))", text: r.significant ? word : word + ". Could be chance",
+                    c.lines.append(.init(name: name, short: d == 0 ? "±0" : "\(d > 0 ? "+" : "−")\(abs(d))", text: word,
                                          sure: r.significant && d != 0, good: d == 0 ? nil : (d > 0) == up))
                 }
             }
