@@ -897,6 +897,10 @@ final class IntelligenceEngine: ObservableObject {
         // Kotlin post-offload gate makes the same point in its own words: "captured before the run,
         // written only on success".
         let owedToken = RescoreBackgroundScheduler.markRescoreOwed(passStarting: true)
+        // Noop+: the need and regular hours the app worked out for each night (`SleepBook`), so the stored sleep
+        // score and recovery's sleep part are the ones the pages show. What was used is noted for the app to compare.
+        SleepBook.Saved.forScoring = SleepBook.Saved.load() ?? SleepBook.Saved()
+        var sleepBookUsed: [String: [Double]] = [:]
         let up = UserProfile(weightKg: profile.weightKg, heightCm: profile.heightCm,
                              age: Double(profile.age), sex: profile.sex,
                              stepTicksPerStep: profile.stepTicksPerStep)
@@ -2344,8 +2348,9 @@ final class IntelligenceEngine: ObservableObject {
             // same `night.nightlySkin` the line above takes the deviation from — so the two can never
             // describe different nights, and no second derivation exists to drift.
             dailies.append(daily)
-            if let rest = AnalyticsEngine.Rest.composite(daily: daily) {
+            if let rest = SleepBook.Saved.forScoring.score(daily) {
                 restPoints.append(MetricPoint(day: daily.day, key: "sleep_performance", value: rest))
+                sleepBookUsed[daily.day] = SleepBook.Saved.forScoring.used(daily.day)
             }
             if let onset = physiologicalSteps.onsetByWakeDay[daily.day] {
                 restPoints.append(MetricPoint(day: daily.day,
@@ -2509,8 +2514,9 @@ final class IntelligenceEngine: ObservableObject {
                 dailies.append(scored)
                 importScoredDays.insert(w.day)
                 resolvedScoreOwnerByDay[w.day] = source
-                if let rest = AnalyticsEngine.Rest.composite(daily: scored) {
+                if let rest = SleepBook.Saved.forScoring.score(scored) {
                     restPoints.append(MetricPoint(day: w.day, key: "sleep_performance", value: rest))
+                    sleepBookUsed[w.day] = SleepBook.Saved.forScoring.used(w.day)
                 }
                 out.append(Computed(day: w.day, recovery: recovery, strain: scored.strain,
                                     sleepMin: scored.totalSleepMin, hrv: scored.avgHrv, rhr: scored.restingHr,
@@ -3084,7 +3090,7 @@ final class IntelligenceEngine: ObservableObject {
         }
         // New-data debt does not invalidate the repair writes that just succeeded (#2606).
         // Cancellation and persistence failures still leave the repair flags unset.
-        if !Task.isCancelled { onPersisted?() }
+        if !Task.isCancelled { SleepBook.Saved.noteUsed(sleepBookUsed); onPersisted?() }
     }
 
     /// UserDefaults key for the #836 idle-tick gate: the complete raw-analysis fingerprint the last completed
@@ -3092,7 +3098,7 @@ final class IntelligenceEngine: ObservableObject {
     /// 21-day rescore; cleared implicitly by any scoring-stream insert (the fingerprint moves), so it self-heals.
     private static let analyzeWatermarkKey = "noop.analyzeWatermark"
     /// Raise this whenever a daily score is calculated differently.
-    private static let formulaVersion = "|formula2"
+    private static let formulaVersion = "|formula3"
 
     /// CAPTURE-B (#814/#799): build the universal `dayOwner …` self-diagnostic line VERBATIM (the Test
     /// Centre export parser depends on this exact shape). `readId` is the owner this day was read+scored
@@ -3326,7 +3332,7 @@ final class IntelligenceEngine: ObservableObject {
         // Charge enrichment: feed the Rest COMPOSITE (÷100) as the sleep-quality term instead of raw
         // efficiency, and fold in the night's skin-temp deviation. Both come from the persisted daily
         // fields (the raw streams are gone in pass 2). (Charge/Effort/Rest scoring redesign.)
-        let restQuality = AnalyticsEngine.Rest.composite(daily: daily).map { $0 / 100.0 } ?? daily.efficiency
+        let restQuality = SleepBook.Saved.forScoring.score(daily).map { $0 / 100.0 } ?? daily.efficiency
         return RecoveryScorer.recovery(hrv: hrvVal, rhr: Double(rhrVal), resp: daily.respRateBpm,
                                        hrvBaseline: hrvBase, rhrBaseline: baselines.restingHR,
                                        respBaseline: baselines.resp, sleepPerf: restQuality,
@@ -3347,7 +3353,7 @@ final class IntelligenceEngine: ObservableObject {
               let hrvBase = baselines.hrv else {
             return []
         }
-        let restQuality = AnalyticsEngine.Rest.composite(daily: daily).map { $0 / 100.0 } ?? daily.efficiency
+        let restQuality = SleepBook.Saved.forScoring.score(daily).map { $0 / 100.0 } ?? daily.efficiency
         let drivers = RecoveryScorer.chargeDrivers(hrv: hrvVal, rhr: Double(rhrVal), resp: daily.respRateBpm,
                                                    hrvBaseline: hrvBase, rhrBaseline: baselines.restingHR,
                                                    respBaseline: baselines.resp, sleepPerf: restQuality,
@@ -3374,7 +3380,7 @@ final class IntelligenceEngine: ObservableObject {
             return ["charge day=\(daily.day) nilScore reason=missingInput "
                 + "(hrv/rhr/hrvBaseline required)"]
         }
-        let restQuality = AnalyticsEngine.Rest.composite(daily: daily).map { $0 / 100.0 } ?? daily.efficiency
+        let restQuality = SleepBook.Saved.forScoring.score(daily).map { $0 / 100.0 } ?? daily.efficiency
         let (_, trace) = RecoveryScorer.recoveryTrace(
             hrv: hrvVal, rhr: Double(rhrVal), resp: daily.respRateBpm,
             hrvBaseline: hrvBase, rhrBaseline: baselines.restingHR,

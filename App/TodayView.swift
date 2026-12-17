@@ -258,7 +258,7 @@ private struct DayContent: View {
                 }
             }
             if let b = bed, let w = store.wake {
-                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(w - b - 10))) before \(store.wakeIsAlarm ? "your alarm" : "you usually get up"), at \(Fmt.clock(minutes: w))", first: target == nil) { path.append(.alarm) }
+                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(w - b - 10))) before \(store.wakePhrase), at \(Fmt.clock(minutes: w))", first: target == nil) { path.append(.alarm) }
             }
         }
     }

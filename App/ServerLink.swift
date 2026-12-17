@@ -1,5 +1,6 @@
 import CryptoKit
 import Network
+import StrandAnalytics
 import SwiftUI
 import WhoopStore
 
@@ -114,6 +115,7 @@ final class ServerLink: ObservableObject {
 
     private func push(again: Bool = true) async throws {
         var sent = (try? JSONDecoder().decode(Sent.self, from: Data(contentsOf: Self.sentFile))) ?? Sent()
+        await workOutExtras()
         let all = await records(), known = Set(all.map(\.key))
         var changed: [Record] = []
         for r in all where sent.hashes[r.key] != r.hash { changed.append(r) }
@@ -141,9 +143,11 @@ final class ServerLink: ObservableObject {
         } while i < changed.count
     }
 
-    private func record(_ kind: String, _ id: String, _ d: [String: Any?]) -> Record {
+    /// `salt` changes the hash without being sent: raising it sends those records once more, with what's added at send time.
+    private func record(_ kind: String, _ id: String, _ d: [String: Any?], salt: Int = 0) -> Record {
         let data = d.compactMapValues { $0 }
-        let j = (try? JSONSerialization.data(withJSONObject: data, options: .sortedKeys)) ?? Data()
+        var h = data; if salt > 0 { h["~"] = salt }
+        let j = (try? JSONSerialization.data(withJSONObject: h, options: .sortedKeys)) ?? Data()
         return Record(kind: kind, id: id, data: data, hash: SHA256.hash(data: j).prefix(8).map { String(format: "%02x", $0) }.joined())
     }
 
@@ -151,6 +155,9 @@ final class ServerLink: ObservableObject {
     private func records() async -> [Record] {
         func r(_ v: Double?, _ d: Double = 1) -> Double? { v.map { ($0 * d).rounded() / d } }
         var out: [Record] = []
+        let extras = Self.extras
+        let logs = Dictionary(grouping: Moments.shared.entries(model), by: { Fmt.string($0.at, "yyyy-MM-dd") })
+        func at(_ t: Int) -> String { Fmt.string(Date(timeIntervalSince1970: TimeInterval(t)), "yyyy-MM-dd'T'HH:mm") }
         for d in store.days where !d.isEmpty {
             let m = d.metric
             var x: [String: Any?] = ["date": d.key, "recovery": d.recovery, "sleep_score": r(d.sleepScore), "strain": r(store.strain(d))]
@@ -159,13 +166,17 @@ final class ServerLink: ObservableObject {
             x["fell_asleep"] = d.night.map { Fmt.clock($0.start) }; x["woke_up"] = d.night.map { Fmt.clock($0.end) }
             x["hrv_ms"] = r(m?.avgHrv); x["resting_bpm"] = m?.restingHr; x["breathing"] = r(m?.respRateBpm, 10)
             x["skin_temp_diff_c"] = r(store.value(.temp, d), 10); x["spo2_pct"] = r(m?.spo2Pct); x["steps"] = store.value(.steps, d).map { Int($0) }
+            x["naps"] = d.naps.sorted { $0.start < $1.start }.map { ["start": at($0.start), "end": at($0.end), "asleep_min": Int($0.asleepMin.rounded())] }
+            if d.night != nil || d.sleepMin != nil, let b = d.book { x["sleep_need_min"] = Int(b.aim.rounded()); x["sleep_debt_min"] = Int(b.debtBefore.rounded()) }
+            if let e = extras[d.key], e.count == 2 { x["stress"] = e[0] >= 0 ? r(e[0], 10) : nil; x["unrecorded_min"] = e[1] >= 0 ? Int(e[1]) : nil }
+            x["logs"] = (logs[d.key] ?? []).sorted { $0.at < $1.at }.prefix(60).map { ["at": Fmt.string($0.at, "yyyy-MM-dd'T'HH:mm"), "what": $0.tag] }
             out.append(record("day", d.key, x))
         }
         for w in store.workouts {
             let s = Fmt.string(w.start, "yyyy-MM-dd'T'HH:mm"), row = w.row
             var x: [String: Any?] = ["start": s, "sport": w.name, "minutes": r(w.minutes), "strain": r(row.strain)]
             x["average_bpm"] = row.avgHr; x["highest_bpm"] = row.maxHr; x["distance_m"] = r(row.distanceM); x["energy_kcal"] = r(row.energyKcal)
-            out.append(record("workout", "\(s) \(row.startTs) \(row.sport)".prefix(110).description, x))
+            out.append(record("workout", "\(s) \(row.startTs) \(row.sport)".prefix(110).description, x, salt: 2))
         }
         for (day, e) in Dictionary(grouping: await model.repo.journalEntries(days: 730), by: \.day) {
             let yes = e.filter(\.answeredYes).map { Habit.label($0.question) }.sorted(), no = e.filter { !$0.answeredYes }.map { Habit.label($0.question) }.sorted()
@@ -178,11 +189,29 @@ final class ServerLink: ObservableObject {
         }
         let person: [String: Any] = ["age": p.age, "sex": p.sex, "height_cm": Int(p.heightCm), "weight_kg": Int(p.weightKg), "highest_bpm": Int(store.highest)]
         let aim = store.today?.recovery.map { Say.target($0) }
-        out.append(record("profile", "me", ["person": person, "normal": normal, "strain_target": aim.map { ["from": $0.lowerBound, "to": $0.upperBound] }]))
+        // Tonight: the night's aim (need plus catch-up, minus naps), the debt going in, and when to be in bed.
+        let tonight: [String: Any]? = store.tonight.map { t in
+            var x: [String: Any] = ["need_min": Int(t.aim.rounded()), "debt_min": Int(t.debt.rounded()), "usual_need_min": Int(t.need.minutes.rounded())]
+            if let b = store.bedtime { x["bed_by"] = Fmt.clock(minutes: b) }
+            return x
+        }
+        out.append(record("profile", "me", ["person": person, "normal": normal, "strain_target": aim.map { ["from": $0.lowerBound, "to": $0.upperBound] },
+                                            "tz": TimeZone.current.identifier, "sleep_tonight": tonight]))
         return out
     }
     /// Reading a day's heart rate takes longer, so it's only done for days that get sent.
     private func withHeart(_ r: Record) async -> [String: Any] {
+        if r.kind == "workout", let s = r.data["start"] as? String, let w = store.workouts.first(where: { Fmt.string($0.start, "yyyy-MM-dd'T'HH:mm") == s && r.id.contains(" \($0.row.startTs) ") }) {
+            // One whole number per minute from the start, 0 where nothing was measured. Twelve hours at most.
+            let a = w.row.startTs, n = min(720, max(1, Int((Double(w.row.endTs - a) / 60).rounded(.up))))
+            var by = [Int](repeating: 0, count: n)
+            for b in await model.repo.hrBuckets(from: a, to: a + n * 60 - 1, bucketSeconds: 60) {
+                let i = (b.ts - a) / 60; if (0..<n).contains(i) { by[i] = Int(b.bpm.rounded()) }
+            }
+            guard by.contains(where: { $0 > 0 }) else { return r.data }
+            var x = r.data; x["heart_by_minute"] = by
+            return x
+        }
         guard r.kind == "day", let d = store.days.first(where: { $0.key == r.id }) else { return r.data }
         let c = Calendar.current, a = c.startOfDay(for: d.date), b = c.date(byAdding: .day, value: 1, to: a) ?? a
         var sum = [Double](repeating: 0, count: 24), n = sum
@@ -192,6 +221,39 @@ final class ServerLink: ObservableObject {
         guard n.contains(where: { $0 > 0 }) else { return r.data }
         var x = r.data; x["heart_by_hour"] = (0..<24).map { n[$0] > 0 ? Int((sum[$0] / n[$0]).rounded()) : 0 }
         return x
+    }
+
+    /// Stress and unrecorded minutes take long to work out, so each finished day is worked out once, a few per sync, newest first.
+    private static let extrasKey = "server.extras.v2"
+    private static var extras: [String: [Double]] { (UserDefaults.standard.dictionary(forKey: extrasKey) as? [String: [Double]]) ?? [:] }
+    private func workOutExtras() async {
+        var e = Self.extras, done = 0
+        let now = Int(Date().timeIntervalSince1970)
+        for d in store.days.prefix(31) where d.offset > 0 && !d.isEmpty && e[d.key] == nil {
+            guard done < 4, !Task.isCancelled else { break }
+            let c = Calendar.current, a = Int(c.startOfDay(for: d.date).timeIntervalSince1970)
+            let b = Int((c.date(byAdding: .day, value: 1, to: d.date).map { c.startOfDay(for: $0) } ?? d.date).timeIntervalSince1970)
+            guard b <= now else { continue }
+            let buckets = await model.repo.hrBuckets(from: a, to: b - 1, bucketSeconds: 60)
+            // A day without a single reading came from somewhere else (an import), so there's nothing to say about the strap.
+            let unrecorded = buckets.isEmpty ? -1 : Double(max(0, (b - a) / 60 - Set(buckets.map { ($0.ts - a) / 60 }).count))
+            e[d.key] = [await dayStress(d, a, b) ?? -1, unrecorded]
+            done += 1
+        }
+        let keep = Set(store.days.prefix(40).map(\.key))
+        e = e.filter { keep.contains($0.key) }
+        if e != Self.extras { UserDefaults.standard.set(e, forKey: Self.extrasKey) }
+    }
+    /// Mean stress over the day's waking hours: the day's heart rate without any sleep in it, as the Stress page reads it.
+    private func dayStress(_ d: Day, _ a: Int, _ b: Int) async -> Double? {
+        let repo = model.repo
+        let sleep = store.days.filter { abs($0.offset - d.offset) <= 1 }.flatMap { [$0.night].compactMap { $0 } + $0.naps }.map { ($0.start, $0.end) }
+        let hr = await repo.hrSamples(from: a, to: b - 1, limit: 200_000).filter { s in !sleep.contains { $0.0 <= s.ts && s.ts <= $0.1 } }
+        guard hr.count >= DaytimeStress.minHourHRSamples else { return nil }
+        let gravity = await repo.gravitySamplesUnion(from: a, to: b - 1, limit: 200_000)
+        let start = Date(timeIntervalSince1970: Double(a)), tz = TimeZone.current.secondsFromGMT(for: start)
+        let mode = await DaytimeStressMode.selected(repo: repo, startOfToday: Calendar.current.startOfDay(for: start), personalBaseline: true)
+        return await Task.detached(priority: .utility) { DaytimeStress.analyze(hr: hr, rr: [], gravity: gravity, tzOffsetSeconds: tz, mode: mode, includeTimeline: false, anyHour: true) }.value.dayMean
     }
 
     // MARK: Backups

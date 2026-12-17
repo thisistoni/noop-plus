@@ -12,17 +12,22 @@ enum AskContext {
         t += "Person: \(p.age) years, \(p.sex), \(Int(p.heightCm)) cm, \(Int(p.weightKg)) kg. Highest heart rate \(Int(store.highest)) bpm.\n"
         if let r = store.today?.recovery { let a = Say.target(r); t += "Strain that suits today: \(r < 34 ? "under \(a.upperBound)" : "\(a.lowerBound) to \(a.upperBound)").\n" }
         if let w = store.usualWake { t += "Usually gets up at \(Fmt.clock(minutes: w)).\n" }
-        if let n = store.tonight { t += "Sleep to aim for tonight: \(Fmt.hours(n.totalMin)) (usual \(Fmt.hours(n.baseMin)), plus \(Fmt.hours(n.debtMin)) owed, minus \(Fmt.hours(n.napMin)) of naps, at least 6 h)\(store.bedtime.map { ", in bed by \(Fmt.clock(minutes: $0))" } ?? "").\n" }
+        if let n = store.tonight {
+            t += "Sleep need, what they usually need: \(Fmt.hours(n.need.minutes)) (\(n.need.source == .own ? "set by them" : n.need.source == .start ? "starting value for their age, not learned yet" : "learned from \(n.need.nights) nights they woke on their own")).\n"
+            t += "Sleep debt now: \(Fmt.hours(n.debt)). Tonight's aim, need plus catch-up: \(Fmt.hours(n.aim)) (need \(Fmt.hours(n.need.minutes)), plus \(Fmt.hours(n.catchUp)) to catch up, which is half the debt and 1 h at most, minus \(Fmt.hours(n.naps)) of naps, at least 6 h)\(store.bedtime.map { ", in bed by \(Fmt.clock(minutes: $0))" } ?? "").\n"
+        }
         let n = Signal.allCases.compactMap { s in store.normal(s).map { "\(s.name) \(s.text($0.low)) to \(s.text($0.high)) \(s.unit)" } }
         if !n.isEmpty { t += "Normal ranges: " + n.joined(separator: "; ") + ".\n" }
 
         let diary = Dictionary(grouping: await model.repo.journalEntries(days: 45).filter(\.answeredYes), by: \.day)
         t += "\n# Last 30 days, newest first\nA row belongs to the day the person woke up on. Sleep is the night before. Strain and steps are that day's.\n"
-        t += "date,weekday,recovery,sleep_score,asleep_h,bed,up,nap_h,deep_min,rem_min,strain,hrv_ms,resting_bpm,breathing,skin_temp_diff_c,spo2,steps,answered_yes\n"
+        t += "need_h is what they needed usually as known that evening, aim_h what that night should have been with catch-up, debt_h what was owed after it.\n"
+        t += "date,weekday,recovery,sleep_score,asleep_h,need_h,aim_h,debt_h,bed,up,nap_h,deep_min,rem_min,strain,hrv_ms,resting_bpm,breathing,skin_temp_diff_c,spo2,steps,answered_yes\n"
         for d in store.days.prefix(30) where !d.isEmpty {
             let m = d.metric
             var c: [String] = [d.key, Fmt.string(d.date, "EEE"), int(d.recovery.map(Double.init)), int(d.sleepScore)]
             c.append(d.sleepMin.map(Fmt.hm) ?? "")
+            c += [d.book.map { Fmt.hm($0.need.minutes) } ?? "", d.book.map { Fmt.hm($0.aim) } ?? "", d.book.map { Fmt.hm($0.debtAfter) } ?? ""]
             c.append(d.night.map { Fmt.clock($0.start) } ?? "")
             c.append(d.night.map { Fmt.clock($0.end) } ?? "")
             c.append(d.naps.isEmpty ? "" : Fmt.hm(d.naps.reduce(0) { $0 + $1.asleepMin }))

@@ -5,17 +5,19 @@ private typealias R = AnalyticsEngine.Rest
 
 /// The formula behind a score, filled in with that day's numbers.
 enum How: Identifiable {
-    case recovery(Day), sleep(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal), need, debt
+    case recovery(Day), sleep(Day), night(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal), need, debt, learned
     var id: String {
         switch self {
         case .recovery(let d): "r\(d.key)"
         case .sleep(let d): "s\(d.key)"
+        case .night(let d): "a\(d.key)"
         case .strain(let d): "l\(d.key)"
         case .workout(let w, _): "w\(w.id)"
         case .first: "f"
         case .range(let s): "n\(s.id)"
         case .need: "t"
         case .debt: "d"
+        case .learned: "u"
         }
     }
 }
@@ -48,11 +50,13 @@ private struct FormulaView: View {
         switch how {
         case .recovery(let d): recovery(d)
         case .sleep(let d): sleep(d)
+        case .night(let d): if let e = d.book { night(e, d) }
         case .workout(let w, let x): strain("How this workout’s strain is calculated", x.zones, x.resting, x.highest, w.row.strain)
         case .strain(let d): strain("How strain is calculated", store.details[d.key]?.zones ?? [], store.details[d.key]?.resting ?? 60, store.details[d.key]?.highest ?? 190, store.strain(d)).task { if store.details[d.key] == nil { await store.loadDetail(d.offset) } }
         case .range(let s): range(s)
         case .need: if let n = store.tonight { need(n) }
         case .debt: debt
+        case .learned: if let n = store.tonight?.need { learned(n) }
         case .first(let n):
             title("Why there’s no recovery yet")
             note("Recovery compares each night with your own normal, so Noop+ has to learn that first. It takes four nights, and \(n == 0 ? "none" : "\(n)") \(n == 1 ? "is" : "are") in so far.")
@@ -60,25 +64,62 @@ private struct FormulaView: View {
         }
     }
 
-    @ViewBuilder private func need(_ n: SleepNeed) -> some View {
-        let sum = n.baseMin + n.debtMin - n.napMin
+    @ViewBuilder private func need(_ n: SleepBook.Plan) -> some View {
+        let sum = n.need.minutes + n.catchUp - n.naps
         title("How tonight’s sleep is worked out")
-        note("Your usual need, plus sleep you still owe, minus naps since last night.")
-        result([("Usual need", Fmt.hours(n.baseMin)), ("Still owed from the last two weeks", "+ \(Fmt.hours(n.debtMin))"), ("Naps", "− \(Fmt.hours(n.napMin))")]
-               + (abs(sum - n.totalMin) > 1 ? [("All added up", Fmt.hours(max(0, sum)))] : []) + [("Tonight", Fmt.hours(n.totalMin))])
-        if sum < SleepNeed.lowest { note("A nap doesn’t replace a night, so it never goes below 6 hours.").padding(.bottom, 10) }
-        if sum > SleepNeed.highest { note("More than 9:30 h in one night isn’t realistic, so it stops there.").padding(.bottom, 10) }
-        note("A little over half of what you miss one night carries over to the next.")
+        note("What you need usually, plus part of what you still owe, minus naps since last night.")
+        result([("Your need", Fmt.hours(n.need.minutes)), ("Half of the \(Fmt.hours(n.debt)) owed, 1 h at most", "+ \(Fmt.hours(n.catchUp))"), ("Naps", "− \(Fmt.hours(n.naps))")]
+               + (abs(sum - n.aim) > 1 ? [("All added up", Fmt.hours(max(0, sum)))] : []) + [("Tonight", Fmt.hours(n.aim))])
+        if sum < SleepBook.shortestAimMin, n.aim >= SleepBook.shortestAimMin { note("A nap doesn’t replace a night, so it never goes below 6 hours.").padding(.bottom, 10) }
+        if sum > n.aim + 1 { note("More than 9:30 h in one night isn’t realistic, so it stops there.").padding(.bottom, 10) }
+        note("Catching up a little each night works better than all at once. The Sleep page shows each past night’s own aim, worked out the same way that evening.")
+    }
+
+    @ViewBuilder private func night(_ e: SleepBook.Entry, _ d: Day) -> some View {
+        title("What this night should have been")
+        note("Worked out the evening before, the same way as tonight’s: your need then, plus part of what you owed, minus naps since the night before.")
+        result([("Your need then", Fmt.hours(e.need.minutes)), ("Half of the \(Fmt.hours(e.debtBefore)) owed, 1 h at most", "+ \(Fmt.hours(e.catchUp))"),
+                ("Naps", "− \(Fmt.hours(e.naps))"), ("The night’s aim", Fmt.hours(e.aim))])
+        note("The sleep score measures the night against your need, \(Fmt.hours(e.need.minutes)). The aim is what would also have paid back some of the debt.")
+    }
+
+    @ViewBuilder private func learned(_ n: SleepBook.Need) -> some View {
+        title("How your need is learned")
+        if n.source == .own {
+            note("You set it yourself, so Noop+ uses that and learns nothing. Switch it off on this page to go back to what your nights say.")
+            result([("Your need", Fmt.hours(n.minutes))])
+        } else {
+            note("It starts at what’s usual for your age and learns from nights you woke on your own: no Noop+ alarm, or up 20 minutes before it, and the night before not short. Naps since the night before count with it.")
+            result(learnRows(n))
+            note("It moves 15 minutes a week at most and stays between 7:00 and 9:30 h, or 6:30 h after 20 such nights without signs of missing sleep.").padding(.bottom, 10)
+            if n.rebound { note("Your longer nights are much longer than your usual ones. That’s a sign of missing sleep, so your need doesn’t go lower for now.").padding(.bottom, 10) }
+            if let b = n.body {
+                note(b.costs ? "After nights shorter than \(Fmt.hours(max(n.minutes, n.prior))), your HRV was \(String(format: "%.1f", -b.difference)) spreads lower than after nights that reached it (\(b.shortNights) and \(b.enoughNights) mornings). So your need stays at least that."
+                             : "After shorter nights your HRV was no lower than after longer ones (\(b.shortNights) and \(b.enoughNights) mornings), so it doesn’t hold your need up.").padding(.bottom, 10)
+            }
+            note("Sure to within: 1.86 × the spread of the middle half of those nights ÷ √nights.")
+        }
+    }
+
+    private func learnRows(_ n: SleepBook.Need) -> [(String, String)] {
+        let w: Double = n.nights < SleepBook.startNights ? 0 : min(1, Double(n.nights) / Double(SleepBook.fullNights))
+        var r: [(String, String)] = [("Starting value", Fmt.hours(n.prior)), ("Nights you woke on your own, last 6 weeks", "\(n.nights)")]
+        if let u = n.usual { r.append(("Their middle", Fmt.hours(u))) }
+        r.append(("Weight: nights ÷ 21, 0 below 7", String(format: "%.2f", w)))
+        r.append(("Start + weight × (middle − start)", Fmt.hours(n.target)))
+        if let m = n.margin { r.append(("Sure to within", "± \(Int((m / 5).rounded()) * 5) min")) }
+        r.append(("Your need now", Fmt.hours(n.minutes)))
+        return r
     }
 
     @ViewBuilder private var debt: some View {
         title("How sleep debt is worked out")
-        note("Each night, what you needed and still owed is set against what you slept. A bit more than half of what’s missing carries over.")
-        if let b = store.debt(1), let s = store.credited(0), let now = store.debt() {
-            let left = max(0, DayStore.need + b - s)
-            result([("Needed last night", Fmt.hours(DayStore.need)), ("Owed before", "+ \(Fmt.hours(b))"), ("Slept, with naps", "− \(Fmt.hours(s))"), ("Missing", Fmt.hours(left)), ("× 0.55, owed now", Fmt.hours(now))])
+        note("Each night adds what it fell short of your need and takes off what it went over. On top, what’s owed halves every three nights on its own.")
+        if let b = store.debt(1), let s = store.credited(0), let now = store.debt(), let e = store.today?.book {
+            result([("Owed before", Fmt.hours(b)), ("× 0.794, what three nights halve", Fmt.hours(SleepBook.keep * b)), ("Your need then", "+ \(Fmt.hours(e.need.minutes))"),
+                    ("Slept, with naps", "− \(Fmt.hours(s))"), ("Owed now", Fmt.hours(now))])
         }
-        note("It only looks at the last 14 nights, less than 10 minutes counts as nothing, and extra sleep can’t be saved up for later.")
+        note("Less than 10 minutes counts as nothing, and extra sleep can’t be saved up for later. A night without readings only lets it fade; a night awake with the strap on counts as no sleep.")
     }
 
     @ViewBuilder private func range(_ s: Signal) -> some View {
@@ -105,26 +146,31 @@ private struct FormulaView: View {
         let z = d.terms.reduce(0) { $0 + $1.adds }, s = Int(DayStore.score(z).rounded())
         title("How recovery is calculated")
         note("Last night’s readings are compared with your own normal. The bigger the difference, the more it counts.")
+        if d.terms.isEmpty {
+            note(d.recovery == nil ? "There’s no recovery for this day." : "This day’s \(d.recovery!) wasn’t worked out by Noop+ from your own normal, for example because it came with an import, so its parts can’t be shown.").padding(.top, 12)
+        } else {
         table("Reading", "Weight", "Adds", d.terms.map { (.white, $0.name, $0.detail, "\(Int(($0.weight * 100).rounded()))%", Fmt.signed($0.adds, 2)) })
         result([("All added up", Fmt.signed(z, 2)), ("100 ÷ (1 + e^(−1.6 × (sum + 0.2)))", "\(s)")])
+        }
         note("A night exactly at your normal gives 58. From 67 you’re recovered, below 34 you’re run down. Your normal comes from the three weeks before that morning only, gives recent nights more weight, and needs four nights to start. Breathing and skin temperature count when they’re off in either direction.")
     }
 
     @ViewBuilder private func sleep(_ d: Day) -> some View {
         if let m = d.metric, let t = d.sleepMin, let e = m.efficiency, let score = d.sleepScore {
             let deep = m.deepMin ?? 0, good = (deep + (m.remMin ?? 0)) / t
-            let p = [min(1, t / DayStore.need), min(1, e),
+            let need = d.book?.need.minutes ?? SleepBook.prior(age: nil)
+            let p = [min(1, t / need), min(1, e),
                      min(1, good / R.restorativeTarget) * (R.deepFloorFactor + (1 - R.deepFloorFactor) * min(1, deep / t / R.deepShareTarget)),
                      d.regularity ?? R.neutralConsistency]
             let w = [R.wDuration, R.wEfficiency, R.wRestorative, R.wConsistency]
-            let n = [("Time asleep", "\(Fmt.hours(t)) of 8 h"), ("Efficiency", "Asleep for \(pct(e)) of your time in bed"),
+            let n = [("Time asleep", "\(Fmt.hours(t)) of the \(Fmt.hours(need)) you needed then"), ("Efficiency", "Asleep for \(pct(e)) of your time in bed"),
                      ("Deep and REM", "\(pct(good)) of the night, goal is 50%. Deep alone is \(pct(deep / t)), goal is 13%"),
                      ("Regular hours", d.regularity.map { "\(Int(($0 * 100).rounded())) of 100: how often you were asleep or awake at the same clock time a day later, over the last week" } ?? "Needs four nights close together, so it counts half")]
             title("How the sleep score is calculated")
             note("Four parts, with sleeping long enough counting most.")
             table("Part", "Weight", "Adds", n.indices.map { (.white, n[$0].0, n[$0].1, pct(w[$0]), String(format: "%.1f", p[$0] * w[$0] * 100)) })
             result([("Sleep score", "\(Int(score.rounded()))")])
-            note("The score rates the night against 8 hours, and the hours against the week before. Naps don’t change it. Little deep sleep lowers the deep and REM part. Recovery uses the night without the regular hours part.")
+            note("Time asleep is measured against your need as it was known that evening, not against the catch-up aim. Naps don’t change the score. Little deep sleep lowers the deep and REM part. Recovery uses this same score.")
         }
     }
 

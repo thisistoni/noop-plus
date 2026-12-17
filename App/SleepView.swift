@@ -91,16 +91,21 @@ struct SleepView: View {
     // MARK: The night
 
     @ViewBuilder private func night(_ d: Day, _ min: Double) -> some View {
-        let need = store.need(d)?.totalMin ?? DayStore.need, short = need - min
+        let aim = d.book?.aim ?? SleepBook.prior(age: nil), short = aim - min
         Headline(value: d.sleepScore.map { String(Int($0.rounded())) } ?? "–", name: "Sleep score",
                  line: store.rescoring ? "Working out your scores again." : d.night.map { "Asleep from \(Fmt.clock($0.start)) to \(Fmt.clock($0.end))" } ?? "Asleep for \(Fmt.span(min))",
                  info: d.sleepScore == nil ? nil : { sheet = .sleep(d) })
         if let n = d.night, !n.stages.isEmpty { DepthChart(n: n, change: store.canEdit(n, d) ? { draft = SleepDraft(n, nap: false) } : nil) }
-        let awake = d.night.map { Swift.max(0, Double($0.end - $0.start) / 60 - min) }
+        // Minutes with no readings at all count as neither, so they're said once, quietly, when there are some.
+        if let u = d.night?.unrecordedMin, u >= 1 {
+            Text("\(Fmt.span(u)) not recorded, not counted as sleep.").font(.g(15)).foregroundStyle(C.grey).monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+        }
+        let awake = d.night.map { Swift.max(0, Double($0.end - $0.start) / 60 - min - $0.unrecordedMin) }
         VStack(spacing: 16) {
             HStack(alignment: .top, spacing: 0) {
                 fact(Fmt.hours(min), "Asleep")
-                fact(Fmt.hours(need), "Needed")
+                Button { sheet = .night(d) } label: { fact(Fmt.hours(aim), "The night’s aim") }.buttonStyle(Press()).disabled(d.book == nil)
                 if short > 0 { fact(length(short), "Too short") } else { fact(length(-short), "Extra") }
             }
             HStack(alignment: .top, spacing: 0) {
@@ -110,6 +115,9 @@ struct SleepView: View {
             }
         }
         .padding(.top, 30).dynamicTypeSize(...DynamicTypeSize.xLarge)
+        if let w = why(d, min, aim, awake) {
+            Text(w).font(.g(15)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
+        }
         if let m = d.metric, let l = m.lightMin, let r = m.remMin, let p = m.deepMin, l + r + p > 0 {
             Section2("What it was made of")
             let top = max(l + r + p, 1)
@@ -172,12 +180,33 @@ struct SleepView: View {
             HStack(spacing: 12) {
                 end("moon.fill", Color(hex: 0xFFF6DE), Fmt.clock(minutes: b), "In bed")
                 Line().stroke(C.blue, style: .init(lineWidth: 3.2, lineCap: .round, dash: [0.1, 9])).frame(height: 4)
-                end("sun.max.fill", Color(hex: 0xFFC46B), Fmt.clock(minutes: w), store.wakeIsAlarm ? "Alarm" : "Usual wake-up")
+                end("sun.max.fill", Color(hex: 0xFFC46B), Fmt.clock(minutes: w), store.wakeIsAlarm ? "Alarm" : store.wakeName)
             }
             .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
-            Text("Gives you \(Fmt.span(Double(w - b - 10))), with 10 minutes to fall asleep.\(n.napMin >= 5 ? " Shorter because of your nap." : n.debtMin >= 5 ? " Longer to catch up on sleep." : "")").fixedSize(horizontal: false, vertical: true).font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)
+            Text("Gives you \(Fmt.span(Double(w - b - 10))), with 10 minutes to fall asleep: \(plan(n))").fixedSize(horizontal: false, vertical: true).font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)
             if let o = store.debt() { Row("Sleep debt", o < 1 ? "Nothing owed" : "Built up over the last two weeks", value: Fmt.hours(o), action: openDebt).padding(.top, 14) }
         }
+    }
+    /// Which numbers tonight's aim is made of, in the words the other pages use.
+    private func plan(_ n: SleepBook.Plan) -> String {
+        var t = "your need of \(Fmt.hours(n.need.minutes))"
+        if n.catchUp >= 5 { t += ", plus \(length(n.catchUp)) to catch up" }
+        if n.naps >= 5 { t += ", minus \(length(n.naps)) you napped" }
+        return t + "."
+    }
+    /// What stood out about the night, from what's there: its times against the usual, heart rate, length, breaks, logs.
+    private func why(_ d: Day, _ asleep: Double, _ aim: Double, _ awake: Double?) -> String? {
+        guard let n = d.night, d.book != nil else { return nil }
+        let noon = { (x: Day, t: Int) in (Double(t) - (Calendar.current.startOfDay(for: x.date).timeIntervalSince1970 - 43_200)) / 60 }
+        let before = (1...14).compactMap { store.day(d.offset + $0) }
+        let starts = before.compactMap { x in x.night.map { noon(x, $0.start) } }.sorted()
+        let settles = before.compactMap { store.settled[$0.key] }.sorted()
+        let mid = { (v: [Double]) in v.count < 5 ? nil : v[v.count / 2] }
+        let evening = Moments.shared.entries(store.model).filter { Int($0.at.timeIntervalSince1970) >= n.start - 5 * 3600 && Int($0.at.timeIntervalSince1970) < n.start }
+            .map { "\($0.tag) at \(Fmt.string($0.at, "HH:mm"))" }
+        let f = NightNote.Facts(asleepMin: asleep, aimMin: aim, startMin: noon(d, n.start), usualStartMin: mid(starts), awakeMin: awake,
+                                settleMin: store.settled[d.key], usualSettleMin: mid(settles), evening: evening)
+        return NightNote.line(f) { length($0) }
     }
     private func end(_ i: String, _ c: Color, _ t: String, _ n: String) -> some View {
         VStack(spacing: 3) {

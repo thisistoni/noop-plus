@@ -113,7 +113,7 @@ enum Alert: String, CaseIterable, Identifiable {
               // For someone who goes to bed after midnight, tonight can still be ahead in the first hours of the day.
               let at = [b - 30, 1440 + b - 30].compactMap({ Calendar.current.date(byAdding: .minute, value: $0, to: Calendar.current.startOfDay(for: Date())) }).first(where: { $0 > Date() }) else { return }
         let c = UNMutableNotificationContent(); c.title = "Bed by \(Fmt.clock(minutes: b))"; c.sound = .default
-        c.body = "That gives you \(Fmt.hours(Double(w - b - 10))) before \(store.wakeIsAlarm ? "your alarm" : "you usually get up") at \(Fmt.clock(minutes: w))."
+        c.body = "That gives you \(Fmt.hours(Double(w - b - 10))) before \(store.wakePhrase) at \(Fmt.clock(minutes: w))."
         center.add(UNNotificationRequest(identifier: "bedtime", content: c, trigger: UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at), repeats: false)))
     }
 

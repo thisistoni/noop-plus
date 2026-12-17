@@ -43,14 +43,17 @@ struct Day: Identifiable {
     let recovery: Int?
     let hrvNormal: Double?
     let hrvMorning: Double?
-    let terms: [RecoveryTerm]
-    /// How regular the hours were over the week up to this night, 0 to 1 (`SleepRegularity`). nil: too few nights.
-    var regularity: Double?
+    var terms: [RecoveryTerm]
+    /// This night as it was known then: the need, the debt, the aim, the regular hours and the score (`SleepBook`).
+    var book: SleepBook.Entry?
     var id: String { key }
 
     var sleepMin: Double? { metric?.totalSleepMin.flatMap { $0 > 0 ? $0 : nil } }
     var strain: Double? { metric?.strain }
-    var sleepScore: Double? { metric.flatMap { AnalyticsEngine.Rest.composite(daily: $0, consistency: regularity) } }
+    /// How regular the hours were over the week up to this night, 0 to 1 (`SleepRegularity`). nil: too few nights.
+    var regularity: Double? { book?.regularity }
+    /// The one sleep score: the same on every page, in recovery and in the stored score.
+    var sleepScore: Double? { book?.score }
     var isEmpty: Bool { metric == nil && night == nil }
 
     /// "Today", "Yesterday", "Friday 11"
@@ -126,6 +129,8 @@ final class DayStore: ObservableObject {
     @Published private(set) var stepsByNow: Int?           // what the strap usually counted by this time of day
     private var stepsByNowAt = Date.distantPast
     private var thenCache: [String: (Int, ChargeBaselines.Resolved)] = [:]
+    /// The normal each recent day's recovery was scored against, and whether it fell in the warm half of a cycle.
+    private var scoredWith: [String: (ChargeBaselines.Resolved, Bool)] = [:]
     private var reading: [String: (version: Int, task: Task<Void, Never>)] = [:]
     private var zoneCache: [String: (strain: Double?, zones: [Double])] = [:]
 
@@ -139,16 +144,19 @@ final class DayStore: ObservableObject {
 
     let model: AppModel
     private var bag = Set<AnyCancellable>()
-    static let need = AnalyticsEngine.Rest.defaultNeedHours * 60
-    /// First the coming night, then the night of each day, newest first.
-    private(set) var needs: [SleepNeed] = []
-    var tonight: SleepNeed? { needs.first }
-    func need(_ d: Day) -> SleepNeed? { needs.indices.contains(d.offset + 1) ? needs[d.offset + 1] : nil }
-    /// When to be in bed for tonight's need, to the nearest five minutes, with ten to fall asleep.
+    /// The coming night: the need, the debt, the catch-up and the aim.
+    @Published private(set) var tonight: SleepBook.Plan?
+    /// A need someone set themselves, in minutes. It wins over what's learned.
+    @Published var ownNeed: Double? = UserDefaults.standard.object(forKey: "sleep.need.own") as? Double {
+        didSet { guard ownNeed != oldValue else { return }; UserDefaults.standard.set(ownNeed, forKey: "sleep.need.own"); workOutBook(); version += 1 }
+    }
+    /// When to be in bed for tonight's aim, to the nearest five minutes, with ten to fall asleep.
     var bedtime: Int? {
         guard let w = wake, let n = tonight else { return nil }
-        return w - Int((n.totalMin / 5).rounded()) * 5 - 10
+        return w - Int((n.aim / 5).rounded()) * 5 - 10
     }
+    /// Minutes from falling asleep until heart rate settled, by day. Read after the rest.
+    @Published private(set) var settled: [String: Double] = [:]
 
     init(model: AppModel) {
         self.model = model
@@ -173,13 +181,17 @@ final class DayStore: ObservableObject {
     /// When the coming night ends: at the alarm, or at the usual time.
     var wake: Int? { Alarm.shared.tonight ?? usualWake }
     var wakeIsAlarm: Bool { Alarm.shared.tonight != nil }
-    /// The usual time of getting up, in minutes after midnight.
-    var usualWake: Int? {
-        let w = days.prefix(14).compactMap { $0.night.map { n -> Int in
+    /// The usual time of getting up, in minutes after midnight. With wake-ups spread wide, as with shifts, the latest one.
+    var usualWake: Int? { wakeUp?.minutes }
+    /// The end of tonight in words: "your alarm", "you usually get up", or with changing hours "you got up today".
+    var wakePhrase: String { wakeIsAlarm ? "your alarm" : wakeUp?.steady == false ? "you got up today" : "you usually get up" }
+    /// "Usual wake-up", or, when the hours change a lot, the time they got up today.
+    var wakeName: String { wakeUp?.steady == false ? "Up as today" : "Usual wake-up" }
+    private var wakeUp: (minutes: Int, steady: Bool)? {
+        SleepBook.usualWake(days.prefix(14).compactMap { $0.night.map { n -> Int in
             let c = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: TimeInterval(n.end)))
             return (c.hour ?? 0) * 60 + (c.minute ?? 0)
-        } }.sorted()
-        return w.count < 4 ? nil : Int((Double(w[w.count / 2]) / 5).rounded()) * 5
+        } })
     }
 
     func strain(_ d: Day) -> Double? {
@@ -228,28 +240,18 @@ final class DayStore: ObservableObject {
                         .filter { ($0.asleepMin > 0 || $0.edited) && ($0.end <= n.start || $0.start >= n.end) }.sorted { $0.start < $1.start }
                 }
             }
-            var terms: [RecoveryTerm] = [], normal: Double?
-            if let m, m.recovery != nil || m.avgHrv != nil, o < 120 {
+            var normal: Double?
+            if let m, m.recovery != nil || m.avgHrv != nil, o < 120, let b = thenCache[key]?.1 {
                 // Each day is scored against the nights before it only, so this is the normal its score was made with.
-                if let b = thenCache[key]?.1 {
-                    normal = b.hrvLn.usable ? exp(b.hrvLn.baseline) : nil
-                    // Shown only when it adds up to the saved score: an imported score, or one saved before a
-                    // rescore, wasn't made this way.
-                    let second = !starts.isEmpty && CycleForecast.secondHalf(on: key, starts: starts, skinDevByDay: skinDev)
-                    let t = Self.terms(m, b, secondHalf: second)
-                    if let r = m.recovery, !t.isEmpty, abs(Self.score(t.reduce(0) { $0 + $1.adds }) - r) < 0.01 { terms = t }
-                }
+                normal = b.hrvLn.usable ? exp(b.hrvLn.baseline) : nil
+                let second = !starts.isEmpty && CycleForecast.secondHalf(on: key, starts: starts, skinDevByDay: skinDev)
+                scoredWith[key] = (b, second)
             }
             return Day(key: key, offset: o, date: date, metric: m, night: night, naps: naps,
-                       recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: terms)
-        }
-        // The night of each day and the six before it.
-        for i in built.indices where built[i].night != nil {
-            built[i].regularity = SleepRegularity.consistency(built[i..<min(i + SleepRegularity.windowNights, built.count)]
-                .compactMap { $0.night.map { (start: $0.start, end: $0.end) } })
+                       recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: [])
         }
         days = built
-        workOutNeeds()
+        workOutBook()
         let seen = Set(details.keys).union([todayKey])
         loaded = repo.loaded
         version += 1
@@ -259,6 +261,7 @@ final class DayStore: ObservableObject {
             await loadDetail(0, join: true)
             await loadStepsByNow()
             await findAwakeNights()
+            await loadSettle()
             await loadWorkouts()
             let n = Dictionary(await repo.appleDailyRows().compactMap { r in r.steps.flatMap { $0 > 0 ? (r.day, $0) : nil } }, uniquingKeysWith: max)
             if n != phoneSteps { phoneSteps = n }
@@ -269,13 +272,53 @@ final class DayStore: ObservableObject {
 
     /// Nights without sleep where the strap was on. Found from the heart rate, so they're known a moment after the rest.
     @Published private(set) var awakeNights: Set<String> = []
-    private func workOutNeeds() {
-        let sleep = days.map { d in
+    /// Need, debt, aim and score for every night, oldest first, then recovery's parts, which use that score.
+    private func workOutBook() {
+        let input = days.reversed().map { d -> SleepBook.Day in
             let first = { (n: Night) in n.start < d.night?.start ?? 0 }
-            return SleepNeed.Sleep(nightMin: d.sleepMin, before: d.naps.filter(first).reduce(0) { $0 + $1.asleepMin },
-                                   after: d.naps.filter { !first($0) }.reduce(0) { $0 + $1.asleepMin }, awake: awakeNights.contains(d.key))
+            return SleepBook.Day(day: d.key, metric: d.metric, start: d.night?.start, end: d.night?.end,
+                                 napBefore: d.naps.filter(first).reduce(0) { $0 + $1.asleepMin },
+                                 napAfter: d.naps.filter { !first($0) }.reduce(0) { $0 + $1.asleepMin },
+                                 awake: awakeNights.contains(d.key), woke: d.night.map { Alarm.shared.woke(d.key, end: $0.end) } ?? .unknown)
         }
-        needs = [SleepNeed(past: sleep[...])] + sleep.indices.map { SleepNeed(past: sleep[($0 + 1)...], before: sleep[$0].before) }
+        let r = SleepBook.build(input, settings: .init(age: model.profile.age > 0 ? model.profile.age : nil, own: ownNeed))
+        var all = days
+        for (i, e) in r.entries.reversed().enumerated() where all.indices.contains(i) {
+            all[i].book = e
+            all[i].terms = []
+            // Shown only when it adds up to the saved score: an imported score, or one saved with another need, wasn't
+            // made this way. A saved one is brought up to date right after, see `keep`.
+            if let m = all[i].metric, let (b, second) = scoredWith[all[i].key] {
+                let t = Self.terms(m, b, secondHalf: second, sleep: e.score)
+                if let rec = m.recovery, !t.isEmpty, abs(Self.score(t.reduce(0) { $0 + $1.adds }) - rec) < 0.01 { all[i].terms = t }
+            }
+        }
+        days = all
+        tonight = r.tonight
+        keep(r)
+    }
+
+    /// Hands the need and regular hours of each night to the engine, and has it score again the nights it stored
+    /// with other ones: all of them once, then only what changed.
+    private var lastHeal = Date.distantPast
+    private func keep(_ r: SleepBook.Result) {
+        var s = SleepBook.Saved(tonight: r.tonight.need.minutes)
+        for e in r.entries where e.score != nil { s.need[e.day] = e.need.minutes; if let g = e.regularity { s.regularity[e.day] = g } }
+        if s != SleepBook.Saved.load() { s.save() }
+        guard model.repo.loaded, !model.intelligence.computing, Date().timeIntervalSince(lastHeal) > 600 else { return }
+        let first = !UserDefaults.standard.bool(forKey: "sleep.book.rescored"), used = SleepBook.Saved.loadUsed()
+        let stale = first ? days.last { $0.sleepMin != nil } : days.last { d in
+            guard let u = used[d.key], u.count == 2 else { return false }
+            let now = s.used(d.key)
+            return abs(u[0] - now[0]) > 0.05 || abs(u[1] - now[1]) > 0.0005
+        }
+        guard let o = stale?.offset else { return }
+        lastHeal = Date()
+        Task {
+            await model.intelligence.analyzeRecent(maxDays: o + 2, triggerLabel: "sleep need", preserveUnscoredHistory: true) {
+                if first { UserDefaults.standard.set(true, forKey: "sleep.book.rescored") }
+            }
+        }
     }
     /// A night counts as awake when there's no sleep, but heart rate for at least 80 % of 22:00 to 08:00. Two weeks back, as the debt.
     private func findAwakeNights() async {
@@ -287,7 +330,17 @@ final class DayStore: ObservableObject {
             let b = await model.repo.hrBuckets(from: Int(start), to: Int(end) - 1, bucketSeconds: 300)
             if b.count >= 96 { found.insert(d.key) }
         }
-        if found != awakeNights { awakeNights = found; workOutNeeds(); version += 1 }
+        if found != awakeNights { awakeNights = found; workOutBook(); version += 1 }
+    }
+    /// How long heart rate took to settle after falling asleep, for the last three weeks of nights.
+    private func loadSettle() async {
+        var s = settled
+        for d in days.prefix(22) {
+            guard let n = d.night, s[d.key] == nil else { continue }
+            let b = await model.repo.hrBuckets(from: n.start, to: min(n.end, n.start + 5 * 3600), bucketSeconds: 300)
+            if let m = NightNote.settle(b.map { (ts: $0.ts, bpm: $0.bpm) }, onset: n.start) { s[d.key] = m }
+        }
+        if s != settled { settled = s }
     }
 
     private static func date(_ key: String) -> Date? {
@@ -295,7 +348,7 @@ final class DayStore: ObservableObject {
         return p.count == 3 ? Calendar.current.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) : nil
     }
 
-    private static func terms(_ m: DailyMetric, _ b: ChargeBaselines.Resolved, secondHalf: Bool) -> [RecoveryTerm] {
+    private static func terms(_ m: DailyMetric, _ b: ChargeBaselines.Resolved, secondHalf: Bool, sleep: Double?) -> [RecoveryTerm] {
         typealias R = RecoveryScorer
         guard let hrv = m.avgHrv, hrv > 0, let rhr = m.restingHr, b.hrvLn.usable else { return [] }
         func z(_ v: Double, _ s: BaselineState) -> Double { (v - s.baseline) / Baselines.sigma(s) }
@@ -306,8 +359,8 @@ final class DayStore: ObservableObject {
         if b.restingHR.usable {
             t.append(("Resting heart rate", "\(rhr) bpm, normally \(n(b.restingHR.baseline))", -z(Double(rhr), b.restingHR), R.wRHR))
         }
-        if let s = AnalyticsEngine.Rest.composite(daily: m) ?? m.efficiency.map({ $0 * 100 }) {
-            t.append(("Sleep score", "\(n(s)) for the night itself, a good night is 85", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
+        if let s = sleep ?? m.efficiency.map({ $0 * 100 }) {
+            t.append(("Sleep score", "\(n(s)) for the night, a good night is 85", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
         }
         if let r = m.respRateBpm, b.resp.usable {
             t.append(("Breathing rate", "\(n(r, 1)) a minute, normally \(n(b.resp.baseline, 1))",

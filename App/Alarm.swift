@@ -87,8 +87,9 @@ import WhoopProtocol
         // Whoever is using the app after the latest time is up.
         if let n = next, n <= now, UIApplication.shared.applicationState == .active { done = n; over(); next = after(now) }
         early = await expected(now)
+        noteMorning(now)
         #if DEBUG
-        if CommandLine.arguments.contains("--demo-asleep") { print("ALARM now", Fmt.string(now, "HH:mm:ss"), "early", early.map { Fmt.string($0, "HH:mm:ss") } ?? "none", "latest", next.map { Fmt.string($0, "EEE HH:mm") } ?? "none", "need", store.today.flatMap { store.need($0)?.totalMin } ?? 0, "tonight", store.tonight?.totalMin ?? 0) }
+        if CommandLine.arguments.contains("--demo-asleep") { print("ALARM now", Fmt.string(now, "HH:mm:ss"), "early", early.map { Fmt.string($0, "HH:mm:ss") } ?? "none", "latest", next.map { Fmt.string($0, "EEE HH:mm") } ?? "none", "need", store.today?.book?.aim ?? 0, "tonight", store.tonight?.aim ?? 0) }
         #endif
         arm(now); ring()
     }
@@ -103,11 +104,35 @@ import WhoopProtocol
         if plan.recovered {
             if let r = today?.recovery, r >= 67, let s = sleep, s.seconds >= Self.shortest, t >= first, t < latest - 300 { at = t }
         } else {
-            let goal = today.flatMap { store.need($0)?.totalMin } ?? store.tonight?.totalMin ?? DayStore.need
+            // What this night should bring, the same aim the Sleep page shows for it.
+            let goal = today?.book?.aim ?? store.tonight?.aim ?? SleepBook.prior(age: nil)
             at = SmartWake.early(sleep, goal: Int(goal * 60), now: t, earliest: first, latest: latest)
         }
         // The strap only takes a time that's still ahead.
         return at.map { Date(timeIntervalSince1970: TimeInterval(max($0, t + 20))) }
+    }
+
+    // MARK: Which mornings it woke someone
+
+    /// The first moment the alarm could wake someone, by the day of that morning. Mornings still ahead follow the
+    /// plan; once the moment has passed it stays. The sleep need learns only from mornings it didn't.
+    private var mornings: [String: Int] {
+        get { (d.dictionary(forKey: "alarm.mornings") as? [String: Int]) ?? [:] }
+        set { d.set(newValue, forKey: "alarm.mornings") }
+    }
+    private func noteMorning(_ now: Date) {
+        let t = Int(now.timeIntervalSince1970), old = mornings
+        var m = old.filter { $0.value <= t && $0.value > t - 400 * 86_400 }
+        if let n = next, n > now { m[Repository.localDayKey(n)] = Int(n.timeIntervalSince1970) }
+        if m != old { mornings = m }
+        if d.string(forKey: "alarm.mornings.since") == nil { d.set(Repository.localDayKey(now), forKey: "alarm.mornings.since") }
+    }
+    /// Whether a night that ended at `end` on `day` ended without the alarm: none was set, or they were up 20
+    /// minutes before it. Before this was kept, only someone who never used the alarm is known to have woken alone.
+    func woke(_ day: String, end: Int) -> SleepBook.Wake {
+        if let a = mornings[day] { return end <= a - Int(SleepBook.wokeBeforeAlarmMin * 60) ? .own : .alarm }
+        if let since = d.string(forKey: "alarm.mornings.since"), day >= since { return .own }
+        return d.bool(forKey: "alarm.used") ? .unknown : .own
     }
 
     // MARK: The strap
@@ -196,6 +221,7 @@ import WhoopProtocol
     }
     private func began(_ n: Date) {
         ringing = (Date(), n)
+        if n.timeIntervalSinceNow > 0 { var m = mornings; m[Repository.localDayKey(n)] = Int(Date().timeIntervalSince1970); mornings = m }
         if n.timeIntervalSinceNow > 60 { early1 = n; early = nil }
         model.strapDoubleTapOverride = { [weak self] in self?.stop() }
     }

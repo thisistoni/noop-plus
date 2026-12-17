@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import StrandAnalytics
 import WhoopStore
 
 // MARK: - DEBUG-only demo seed (Apple parity with Android's DemoSeeder)
@@ -222,6 +223,7 @@ enum AppleDemoSeeder {
             bodyAgeDemo -= 0.6
         }
 
+        daily = scoredByTheRealFormula(daily, sleeps: sleeps)
         _ = try await store.upsertDailyMetrics(daily, deviceId: whoop)
         _ = try await store.upsertSleepSessions(sleeps, deviceId: whoop)
         _ = try await store.upsertMetricSeries(series, deviceId: whoop)
@@ -229,6 +231,30 @@ enum AppleDemoSeeder {
         if !workouts.isEmpty { _ = try await store.upsertWorkouts(workouts, deviceId: whoop) }
         if !journal.isEmpty { _ = try await store.upsertJournal(journal, deviceId: whoop) }
         NSLog("AppleDemoSeeder: seeded \(daily.count) days, \(workouts.count) workouts.")
+    }
+
+    /// Noop+: recovery as the app works it out, so its parts add up on the recovery page: each day against the
+    /// nights before it only (`ChargeBaselines`), with the sleep score from `SleepBook`, the same way as for a real
+    /// strap. The made-up value above only decides nothing any more; under four nights there's none.
+    private static func scoredByTheRealFormula(_ daily: [DailyMetric], sleeps: [CachedSleepSession]) -> [DailyMetric] {
+        let byEnd = Dictionary(sleeps.map { (Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval($0.endTs))), $0) }, uniquingKeysWith: { a, _ in a })
+        let book = SleepBook.build(daily.map { d in
+            let s = byEnd[d.day]
+            return SleepBook.Day(day: d.day, metric: d, start: s?.effectiveStartTs, end: s?.endTs, woke: .own)
+        })
+        let score = Dictionary(book.entries.map { ($0.day, $0.score) }, uniquingKeysWith: { a, _ in a })
+        let base = ChargeBaselines.beforeEach(days: daily.map(\.day), imported: daily, own: [],
+                                              hrvEpoch: Baselines.hrvBaselineEpoch(), recoveryEpoch: Baselines.recoveryBaselineEpoch())
+        return daily.map { d in
+            var r: Double?
+            if let b = base[d.day], b.hrvLn.usable, let hrv = ChargeBaselines.lnHRV(d.avgHrv), let rhr = d.restingHr {
+                r = RecoveryScorer.recovery(hrv: hrv, rhr: Double(rhr), resp: d.respRateBpm, hrvBaseline: b.hrvLn, rhrBaseline: b.restingHR,
+                                            respBaseline: b.resp.usable ? b.resp : nil,
+                                            sleepPerf: (score[d.day] ?? nil).map { $0 / 100 } ?? d.efficiency,
+                                            skinTempDev: d.skinTempDevC.map { RecoveryScorer.skinTempDevForScore($0, secondHalf: false) })
+            }
+            return d.with(recovery: r, skinTempDevC: d.skinTempDevC, skinTempC: d.skinTempC)
+        }
     }
 
     // MARK: - helpers

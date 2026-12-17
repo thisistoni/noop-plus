@@ -487,7 +487,7 @@ enum Debug {
     }
     @MainActor static func sheet(_ store: DayStore) -> How? {
         guard let a = arg("--sheet")?.split(separator: ":"), a.count == 2, let d = store.day(Int(a[1]) ?? 0) else { return nil }
-        return a[0] == "debt" ? .debt : a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : a[0] == "need" ? .need : .first(2)
+        return a[0] == "debt" ? .debt : a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : a[0] == "need" ? .need : a[0] == "learned" ? .learned : a[0] == "night" ? .night(d) : .first(2)
     }
     /// `--film` goes through days and tabs on its own, for the film in the README.
     static let film = Notification.Name("film")
