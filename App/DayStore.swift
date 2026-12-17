@@ -223,12 +223,7 @@ final class DayStore: ObservableObject {
             return Day(key: key, offset: o, date: date, metric: m, night: night, naps: naps,
                        recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: terms)
         }
-        let sleep = days.map { d in
-            let first = { (n: Night) in n.start < d.night?.start ?? 0 }
-            return SleepNeed.Sleep(nightMin: d.sleepMin, before: d.naps.filter(first).reduce(0) { $0 + $1.asleepMin },
-                                   after: d.naps.filter { !first($0) }.reduce(0) { $0 + $1.asleepMin })
-        }
-        needs = [SleepNeed(past: sleep[...])] + sleep.indices.map { SleepNeed(past: sleep[($0 + 1)...], before: sleep[$0].before) }
+        workOutNeeds()
         let seen = Set(details.keys).union([todayKey])
         loaded = repo.loaded
         version += 1
@@ -237,12 +232,36 @@ final class DayStore: ObservableObject {
             savedBattery = await repo.latestBattery()?.soc
             await loadDetail(0, join: true)
             await loadStepsByNow()
+            await findAwakeNights()
             await loadWorkouts()
             let n = Dictionary(await repo.appleDailyRows().compactMap { r in r.steps.flatMap { $0 > 0 ? (r.day, $0) : nil } }, uniquingKeysWith: max)
             if n != phoneSteps { phoneSteps = n }
             for d in days where d.offset > 0 && seen.contains(d.key) { await loadDetail(d.offset, join: true) }
             await loadWeek()
         }
+    }
+
+    /// Nights without sleep where the strap was on. Found from the heart rate, so they're known a moment after the rest.
+    @Published private(set) var awakeNights: Set<String> = []
+    private func workOutNeeds() {
+        let sleep = days.map { d in
+            let first = { (n: Night) in n.start < d.night?.start ?? 0 }
+            return SleepNeed.Sleep(nightMin: d.sleepMin, before: d.naps.filter(first).reduce(0) { $0 + $1.asleepMin },
+                                   after: d.naps.filter { !first($0) }.reduce(0) { $0 + $1.asleepMin }, awake: awakeNights.contains(d.key))
+        }
+        needs = [SleepNeed(past: sleep[...])] + sleep.indices.map { SleepNeed(past: sleep[($0 + 1)...], before: sleep[$0].before) }
+    }
+    /// A night counts as awake when there's no sleep, but heart rate for at least 80 % of 22:00 to 08:00. Two weeks back, as the debt.
+    private func findAwakeNights() async {
+        let now = Date().timeIntervalSince1970
+        var found: Set<String> = []
+        for d in days.prefix(SleepDebt.defaultWindowNights + 1) where d.night == nil {
+            let end = Calendar.current.startOfDay(for: d.date).timeIntervalSince1970 + 8 * 3600, start = end - 10 * 3600
+            guard now > end else { continue }
+            let b = await model.repo.hrBuckets(from: Int(start), to: Int(end) - 1, bucketSeconds: 300)
+            if b.count >= 96 { found.insert(d.key) }
+        }
+        if found != awakeNights { awakeNights = found; workOutNeeds(); version += 1 }
     }
 
     private static func date(_ key: String) -> Date? {

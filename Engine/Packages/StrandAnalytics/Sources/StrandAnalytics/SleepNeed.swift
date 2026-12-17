@@ -13,9 +13,11 @@ public struct SleepNeed: Equatable, Sendable {
     public static let highest = AnalyticsEngine.Rest.maxNeedHours * 60
 
     /// One day: the night that ended on it, and any other sleep before or after that night.
+    /// `awake`: there was no night, but the strap was worn through it. Then it counts as the naps alone, or almost
+    /// nothing, instead of as a night without data, which the debt would skip.
     public struct Sleep: Sendable {
-        public let nightMin: Double?, before: Double, after: Double
-        public init(nightMin: Double?, before: Double = 0, after: Double = 0) { self.nightMin = nightMin; self.before = before; self.after = after }
+        public let nightMin: Double?, before: Double, after: Double, awake: Bool
+        public init(nightMin: Double?, before: Double = 0, after: Double = 0, awake: Bool = false) { self.nightMin = nightMin; self.before = before; self.after = after; self.awake = awake }
     }
 
     /// - Parameters:
@@ -25,8 +27,9 @@ public struct SleepNeed: Equatable, Sendable {
         let d = Array(past.prefix(SleepDebt.defaultWindowNights + 1))
         // A nap counts toward the night that follows it, so each night is credited with the nap of the day before.
         let series = d.indices.prefix(SleepDebt.defaultWindowNights).reversed().map { i in
-            (day: "", totalSleepMin: SleepDebt.creditedSleepMin(mainSleepMin: d[i].nightMin,
-                                                              napSleepMin: d[i].before + (i + 1 < d.count ? d[i + 1].after : 0)))
+            let nap = d[i].before + (i + 1 < d.count ? d[i + 1].after : 0)
+            // The ledger skips nights at zero as missing, so a sleepless one is a tenth of a minute.
+            return (day: "", totalSleepMin: d[i].awake && d[i].nightMin == nil ? max(0.1, nap) : SleepDebt.creditedSleepMin(mainSleepMin: d[i].nightMin, napSleepMin: nap))
         }
         baseMin = baseHours * 60
         debtMin = SleepDebt.ledger(series: series, needHours: baseHours).magnitudeMin
