@@ -67,6 +67,7 @@ struct NoopApp: App {
                 Task { await model.runDeferredRescoreIfOwed() }
                 Task { await HealthLink.resume(health, model) }
                 server.soon()
+                Task { await server.checkAsks() }
             } else if p == .background {
                 HealthWritebackBackgroundScheduler.updateSchedule(isAuthorized: health.auth == .authorized)
                 if RescoreBackgroundScheduler.isRescoreOwed { RescoreBackgroundScheduler.schedule() }
@@ -87,8 +88,8 @@ struct RootView: View {
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: Session
-    #if DEBUG
     @EnvironmentObject private var server: ServerLink
+    #if DEBUG
     @State private var sheet: How?
     #endif
 
@@ -113,6 +114,10 @@ struct RootView: View {
         .sheet(item: $session.draft) { d in Sheet { DraftSheet(d: d) { w in if d.kind != .edit { withAnimation(.snappy(duration: 0.35)) { tab = .training }; training = [.workout(w)] } } } }
         .onChange(of: tab) { old, _ in if old != .ask { before = old } }
         .onOpenURL { door.go($0) }
+        // A sign-in from an AI app, noticed when Noop+ comes to the front.
+        .sheet(item: Binding(get: { server.watching ? nil : server.knock }, set: { if $0 == nil { server.knock = nil } })) { a in
+            Sheet { AskCard(a: a) { server.knock = nil } }
+        }
         .onChange(of: door.open, initial: true) { if let p = door.open { door.open = nil; enter(p) } }
         .alert("Not saved", isPresented: Binding(get: { session.note != nil }, set: { if !$0 { session.note = nil } })) { Button("OK") {} } message: { Text(session.note ?? "") }
         .tint(.white)
@@ -131,6 +136,13 @@ struct RootView: View {
             if CommandLine.arguments.contains("--film-ask") { tab = .ask; try? await Task.sleep(for: .seconds(2.5)); NotificationCenter.default.post(name: Debug.film, object: -1) }
             if CommandLine.arguments.contains("--server-actions") { await Debug.actions(server) }
             if let l = Debug.link { await server.link(l.0, code: l.1) }
+            // `--spell ill|shift`: starts an ill spell or a night shift, if none is on.
+            if let k = Debug.arg("--spell") { SpellStore.shared.start(named: k) }
+            // `--answer-ask yes|no`: answers the newest waiting sign-in, to test it without tapping.
+            if let y = Debug.arg("--answer-ask") {
+                await server.checkAsks(); try? await Task.sleep(for: .seconds(2))
+                if let a = server.remote?.asks.first { await server.answer(a, yes: y == "yes"); print("ANSWERED", a.word, server.problem ?? "ok") }
+            }
             if CommandLine.arguments.contains("--demo-day") { await Debug.day(model, store) }
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
             if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
@@ -434,10 +446,13 @@ enum Debug {
         }
     }
     /// `--demo-heart` gives the last three weeks of the demo a made-up heart rate, so the day charts and the usual stress have something to show.
+    /// Every 10 s: stress needs 300 readings in an hour (5 minutes at the strap's 1 a second), and at 20 s an hour
+    /// had 180, so a fresh demo showed "Nothing yet today" for every day.
     @MainActor static func heart(_ model: AppModel, _ store: DayStore) async {
+        while !store.loaded { try? await Task.sleep(for: .milliseconds(200)) }
         let now = Int(Date().timeIntervalSince1970), from = now - 22 * 86_400
         var hr: [HRSample] = []
-        for t in stride(from: from, to: now, by: 20) {
+        for t in stride(from: from, to: now, by: 10) {
             let x = Double(t), h = Calendar.current.component(.hour, from: Date(timeIntervalSince1970: x))
             let asleep = store.days.prefix(25).contains { $0.night.map { t >= $0.start && t <= $0.end } ?? false || $0.naps.contains { t >= $0.start && t <= $0.end } }
             // A busy afternoon on some days, and the hour after lunch a little higher.
@@ -542,7 +557,7 @@ enum Debug {
     }
     @MainActor static func sheet(_ store: DayStore) -> How? {
         guard let a = arg("--sheet")?.split(separator: ":"), a.count == 2, let d = store.day(Int(a[1]) ?? 0) else { return nil }
-        return a[0] == "debt" ? .debt : a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : a[0] == "need" ? .need : a[0] == "learned" ? .learned : a[0] == "night" ? .night(d) : .first(2)
+        return a[0] == "debt" ? .debt : a[0] == "recovery" ? .recovery(d) : a[0] == "sleep" ? .sleep(d) : a[0] == "strain" ? .strain(d) : a[0] == "need" ? .need : a[0] == "learned" ? .learned : a[0] == "night" ? .night(d) : a[0] == "fitness" ? .fitness : .first(2)
     }
     /// `--film` goes through days and tabs on its own, for the film in the README.
     static let film = Notification.Name("film")

@@ -10,11 +10,36 @@ final class ServerLink: ObservableObject {
     struct Remote: Decodable, Equatable {
         struct Backup: Decodable, Equatable { let at: Int, bytes: Int }
         struct Access: Decodable, Equatable { var on: Bool; let url: String }
-        struct App: Decodable, Equatable, Identifiable { let id: String, name: String; let used: Int? }
+        /// `host` and `created` came later; older servers send only id, name and used.
+        struct App: Decodable, Equatable, Identifiable { let id: String, name: String; let used: Int?; let host: String?; let created: Int? }
+        /// A sign-in waiting for a yes. Older servers don't send these at all.
+        struct Ask: Decodable, Equatable, Identifiable {
+            let id: String, name: String, host: String, word: String
+            let kind: String?, from: String?, expires: Int?
+            var open: Bool { expires.map { Double($0) > Date().timeIntervalSince1970 } ?? true }
+        }
         let backups: [Backup]
         var mcp: Access
         var apps: [App]
+        var asks: [Ask]
+        /// False for a server from before sign-ins could be approved here.
+        let asksSent: Bool
+        enum K: String, CodingKey { case backups, mcp, apps, asks }
+        init(from d: Decoder) throws {
+            let c = try d.container(keyedBy: K.self)
+            backups = try c.decode([Backup].self, forKey: .backups); mcp = try c.decode(Access.self, forKey: .mcp)
+            apps = try c.decodeIfPresent([App].self, forKey: .apps) ?? []; asks = try c.decodeIfPresent([Ask].self, forKey: .asks) ?? []
+            asksSent = c.contains(.asks)
+        }
     }
+    /// What the phone can honestly say about who reaches the AI address.
+    enum Reach: Equatable { case home, plain, outside, publicUntested }
+    @Published private(set) var reach: Reach?
+    /// The server page is open, so it shows sign-ins itself.
+    @Published var watching = false
+    /// A sign-in that came in while the server page was closed.
+    @Published var knock: Remote.Ask?
+    private var seen: Set<String> = []
     @Published private(set) var address = UserDefaults.standard.string(forKey: "server.address") ?? ""
     @Published private(set) var linked = !(Keychain.read("server") ?? "").isEmpty
     @Published private(set) var remote: Remote?
@@ -34,8 +59,6 @@ final class ServerLink: ObservableObject {
         #endif
         return URLComponents(string: address).map { ($0.host ?? "") + ($0.port.map { ":\($0)" } ?? "") } ?? address
     }
-    /// Only reachable from the home network.
-    var atHome: Bool { remote?.mcp.url.hasPrefix("http://") ?? address.hasPrefix("http://") }
 
     init(store: DayStore, model: AppModel) {
         self.store = store; self.model = model
@@ -79,7 +102,65 @@ final class ServerLink: ObservableObject {
 
     func refresh() async {
         guard linked else { return }
-        do { let r: Remote = try await call("GET", "/api/state"); withAnimation(.snappy) { remote = r } } catch { if problem == nil { problem = error.localizedDescription } }
+        do {
+            let r: Remote = try await call("GET", "/api/state"); withAnimation(.snappy) { remote = r }
+            await judgeReach(r.mcp.url)
+        } catch { if problem == nil { problem = error.localizedDescription } }
+    }
+
+    // MARK: Sign-ins waiting
+
+    /// Looks for sign-ins waiting for an answer. Quiet on failure: an older server simply has none.
+    func checkAsks() async {
+        guard linked else { return }
+        if remote == nil { await refresh() }
+        guard let st = remote, st.asksSent, st.mcp.on else { return }
+        struct R: Decodable { let asks: [Remote.Ask] }
+        do {
+            let r: R = try await call("GET", "/api/asks")
+            let open = r.asks.filter(\.open)
+            if remote?.asks != open { withAnimation(.snappy) { remote?.asks = open } }
+            if !watching, knock == nil, let a = open.first(where: { !seen.contains($0.id) }) { seen.insert(a.id); knock = a }
+            if let k = knock, !open.contains(where: { $0.id == k.id }) { knock = nil }
+        } catch {}
+    }
+    /// Approves or refuses. The browser page moves on by itself within a few seconds.
+    func answer(_ a: Remote.Ask, yes: Bool) async {
+        seen.insert(a.id); if knock?.id == a.id { knock = nil }
+        withAnimation(.snappy) { remote?.asks.removeAll { $0.id == a.id } }
+        do { try await send("POST", "/api/asks/\(a.id)", ["approve": yes]); if yes { await refresh() } } catch { problem = error.localizedDescription }
+    }
+
+    /// Private and VPN addresses can't be reached from the internet, and web apps need https. A public
+    /// address is only proven when the phone itself reached it over mobile data.
+    private func judgeReach(_ url: String) async {
+        guard let c = URLComponents(string: url), let h = c.host else { reach = nil; return }
+        let ips = await Task.detached { Self.resolve(h) }.value
+        let cell = path.currentPath.usesInterfaceType(.cellular) && !path.currentPath.usesInterfaceType(.wifi)
+        let r: Reach = h.hasSuffix(".local") || (!ips.isEmpty && ips.allSatisfy(Self.isPrivate)) ? .home
+            : c.scheme == "http" ? .plain : cell ? .outside : .publicUntested
+        if reach != r { withAnimation(.snappy) { reach = r } }
+    }
+    nonisolated static func resolve(_ host: String) -> [String] {
+        var hints = addrinfo(ai_flags: 0, ai_family: AF_UNSPEC, ai_socktype: SOCK_STREAM, ai_protocol: 0, ai_addrlen: 0, ai_canonname: nil, ai_addr: nil, ai_next: nil)
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else { return [] }
+        defer { freeaddrinfo(first) }
+        var out: [String] = [], p: UnsafeMutablePointer<addrinfo>? = first
+        while let a = p {
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(a.pointee.ai_addr, a.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 { out.append(String(cString: buf)) }
+            p = a.pointee.ai_next
+        }
+        return out
+    }
+    nonisolated static func isPrivate(_ ip: String) -> Bool {
+        let l = ip.lowercased()
+        if l.contains(":") { return l == "::1" || l.hasPrefix("fc") || l.hasPrefix("fd") || l.hasPrefix("fe80") }
+        let o = l.split(separator: ".").compactMap { Int($0) }
+        guard o.count == 4 else { return false }
+        return o[0] == 10 || o[0] == 127 || (o[0] == 172 && (16...31).contains(o[1])) || (o[0] == 192 && o[1] == 168)
+            || (o[0] == 169 && o[1] == 254) || (o[0] == 100 && (64...127).contains(o[1]))
     }
 
     // MARK: Syncing
@@ -188,7 +269,7 @@ final class ServerLink: ObservableObject {
             if let n = store.normal(s) { normal[k] = ["from": r(n.low, 10)!, "to": r(n.high, 10)!] }
         }
         let person: [String: Any] = ["age": p.age, "sex": p.sex, "height_cm": Int(p.heightCm), "weight_kg": Int(p.weightKg), "highest_bpm": Int(store.highest)]
-        let aim = store.today?.recovery.map { Say.target($0) }
+        let aim = store.target(store.today)?.range
         // Tonight: the night's aim (need plus catch-up, minus naps), the debt going in, and when to be in bed.
         let tonight: [String: Any]? = store.tonight.map { t in
             var x: [String: Any] = ["need_min": Int(t.aim.rounded()), "debt_min": Int(t.debt.rounded()), "usual_need_min": Int(t.need.minutes.rounded())]

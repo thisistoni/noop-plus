@@ -16,7 +16,13 @@ struct Night {
     let start: Int, end: Int
     let stages: [StageSegment]
     let sessions: [CachedSleepSession]       // the pieces it was recorded in
-    var asleepMin: Double { Double(stages.filter { $0.stage != "wake" }.reduce(0) { $0 + $1.end - $1.start }) / 60 }
+    /// Sleep added by hand where the strap has no readings yet is stored as one awake block with no efficiency
+    /// (it's staged again once readings arrive). Until then the person's word counts: the whole span asleep.
+    var unstaged: Bool { !sessions.isEmpty && sessions.allSatisfy { $0.userEdited && $0.efficiency == nil } && stages.allSatisfy { $0.stage == "wake" } }
+    var asleepMin: Double {
+        if unstaged { return Double(end - start) / 60 }
+        return Double(stages.filter { $0.stage != "wake" }.reduce(0) { $0 + $1.end - $1.start }) / 60
+    }
     /// Minutes inside the night the strap recorded nothing at all. They count as neither asleep nor awake.
     var unrecordedMin: Double {
         sessions.reduce(0) { sum, s in
@@ -133,6 +139,9 @@ final class DayStore: ObservableObject {
     private var scoredWith: [String: (ChargeBaselines.Resolved, Bool)] = [:]
     private var reading: [String: (version: Int, task: Task<Void, Never>)] = [:]
     private var zoneCache: [String: (strain: Double?, zones: [Double])] = [:]
+    var targetMemo: [String: (version: Int, t: StrainTarget.Target?)] = [:]
+    /// Each day's resting heart rate while awake (`AwakeResting.day`), read after the rest. Past days are kept.
+    @Published var awakeRest: [String: Double] = [:]
 
     /// What Apple Health counted, by day. Only used where the strap counted nothing.
     @Published private(set) var phoneSteps: [String: Int] = [:]
@@ -163,6 +172,16 @@ final class DayStore: ObservableObject {
         self.model = model
         // Not before the history is in: there's one line to the database, and working on nothing held it up for a second.
         model.repo.$refreshSeq.receive(on: DispatchQueue.main).sink { [weak self] _ in if self?.model.repo.loaded == true { self?.rebuild() } }.store(in: &bag)
+        // Ill or a night shift started or ended: everything that reads them is worked out again. Ill nights leave
+        // the normal, so the scores from that day on are stored again too.
+        SpellStore.shared.changed = { [weak self] k, from in
+            guard let self, self.model.repo.loaded else { return }
+            self.rebuild()
+            if k == .ill {
+                let back = (Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: from), to: Date()).day ?? 0) + 2
+                Task { await self.model.intelligence.analyzeRecent(maxDays: min(120, max(3, back + ChargeBaselines.windowDays)), triggerLabel: "ill", preserveUnscoredHistory: true) }
+            }
+        }
     }
 
     var today: Day? { days.first }
@@ -180,14 +199,14 @@ final class DayStore: ObservableObject {
     var nightsLearned: Int { min(4, days.prefix(21).filter { $0.metric?.avgHrv != nil }.count) }
 
     /// When the coming night ends: at the alarm, or at the usual time.
-    var wake: Int? { Alarm.shared.tonight ?? usualWake }
+    var wake: Int? { Alarm.shared.tonight ?? shiftWake ?? usualWake }
     var wakeIsAlarm: Bool { Alarm.shared.tonight != nil }
     /// The usual time of getting up, in minutes after midnight. With wake-ups spread wide, as with shifts, the latest one.
     var usualWake: Int? { wakeUp?.minutes }
     /// The end of tonight in words: "your alarm", "you usually get up", or with changing hours "you got up today".
-    var wakePhrase: String { wakeIsAlarm ? "your alarm" : wakeUp?.steady == false ? "you got up today" : "you usually get up" }
+    var wakePhrase: String { wakeIsAlarm ? "your alarm" : shiftWake != nil ? "you get up after your night shift" : wakeUp?.steady == false ? "you got up today" : "you usually get up" }
     /// "Usual wake-up", or, when the hours change a lot, the time they got up today.
-    var wakeName: String { wakeUp?.steady == false ? "Up as today" : "Usual wake-up" }
+    var wakeName: String { shiftWake != nil ? "After the shift" : wakeUp?.steady == false ? "Up as today" : "Usual wake-up" }
     private var wakeUp: (minutes: Int, steady: Bool)? {
         SleepBook.usualWake(days.prefix(14).compactMap { $0.night.map { n -> Int in
             let c = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: TimeInterval(n.end)))
@@ -211,11 +230,13 @@ final class DayStore: ObservableObject {
         let sleeps = Dictionary(grouping: repo.sleeps) { Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval($0.endTs))) }
         let tz = TimeZone.current.secondsFromGMT()
         let hrvEpoch = Baselines.hrvBaselineEpoch(), recEpoch = Baselines.recoveryBaselineEpoch()
-        let all = repo.days, rows = repo.chargeRows
+        // Nights while ill stay out of the normal (`Spells`), as in the engine.
+        let ill = illDays, illKey = ill.sorted().joined()
+        let all = repo.days, rows = (imported: Spells.dropIll(repo.chargeRows.imported, ill: ill), own: Spells.dropIll(repo.chargeRows.own, ill: ill))
         // What a day was measured against only changes when an earlier day does.
         var sum = Hasher(), sums: [String: Int] = [:]
         for m in (rows.imported + rows.own).sorted(by: { $0.day < $1.day }) {
-            sums[m.day] = { var h = sum; h.combine(hrvEpoch); h.combine(recEpoch); return h.finalize() }()
+            sums[m.day] = { var h = sum; h.combine(hrvEpoch); h.combine(recEpoch); h.combine(illKey); return h.finalize() }()
             sum.combine(m.day); sum.combine(m.avgHrv); sum.combine(m.restingHr); sum.combine(m.respRateBpm); sum.combine(m.skinTempC)
         }
         // The warm second half of a logged cycle, seen from each day, as the engine sees it.
@@ -264,6 +285,7 @@ final class DayStore: ObservableObject {
             await findAwakeNights()
             await loadSettle()
             await loadWorkouts()
+            await loadAwakeRest()
             let n = Dictionary(await repo.appleDailyRows().compactMap { r in r.steps.flatMap { $0 > 0 ? (r.day, $0) : nil } }, uniquingKeysWith: max)
             if n != phoneSteps { phoneSteps = n }
             for d in days where d.offset > 0 && seen.contains(d.key) { await loadDetail(d.offset, join: true) }
@@ -275,12 +297,13 @@ final class DayStore: ObservableObject {
     @Published private(set) var awakeNights: Set<String> = []
     /// Need, debt, aim and score for every night, oldest first, then recovery's parts, which use that score.
     private func workOutBook() {
+        let ill = illDays
         let input = days.reversed().map { d -> SleepBook.Day in
             let first = { (n: Night) in n.start < d.night?.start ?? 0 }
             return SleepBook.Day(day: d.key, metric: d.metric, start: d.night?.start, end: d.night?.end,
                                  napBefore: d.naps.filter(first).reduce(0) { $0 + $1.asleepMin },
                                  napAfter: d.naps.filter { !first($0) }.reduce(0) { $0 + $1.asleepMin },
-                                 awake: awakeNights.contains(d.key), woke: d.night.map { Alarm.shared.woke(d.key, end: $0.end) } ?? .unknown)
+                                 awake: awakeNights.contains(d.key), woke: ill.contains(d.key) ? .unknown : d.night.map { Alarm.shared.woke(d.key, end: $0.end) } ?? .unknown)
         }
         let r = SleepBook.build(input, settings: .init(age: model.profile.age > 0 ? model.profile.age : nil, own: ownNeed))
         var all = days
@@ -332,6 +355,25 @@ final class DayStore: ObservableObject {
             if b.count >= 96 { found.insert(d.key) }
         }
         if found != awakeNights { awakeNights = found; workOutBook(); version += 1 }
+    }
+    /// Resting heart rate while awake, each day (`AwakeResting.day`). A finished day is worked out once and kept;
+    /// today again each time. Half a year back, for the fitness age chart.
+    private func loadAwakeRest() async {
+        let key = "rest.awake.v1"
+        var kept = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:], out = awakeRest
+        let ws = workouts.map { (Int($0.start.timeIntervalSince1970), Int($0.row.endTs)) }
+        for d in days.prefix(190) where d.metric != nil || d.offset == 0 {
+            if d.offset > 0, let v = kept[d.key] { if v > 0 { out[d.key] = v }; continue }
+            let a = Int(Calendar.current.startOfDay(for: d.date).timeIntervalSince1970), b = d.offset == 0 ? Int(Date().timeIntervalSince1970) : a + 86_400
+            let asleep = ([d, day(d.offset - 1)].compactMap { $0 }).flatMap { x in [x.night].compactMap { $0 } + x.naps }.map { ($0.start, $0.end) }
+            let buckets = await model.repo.hrBuckets(from: a, to: b - 1, bucketSeconds: 300).map { AwakeResting.Bucket(ts: $0.ts, bpm: $0.bpm, low: $0.minBpm, high: $0.maxBpm) }
+            let v = AwakeResting.day(buckets, asleep: asleep, workouts: ws)
+            if d.offset > 0, !buckets.isEmpty { kept[d.key] = v ?? -1 }
+            out[d.key] = v
+            if Task.isCancelled { return }
+        }
+        UserDefaults.standard.set(kept.filter { k, _ in days.prefix(200).contains { $0.key == k } }, forKey: key)
+        if out != awakeRest { awakeRest = out; version += 1 }
     }
     /// How long heart rate took to settle after falling asleep, for the last three weeks of nights.
     private func loadSettle() async {
@@ -557,7 +599,6 @@ final class DayStore: ObservableObject {
 /// Words for the numbers.
 enum Say {
     static func state(_ r: Int) -> String { r >= 67 ? "Recovered." : r >= 34 ? "Steady." : "Run down." }
-    static func target(_ r: Int) -> ClosedRange<Int> { r >= 67 ? 67...86 : r >= 34 ? 48...67 : 19...48 }
     static func sport(_ s: String) -> String {
         s == "detected" || s.isEmpty ? "Workout" : s.prefix(1).uppercased() + s.dropFirst()
     }

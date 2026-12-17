@@ -2055,8 +2055,10 @@ final class IntelligenceEngine: ObservableObject {
                                         skinTempC: nightlySkinByDay[day] ?? nil)
         }
         let scoredDays = scoredNights.map { $0.daily.day }.sorted()
-        let chargeBaselinesByDay = ChargeBaselines.beforeEach(days: scoredDays + [newestDay], imported: hist,
-                                                              own: Array(ownByDay.values), hrvEpoch: hrvEpoch,
+        // Noop+: nights while someone was ill stay out of the normal (`Spells`); those days are still scored.
+        let illDays = Spells.illDays()
+        let chargeBaselinesByDay = ChargeBaselines.beforeEach(days: scoredDays + [newestDay], imported: Spells.dropIll(hist, ill: illDays),
+                                                              own: Spells.dropIll(Array(ownByDay.values), ill: illDays), hrvEpoch: hrvEpoch,
                                                               recoveryEpoch: recoveryEpoch, respEpoch: respEpoch)
         func profileBaselines(_ day: String) -> AnalyticsEngine.ProfileBaselines {
             guard let b = chargeBaselinesByDay[day] else { return AnalyticsEngine.ProfileBaselines() }

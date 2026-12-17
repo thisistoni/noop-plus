@@ -19,7 +19,7 @@ struct Load {
         case .easy: "Good for a rest week. If it stays like this, fitness slowly goes."
         case .steady: "Enough to hold your fitness."
         case .building: "Fitness grows here. Keep an eye on your recovery."
-        case .steep: "Your body has little time to adapt. Plan an easier day or two."
+        case .steep: "Faster than your body is used to. An easier day or two lets it catch up."
         }
     }
 }
@@ -52,7 +52,7 @@ struct LoadView: View {
                 Section2("How to read it")
                 Row("The line", "Your last 7 days against the last six weeks", first: true)
                 Row("Between the dotted lines", "What you’re used to")
-                Row("Amber", "More than you’re used to. Injuries get likelier")
+                Row("Amber", "More than you’re used to. Give your body time to adapt")
             } else { PageTitle("Not enough days yet.", "This needs about three weeks with your strap.") }
         }
     }

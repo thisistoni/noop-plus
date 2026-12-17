@@ -10,7 +10,9 @@ enum AskContext {
         var t = rules + "\n\n# Now\n\(Fmt.string(now, "EEEE, yyyy-MM-dd HH:mm"))\n"
         if let k = store.today?.key, k != Glance.key(now) { t += "It's after midnight, so the app still counts this as \(k). That row is today, and its night is last night.\n" }
         t += "Person: \(p.age) years, \(p.sex), \(Int(p.heightCm)) cm, \(Int(p.weightKg)) kg. Highest heart rate \(Int(store.highest)) bpm.\n"
-        if let r = store.today?.recovery { let a = Say.target(r); t += "Strain that suits today: \(r < 34 ? "under \(a.upperBound)" : "\(a.lowerBound) to \(a.upperBound)").\n" }
+        if let r = store.today?.recovery, let a = store.target(store.today)?.range { t += "Strain that suits today, from their own last four weeks and recovery: \(r < 34 ? "under \(a.upperBound)" : "\(a.lowerBound) to \(a.upperBound)").\n" }
+        if SpellStore.shared.ill != nil { t += "They marked themselves ill, so training advice is paused.\n" }
+        if SpellStore.shared.shift != nil { t += "They are working night shifts.\n" }
         if let w = store.usualWake { t += "Usually gets up at \(Fmt.clock(minutes: w)).\n" }
         if let n = store.tonight {
             t += "Sleep need, what they usually need: \(Fmt.hours(n.need.minutes)) (\(n.need.source == .own ? "set by them" : n.need.source == .start ? "starting value for their age, not learned yet" : "learned from \(n.need.nights) nights they woke on their own")).\n"

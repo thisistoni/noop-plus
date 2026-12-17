@@ -95,8 +95,9 @@ struct TrainingView: View {
     }
 
     private func line(_ d: Day, _ s: Double) -> String {
-        guard let r = d.recovery else { return "It builds up as your heart works." }
-        let t = Say.target(r), v = Int(s.rounded())
+        if store.isIll(d) { return "You’re ill, so there’s no target. Rest is training too." }
+        guard let r = d.recovery, let t = store.target(d)?.range else { return "It builds up as your heart works." }
+        let v = Int(s.rounded())
         if r < 34 { return v > t.upperBound ? "That’s enough for today. Under \(t.upperBound) suits you." : "You’re run down. Stay under \(t.upperBound)." }
         if v > t.upperBound { return "More than the \(t.lowerBound) to \(t.upperBound) that suits today." }
         return v >= t.lowerBound ? "Target reached. It was \(t.lowerBound) to \(t.upperBound)." : "Aim for \(t.lowerBound) to \(t.upperBound) today."
@@ -138,7 +139,7 @@ private struct WeekChart: View {
     var body: some View {
         let d = (0..<7).reversed().map { store.day($0) }
         let v = d.map { $0.flatMap { store.strain($0) }.map { Int($0.rounded()) } }
-        let aim = store.today?.recovery.flatMap { $0 >= 34 ? Say.target($0).lowerBound : nil } ?? 0
+        let aim = store.today?.recovery.flatMap { $0 >= 34 ? store.target(store.today)?.range.lowerBound : nil } ?? 0
         VStack(spacing: 0) {
             GeometryReader { g in
                 Dots(v.map { $0 ?? -1 } + [aim]) { s in
@@ -174,8 +175,6 @@ private struct WeekChart: View {
 struct ZoneBars: View {
     let zones: [Double]
     var resting: Double?, highest: Double?
-    @State private var on = false
-    @Environment(\.accessibilityReduceMotion) private var calm
     var body: some View {
         let top = max(1, zones.dropFirst().max() ?? 1)
         ForEach(1..<6, id: \.self) { i in
@@ -189,17 +188,12 @@ struct ZoneBars: View {
                         }
                         Spacer(); Text(time(zones[i])).font(.g(17, .medium)).monospacedDigit()
                     }
-                    GeometryReader { g in
-                        Rectangle().fill(zones[i] >= 0.5 ? C.zones[i] : C.line).frame(width: max(2, zones[i] / top * g.size.width))
-                            .scaleEffect(x: on ? 1 : 0, anchor: .leading)
-                            .animation(calm ? nil : .spring(duration: 0.6).delay(Double(i) * 0.06), value: on)
-                    }
-                    .frame(height: 22)
+                    // In dots, like the sleep stages: the longest zone fills the row.
+                    DotBar(from: 0, to: zones[i] >= 0.5 ? zones[i] / top : 0, col: RGB.zones[i], order: i - 1)
                 }
                 .padding(.vertical, 9).accessibilityElement(children: .combine)
             }
         }
-        .onAppear { on = true }
     }
     private func time(_ m: Double) -> String { m < 60 ? "\(Int(m.rounded())) min" : "\(Int(m.rounded()) / 60) h \(Int(m.rounded()) % 60) min" }
 }

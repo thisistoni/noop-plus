@@ -49,11 +49,14 @@ struct StressView: View {
             if l == "H" { return code.filter { "LMH".contains($0) }.suffix(6) == "HHHHHH" ? "Tense for hours now." : "Tense right now." }
             if l == "M" { return busy ? "A busy day so far." : "Busier right now." }
         }
+        // The newest reading is too old for "now": say when it was.
+        if a.now == nil, let l = Self.last(code), l != "L", let t = a.lastScored { return "\(l == "H" ? "Tense" : "Busier") until \(Fmt.clock(t))." }
         return b[2] >= 120 ? "A tense day so far." : busy ? (a.now == nil ? "A busy day so far." : "A busy day, calmer now.") : "A calm day so far."
     }
     /// The newest level in the day's half hours.
     private static func last(_ code: String) -> Character? { code.last { "LMH".contains($0) } }
     private func line(_ a: Awake, _ code: String) -> String {
+        if !past, a.now == nil, a.lastScored != nil, let l = Self.last(code), l != "L" { return "Nothing measured since. Wear your strap to see how it is now." }
         if !past, a.r.timeline.filter(\.hasData).count < 4 { return "Just begun. It fills in as the day goes on." }
         let calm = !past && a.now != nil && Self.last(code) == "L" ? ", calm again now." : "."
         for (c, w, least) in [("H", "High", 1), ("M", "Medium", 2)] as [(Character, String, Int)] {

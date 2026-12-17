@@ -5,7 +5,7 @@ private typealias R = AnalyticsEngine.Rest
 
 /// The formula behind a score, filled in with that day's numbers.
 enum How: Identifiable {
-    case recovery(Day), sleep(Day), night(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal), need, debt, learned
+    case recovery(Day), sleep(Day), night(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal), need, debt, learned, fitness
     var id: String {
         switch self {
         case .recovery(let d): "r\(d.key)"
@@ -18,6 +18,7 @@ enum How: Identifiable {
         case .need: "t"
         case .debt: "d"
         case .learned: "u"
+        case .fitness: "fa"
         }
     }
 }
@@ -52,7 +53,10 @@ private struct FormulaView: View {
         case .sleep(let d): sleep(d)
         case .night(let d): if let e = d.book { night(e, d) }
         case .workout(let w, let x): strain("How this workout’s strain is calculated", x.zones, x.resting, x.highest, w.row.strain)
-        case .strain(let d): strain("How strain is calculated", store.details[d.key]?.zones ?? [], store.details[d.key]?.resting ?? 60, store.details[d.key]?.highest ?? 190, store.strain(d)).task { if store.details[d.key] == nil { await store.loadDetail(d.offset) } }
+        case .strain(let d):
+            strain("How strain is calculated", store.details[d.key]?.zones ?? [], store.details[d.key]?.resting ?? 60, store.details[d.key]?.highest ?? 190, store.strain(d)).task { if store.details[d.key] == nil { await store.loadDetail(d.offset) } }
+            if let t = store.target(d) { target(t, d) } else if store.isIll(d) { note("You marked yourself ill, so there’s no target until you end it.").padding(.top, 14) }
+        case .fitness: if let f = store.fitness() { fitness(f) }
         case .range(let s): range(s)
         case .need: if let n = store.tonight { need(n) }
         case .debt: debt
@@ -122,9 +126,12 @@ private struct FormulaView: View {
             // Added up from the rounded minutes shown, so 0:16 + 6:54 − 6:49 reads 0:21. Under 10 minutes the engine says nothing is owed.
             let sum = (SleepBook.keep * b).rounded() + e.need.minutes.rounded() - s.rounded()
             result([("Owed before", Fmt.hours(b)), ("× 0.794, what three nights halve", Fmt.hours(SleepBook.keep * b)), ("Your need then", "+ \(Fmt.hours(e.need.minutes))"),
-                    ("Slept, with naps", "− \(Fmt.hours(s))"), ("Owed now", Fmt.hours(now < 1 || abs(sum - now) > 3 ? now : max(0, sum)))])
+                    ("Slept, with naps", "− \(Fmt.hours(s))")]
+                   + (sum > now + 3 && now >= SleepBook.ceiling(need: e.need.minutes) - 1 ? [("All added up", Fmt.hours(sum)), ("At most one night’s need", Fmt.hours(now))] : [])
+                   + [("Owed now", Fmt.hours(now < 1 || abs(sum - now) > 3 ? now : max(0, sum)))])
         }
         note("Less than 10 minutes counts as nothing, and extra sleep can’t be saved up for later. A night without readings only lets it fade; a night awake with the strap on counts as no sleep.")
+        note("It stops at one night’s need. Lost sleep isn’t paid back hour for hour: after a night awake, people sleep back only part of it and are themselves again within a night or two, and two weeks of 6-hour nights impaired people about as much as one or two nights awake (Van Dongen 2003). More hours on the counter would only look alarming.").padding(.top, 10)
     }
 
     @ViewBuilder private func range(_ s: Signal) -> some View {
@@ -168,7 +175,7 @@ private struct FormulaView: View {
                      min(1, good / R.restorativeTarget) * (R.deepFloorFactor + (1 - R.deepFloorFactor) * min(1, deep / t / R.deepShareTarget)),
                      d.regularity ?? R.neutralConsistency]
             let w = [R.wDuration, R.wEfficiency, R.wRestorative, R.wConsistency]
-            let n = [("Time asleep", "\(Fmt.hours(t)) of the \(Fmt.hours(need)) you needed then"), ("Efficiency", "Asleep for \(pct(e)) of your time in bed"),
+            let n = [("Time asleep", "\(Fmt.hours(t)) of the \(Fmt.hours(need)) you needed then"), ("Efficiency", "Asleep for \(pct(e)) of the time recorded in bed"),
                      ("Deep and REM", "\(pct(good)) of the night, goal is 50%. Deep alone is \(pct(deep / t)), goal is 13%"),
                      ("Regular hours", d.regularity.map { "\(Int(($0 * 100).rounded())) of 100: how often you were asleep or awake at the same clock time a day later, over the last week" } ?? "Needs four nights close together, so it counts half")]
             title("How the sleep score is calculated")
@@ -196,6 +203,37 @@ private struct FormulaView: View {
             }
             note("Each extra point of strain takes more work than the last, so 100 is almost out of reach. Zones come from your resting heart rate, \(Int(resting)), and your highest, \(Int(highest.rounded())).")
         }
+    }
+
+    @ViewBuilder private func target(_ t: StrainTarget.Target, _ d: Day) -> some View {
+        let q = StrainTarget.quantiles(t.level), sh = StrainTarget.shared(t.level)
+        let which = t.level == .recovered ? "recovered" : t.level == .steady ? "steady" : "run down"
+        title("The strain that suits today").padding(.top, 22)
+        note("From your own days of the last four weeks, easiest to hardest, and how recovered you are.")
+        result([("Recovery \(d.recovery ?? 0), so a \(which) day", "\(Int(q.0 * 100))th to \(Int(q.1 * 100))th")]
+               + (t.own.map { [("Your days at those points, \(t.days) days", "\(Int($0.lowerBound.rounded())) to \(Int($0.upperBound.rounded()))")] } ?? [("Your days so far", "\(t.days)")])
+               + (t.weight < 1 ? [("The same for everyone, while learning", "\(Int(sh.lowerBound)) to \(Int(sh.upperBound))"), ("Your own days count", pct(t.weight))] : [])
+               + [("Today", "\(t.range.lowerBound) to \(t.range.upperBound)")])
+        if t.braked, let r = t.ratio { note("Your last week was \(Int((r * 100).rounded()))% of your usual load, more than 130%, so a recovered day gets the steady band: your body is still catching up.").padding(.bottom, 10) }
+        note("Your own days count fully from 21 days; until then it leans on the band that’s the same for everyone. The plan, the ring and the notification all use this one.")
+    }
+
+    @ViewBuilder private func fitness(_ f: Fitness) -> some View {
+        let p = store.model.profile, male = p.sex.lowercased() != "female"
+        let rhrC = male ? 0.155 : 0.114, paiC = male ? 0.226 : 0.198, ageC = male ? 0.296 : 0.247
+        title("How fitness age is worked out")
+        note("The HUNT fitness study (Nes 2011) found how resting heart rate and activity go with fitness at each age. Fitness age is the age at which your numbers would be typical.")
+        result([("Your age", "\(p.age)"), ("Resting heart rate, awake", "\(Int(f.resting.bpm.rounded())) bpm"),
+                ("× \(String(format: "%.3f", rhrC)) × (that − 65) ÷ \(String(format: "%.3f", ageC))", Fmt.signed(rhrC * (f.resting.bpm - 65) / ageC, 1)),
+                ("Activity index from \(f.active) active days", String(format: "%.1f", f.pai)),
+                ("− \(String(format: "%.3f", paiC)) × (that − 5) ÷ \(String(format: "%.3f", ageC))", Fmt.signed(-paiC * (f.pai - 5) / ageC, 1)),
+                ("Fitness age, between 20 and 80", "\(Int(f.age.rounded()))")])
+        switch f.resting.source {
+        case .measured: note("The study measured resting heart rate awake, sitting quietly. So it’s the low end (10th percentile) of your quiet waking five-minute stretches: outside sleep, not in or within an hour after a workout, heart rate steady within 12 bpm. The middle of \(f.resting.days) such days in the last week.")
+        case .ownGap: note("Too few quiet waking hours this week, so it’s your lowest heart rate asleep, \(Int((f.resting.asleep ?? 0).rounded())), plus your own gap between asleep and awake, \(Int((f.resting.gap ?? 0).rounded())) bpm, from earlier days.")
+        case .typicalGap: note("Too few quiet waking hours yet, so it’s your lowest heart rate asleep, \(Int((f.resting.asleep ?? 0).rounded())), plus 8 bpm, a middle value for the gap to a resting heart rate taken awake. It uses your own gap once there are three days with both.")
+        }
+        note("The heart rate asleep would make you look years younger: each beat is about half a year.").padding(.top, 10)
     }
 
     // MARK: Pieces

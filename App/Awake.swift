@@ -6,8 +6,12 @@ import Foundation
 struct Awake {
     let from: Int, to: Int, naps: [(Int, Int)], past: Bool
     var r = DaytimeStress.Result.empty
-    /// How it is right now. Nothing if the last reading is too old to say so.
-    var now: Double? { past ? nil : r.timeline.last { $0.hasData && $0.startTs + 3600 > to - 3 * 3600 }?.level }
+    /// How it is right now: the newest scored hour, if it ended at most 45 minutes ago. Older than that, nothing:
+    /// "right now" would be wrong (it used to allow three hours).
+    var now: Double? { past ? nil : r.timeline.last { $0.hasData && $0.startTs + 3600 >= to - Self.freshFor }?.level }
+    static let freshFor = 2700
+    /// When the newest scored stretch ended.
+    var lastScored: Int? { r.timeline.last(where: \.hasData).map { min(to, $0.startTs + 3600) } }
     /// One point for every half hour, also where nothing was measured, so the time axis is true.
     var points: [DaytimeStress.HourPoint] {
         guard let a = r.timeline.first?.startTs, let b = r.timeline.last?.startTs else { return [] }

@@ -6,6 +6,8 @@ import SwiftUI
     func debt(_ o: Int = 0) -> Double? { days.prefix(o + 14).dropFirst(o).contains { $0.sleepMin != nil } ? day(o)?.book?.debtAfter : nil }
     /// The night and the naps since the one before, in minutes. Naps pay back too. A night awake with the strap on is the naps alone.
     func credited(_ o: Int) -> Double? { day(o)?.book?.slept }
+    /// At the most it counts: one night's need (`SleepBook.ceiling`).
+    func debtFull(_ o: Int = 0) -> Bool { guard let d = debt(o), let e = day(o)?.book else { return false }; return d >= SleepBook.ceiling(need: e.need.minutes) - 1 }
     /// The need as it stands now.
     var need: SleepBook.Need? { tonight?.need }
 }
@@ -39,6 +41,7 @@ struct DebtView: View {
         let was = store.debt(7)
         if store.debt() == nil { return "No nights in the last two weeks yet." }
         if o < 1 { return "Nothing owed. You slept what you need." }
+        if store.debtFull() { return "A night’s worth, the most it counts. Lost sleep isn’t paid back hour for hour, so a few good nights matter more than the number." }
         guard let was, abs(was - o) >= 20 else { return o < 45 ? "A little behind. One good night clears it." : "About the same as a week ago." }
         return was > o ? "Down from \(Fmt.hours(was)) a week ago." : was < 0.5 ? "Up from nothing a week ago." : "Up from \(Fmt.hours(was)) a week ago."
     }

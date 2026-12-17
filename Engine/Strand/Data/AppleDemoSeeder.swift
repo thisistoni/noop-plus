@@ -95,11 +95,15 @@ enum AppleDemoSeeder {
 
             // --- sleep architecture ---
             let totalSleep = gauss(&rng, 430.0, 35.0).clamped(300.0, 540.0)
-            let efficiency = gauss(&rng, 89.0, 4.0).clamped(72.0, 98.0)
+            _ = gauss(&rng, 89.0, 4.0)
             let deep = (totalSleep * gauss(&rng, 0.20, 0.03)).clamped(35.0, 130.0)
             let rem = (totalSleep * gauss(&rng, 0.23, 0.03)).clamped(45.0, 150.0)
             let light = (totalSleep - deep - rem).atLeast(60.0)
             let disturbances = Int(gauss(&rng, 6.0, 3.0).clamped(0.0, 18.0))
+            // Noop+: efficiency is what the stages below say, asleep over asleep and awake, so the Sleep page's
+            // awake minutes, efficiency and "not recorded" agree (the made-up one above only keeps the RNG in step).
+            let wakeMin = wakeParts(Double(disturbances) * 1.6).reduce(0, +)
+            let efficiency = totalSleep / (totalSleep + wakeMin) * 100
 
             // --- autonomic markers ---
             let hrv = (gauss(&rng, 78.0 + fitness * 1.5, 12.0) + (weekend ? 6 : 0) - Double(nWorkouts) * 4)
@@ -133,7 +137,7 @@ enum AppleDemoSeeder {
             let onsetBase = cal.date(byAdding: .day, value: -1, to: date)!
             let onsetDay = cal.startOfDay(for: onsetBase)
             let onset = Int(onsetDay.timeIntervalSince1970) + 23 * 3600 + 10 * 60 + rng.nextInt(-1800, 1800)
-            let inBedSec = Int((totalSleep + totalSleep * (100 - efficiency) / 100) * 60)
+            let inBedSec = Int((deep + rem + light + wakeMin) * 60)
             sleeps.append(CachedSleepSession(
                 startTs: onset, endTs: onset + inBedSec,
                 efficiency: round1(efficiency) / 100, restingHr: rhr, avgHrv: round1(hrv),
@@ -259,6 +263,9 @@ enum AppleDemoSeeder {
 
     // MARK: - helpers
 
+    /// Noop+: the night's three wakings, in minutes: two short ones inside it and the one at its end.
+    private static func wakeParts(_ awakeMin: Double) -> [Double] { [max(1.5, awakeMin * 0.25), max(1.2, awakeMin * 0.2), awakeMin * 0.55] }
+
     private static func round1(_ x: Double) -> Double { (x * 10).rounded() / 10 }
     private static func round2(_ x: Double) -> Double { (x * 100).rounded() / 100 }
 
@@ -282,9 +289,10 @@ enum AppleDemoSeeder {
             t += secs
         }
         // Noop+: two short wakings inside the night as well as the one at its end, as real nights have.
-        seg("light", light * 0.35); seg("deep", deep * 0.6); seg("wake", max(1.5, awakeMin * 0.25)); seg("light", light * 0.30)
-        seg("rem", rem * 0.6); seg("wake", max(1.2, awakeMin * 0.2)); seg("deep", deep * 0.4); seg("light", light * 0.35)
-        seg("rem", rem * 0.4); seg("wake", awakeMin * 0.55)
+        let w = wakeParts(awakeMin)
+        seg("light", light * 0.35); seg("deep", deep * 0.6); seg("wake", w[0]); seg("light", light * 0.30)
+        seg("rem", rem * 0.6); seg("wake", w[1]); seg("deep", deep * 0.4); seg("light", light * 0.35)
+        seg("rem", rem * 0.4); seg("wake", w[2])
         return "[" + parts.joined(separator: ",") + "]"
     }
 }

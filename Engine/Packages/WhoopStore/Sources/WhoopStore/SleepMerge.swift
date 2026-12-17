@@ -35,9 +35,12 @@ public enum SleepMerge {
     ///
     /// - Parameter endDay: maps a session to its canonical LOCAL end-day key (callers inject their
     ///   timezone-aware keyer so this stays pure and testable).
+    /// - Parameter keepEdited: Noop+: sleep someone added or changed by hand (`userEdited`) that doesn't overlap
+    ///   the imported sessions of its day stays, so a nap added beside an imported night isn't dropped.
     public static func merge(imported: [CachedSleepSession],
                              computed: [CachedSleepSession],
-                             endDay: (CachedSleepSession) -> String) -> [CachedSleepSession] {
+                             endDay: (CachedSleepSession) -> String,
+                             keepEdited: Bool = false) -> [CachedSleepSession] {
         var importedByDay: [String: [CachedSleepSession]] = [:]
         for s in imported { importedByDay[endDay(s), default: []].append(s) }
         var computedByDay: [String: [CachedSleepSession]] = [:]
@@ -51,6 +54,11 @@ public enum SleepMerge {
                 out.append(contentsOf: comp)   // richer computed day survives a stage-less import
             } else {
                 out.append(contentsOf: imp)    // imported wins its day (unchanged rule)
+                if keepEdited {
+                    out.append(contentsOf: (computedByDay[day] ?? []).filter { c in
+                        c.userEdited && !imp.contains { $0.effectiveStartTs < c.endTs && $0.endTs > c.effectiveStartTs }
+                    })
+                }
             }
         }
         for (day, comp) in computedByDay where importedByDay[day] == nil {

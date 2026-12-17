@@ -45,7 +45,7 @@ struct Wrap: Layout {
 struct JournalView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var store: DayStore
-    private struct Line: Identifiable { let name: String, yes: Int, no: Int; let e: BehaviorEffect?; var id: String { name } }
+    private struct Line: Identifiable { let name: String, yes: Int, no: Int; let e: LogEffects.Result?; let with: Double, without: Double; var id: String { name } }
     @State private var lines: [Line]?
 
     var body: some View {
@@ -53,57 +53,66 @@ struct JournalView: View {
             PageTitle("Your daily answers", "Your recovery the morning after, with and without each.").padding(.bottom, 14)
             if let l = lines {
                 let known = l.filter { $0.e != nil }, open = l.filter { $0.e == nil }
-                ForEach(Array(known.enumerated()), id: \.element.id) { i, x in EffectRow(name: x.name, e: x.e!, first: i == 0) }
+                ForEach(Array(known.enumerated()), id: \.element.id) { i, x in EffectRow(name: x.name, e: x.e!, with: x.with, without: x.without, first: i == 0) }
                 if !open.isEmpty {
                     if !known.isEmpty { Section2("Not enough days yet") }
                     ForEach(Array(open.enumerated()), id: \.element.id) { i, x in Row(x.name, "Needs five days with it and five without", value: "\(x.yes) and \(x.no)", first: i == 0) }
                 }
                 if l.isEmpty { Text("No answers yet.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true) }
+                if !known.isEmpty {
+                    Text("A difference shows once it’s bigger than everyday ups and downs and unlikely to be chance, with all answers tested together. Mornings after a similar kind of day are compared where there are enough.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+                }
             }
         }
         .task(id: store.version) {
             guard store.loaded else { return }
-            let all = await model.repo.journalEntries()
+            let all = await model.repo.journalEntries(), ill = store.illDays
             let rec = Dictionary(store.days.compactMap { d in d.recovery.map { (d.key, Double($0)) } }, uniquingKeysWith: { a, _ in a })
-            lines = Dictionary(grouping: all, by: \.question).map { q, e in
-                let yes = Set(e.filter(\.answeredYes).map(\.day)).filter { rec[$0] != nil }, no = Set(e.filter { !$0.answeredYes }.map(\.day)).filter { rec[$0] != nil }
-                let n = min(yes.count, no.count) >= BehaviorInsights.minGroupForSignificance
-                return Line(name: Habit.label(q), yes: yes.count, no: no.count,
-                            e: n ? BehaviorInsights.effect(behaviorDays: yes, controlDays: no, outcomeByDay: rec, behavior: q, outcome: "Recovery") : nil)
+            var before: [String: Double] = [:], weekend: [String: Bool] = [:]
+            for d in store.days.prefix(400) {
+                if let p = store.day(d.offset + 1), let s = p.strain { before[d.key] = s }
+                let w = Calendar.current.component(.weekday, from: d.date); weekend[d.key] = w == 1 || w == 7
+            }
+            let groups = LogEffects.groups(previousStrain: before, weekend: weekend)
+            let sets = Dictionary(grouping: all, by: \.question).map { q, e in
+                (q, Set(e.filter(\.answeredYes).map(\.day)).filter { rec[$0] != nil && !ill.contains($0) }, Set(e.filter { !$0.answeredYes }.map(\.day)).filter { rec[$0] != nil && !ill.contains($0) })
+            }
+            let enough = sets.filter { min($0.1.count, $0.2.count) >= LogEffects.minDays }
+            let results = LogEffects.run(enough.map { .init(tag: $0.0, outcome: "Recovery", with: $0.1, without: $0.2, values: rec, group: groups) })
+            let mean = { (s: Set<String>) in s.compactMap { rec[$0] }.reduce(0, +) / Double(max(1, s.count)) }
+            lines = sets.map { q, yes, no in
+                Line(name: Habit.label(q), yes: yes.count, no: no.count, e: results.first { $0.tag == q }, with: mean(yes), without: mean(no))
             }
             .filter { $0.yes > 0 }
             .sorted { a, b in
-                if (a.e?.significant ?? false) != (b.e?.significant ?? false) { return a.e?.significant ?? false }
+                if (a.e?.shown ?? false) != (b.e?.shown ?? false) { return a.e?.shown ?? false }
                 let x = abs(a.e?.delta ?? 0), y = abs(b.e?.delta ?? 0); return x == y ? a.name < b.name : x > y
             }
         }
     }
 }
 
-/// Two bars on the same scale: recovery after it, and without it.
+/// Recovery after it and without it, as two rows of dots on the same scale.
 private struct EffectRow: View {
-    let name: String, e: BehaviorEffect, first: Bool
-    @State private var on = false
-    @Environment(\.accessibilityReduceMotion) private var calm
+    let name: String, e: LogEffects.Result, with: Double, without: Double, first: Bool
     var body: some View {
-        let d = Int(e.meanWith.rounded()) - Int(e.meanWithout.rounded())
+        let d = Int(e.delta.rounded())
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(name).font(.g(17, .medium)); Spacer()
-                Text(!e.significant ? d == 0 ? "Same" : "\(abs(d)) \(d < 0 ? "lower" : "higher"), could be chance" : d == 0 ? "Same" : "\(abs(d)) \(d < 0 ? "lower" : "higher")").font(.g(17, .medium))
-                    .foregroundStyle(!e.significant ? C.grey : d < 0 ? C.runDownText : .white)
+                Text(!e.shown ? "No clear effect yet" : "\(abs(d)) \(d < 0 ? "lower" : "higher")").font(.g(17, .medium))
+                    .foregroundStyle(!e.shown ? C.grey : d < 0 ? C.runDownText : .white)
             }
-            bar("With", e.meanWith, e.nWith, e.significant && d < 0 ? C.runDown : C.recovered)
-            bar("Without", e.meanWithout, e.nWithout, C.steady)
+            bar("With", with, e.nWith, e.shown && d < 0 ? .red : .white, 0)
+            bar("Without", without, e.nWithout, .slate, 1)
         }
         .monospacedDigit().padding(.vertical, 16).overlay(alignment: .top) { if !first { Rectangle().fill(C.line).frame(height: 1) } }
         .accessibilityElement(children: .combine)
-        .onAppear { withAnimation(calm ? nil : .spring(duration: 0.6)) { on = true } }
     }
-    private func bar(_ t: String, _ v: Double, _ n: Int, _ c: Color) -> some View {
+    private func bar(_ t: String, _ v: Double, _ n: Int, _ c: RGB, _ i: Int) -> some View {
         HStack(spacing: 10) {
             Text(t).foregroundStyle(C.grey).frame(width: 58, alignment: .leading)
-            GeometryReader { g in ZStack(alignment: .leading) { Rectangle().fill(C.card); Rectangle().fill(c).frame(width: on ? g.size.width * v / 100 : 0) } }.frame(height: 14)
+            DotBar(from: 0, to: v / 100, col: c, order: i)
             Text("\(Int(v.rounded()))").frame(width: 26, alignment: .trailing)
             Text("\(n) days").foregroundStyle(C.grey).frame(width: 62, alignment: .trailing)
         }

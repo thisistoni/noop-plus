@@ -9,7 +9,7 @@ enum C {
     static let blue = Color(hex: 0x6FA0FF), amber = Color(hex: 0xFFA336), sheetLine = Color(hex: 0x2A2E36)
     static let runDownText = Color(hex: 0xFF6A4A), ok = Color(hex: 0x8FD9A8)
     /// Below zone 1, then zones 1 to 5.
-    static let zones = [0x7D8794, 0xE9EEF5, 0x6FA0FF, 0xFFA336, 0xFF7A2E, 0xFF4A26].map { Color(hex: $0) }
+    static let zones = RGB.zones.map(\.color)
 
     static func recovery(_ r: Int) -> Color { r >= 67 ? recovered : r >= 34 ? steady : runDown }
 }
@@ -257,4 +257,9 @@ struct BackHeader: View {
 extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
     open override func viewDidLoad() { super.viewDidLoad(); interactivePopGestureRecognizer?.delegate = self }
     public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { viewControllers.count > 1 }
+}
+
+extension RGB {
+    /// Below zone 1, then zones 1 to 5.
+    static let zones = [0x7D8794, 0xE9EEF5, 0x6FA0FF, 0xFFA336, 0xFF7A2E, 0xFF4A26].map(RGB.init)
 }

@@ -55,3 +55,12 @@ Changed here:
 - `StrandAnalytics/CycleDays`: past cycles with their period days, from logged starts and (new) logged ends; the stage of the cycle; whether it is regular.
 - `CycleTrackingStore`: the last day of a period can be logged and removed (`period_end`); forgetting all starts forgets the ends too.
 - `AppleDemoSeeder`: two short wakings inside each night (demo data only).
+- `WhoopStore/DailyMerge` (from `Repository.mergeDaily`): on a day with a hand-edited sleep, the computed sleep fields only win when the computed row has sleep. Before, adding a nap blanked an imported night (sleep ring empty, night filed under the day before).
+- `SleepMerge.merge(keepEdited:)`: when the import wins a day, hand-added sleep that doesn't overlap it is kept beside it. `Repository.mergeSleep` uses it.
+- `StrandAnalytics/Spells`: "ill" and "night shift" spells (start, optional end), the days they cover, `dropIll` to keep ill days out of normals, and the usual wake time during a night shift.
+- `Repository.refresh`, `IntelligenceEngine.analyzeRecent`: recovery normals (`ChargeBaselines`) leave ill days out; those days are still scored.
+- `StrandAnalytics/AwakeResting`: resting heart rate while awake, from quiet waking five-minute stretches (10th percentile), with a fallback from the asleep value.
+- `StrandAnalytics/StrainTarget`: the day's strain range from the person's own last 28 days and recovery, blended with the shared bands in the first three weeks, with a brake when the load climbs fast.
+- `StrandAnalytics/LogEffects`: log effects against matched days (weekday or weekend, strain the day before), Welch test otherwise, Benjamini-Hochberg across all tests, shown only when clear and big enough.
+- `SleepBook.debt`: capped at one night's need (`ceiling(need:)`), after Van Dongen 2003.
+- `AppleDemoSeeder`: efficiency is asleep / (asleep + awake), and the time in bed includes the awake minutes (demo data only).

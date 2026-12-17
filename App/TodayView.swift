@@ -146,7 +146,7 @@ private struct DayContent: View {
     @EnvironmentObject private var model: AppModel
 
     private var strain: Double? { store.strain(d) }
-    private var target: ClosedRange<Int>? { d.recovery.map(Say.target) }
+    private var target: ClosedRange<Int>? { store.target(d)?.range }
 
     var body: some View {
         scores
@@ -246,9 +246,12 @@ private struct DayContent: View {
     // MARK: Today only
 
     @ViewBuilder private var plan: some View {
-        let bed = store.bedtime
-        if target != nil || bed != nil {
+        let bed = store.bedtime, ill = store.isIll(d)
+        if target != nil || bed != nil || ill {
             Section2("Today’s plan")
+            if ill {
+                Row("Rest while you’re ill", "No strain target until you’re better. Tap Ill under Log to end it.", first: true)
+            }
             if let t = target, let r = d.recovery {
                 let done = r >= 34 && (strain ?? 0) >= Double(t.lowerBound)
                 Row(title: done ? "You’ve done enough" : r >= 67 ? "Train hard" : r >= 34 ? "Train moderately" : "Keep it light",
@@ -258,7 +261,7 @@ private struct DayContent: View {
                 }
             }
             if let b = bed, let w = store.wake {
-                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(w - b - 10))) before \(store.wakePhrase), at \(Fmt.clock(minutes: w))", first: target == nil) { path.append(.alarm) }
+                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(((w - b - 10) % 1440 + 1440) % 1440))) before \(store.wakePhrase), at \(Fmt.clock(minutes: w))", first: target == nil && !ill) { path.append(.alarm) }
             }
         }
     }

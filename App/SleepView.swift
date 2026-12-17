@@ -102,7 +102,11 @@ struct SleepView: View {
             Text("\(Fmt.span(u)) not recorded, not counted as sleep.").font(.g(15)).foregroundStyle(C.grey).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
         }
-        let awake = d.night.map { Swift.max(0, (Double($0.end - $0.start) / 60).rounded() - min.rounded() - $0.unrecordedMin.rounded()) }
+        // Awake is the waking the stages hold: a stretch not recorded and the gap between two pieces of a night are
+        // neither. Efficiency is over the same recorded time, so the three numbers on screen agree.
+        let awake = d.night.map { n in n.stages.isEmpty ? Swift.max(0, (Double(n.end - n.start) / 60).rounded() - min.rounded() - n.unrecordedMin.rounded())
+            : (Double(n.stages.filter { $0.stage == "wake" }.reduce(0) { $0 + $1.end - $1.start }) / 60).rounded() }
+        let efficiency = awake.map { a in min.rounded() / Swift.max(1, min.rounded() + a) } ?? d.metric?.efficiency
         VStack(spacing: 16) {
             HStack(alignment: .top, spacing: 0) {
                 fact(Fmt.hours(min), "Asleep")
@@ -111,7 +115,7 @@ struct SleepView: View {
             }
             HStack(alignment: .top, spacing: 0) {
                 fact(awake.map(length), "Awake in bed")
-                fact(d.metric?.efficiency.map { "\(Int(($0 * 100).rounded()))%" }, "Efficiency")
+                fact(efficiency.map { "\(Int(($0 * 100).rounded()))%" }, "Efficiency")
                 fact(d.metric?.restingHr.map(String.init), "Resting bpm")
             }
         }
@@ -192,7 +196,7 @@ struct SleepView: View {
             .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
             Text("Gives you \(Fmt.span(Double(w - b - 10))), with 10 minutes to fall asleep: \(plan(n))").fixedSize(horizontal: false, vertical: true).font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)
             if charge(b, w) { Text("Charge your strap before bed").font(.g(15, .medium)).foregroundStyle(C.runDownText).padding(.top, 8) }
-            if let o = store.debt() { Row("Sleep debt", o < 1 ? "Nothing owed" : "Built up over the last two weeks", value: Fmt.hours(o), action: openDebt).padding(.top, 14) }
+            if let o = store.debt() { Row("Sleep debt", o < 1 ? "Nothing owed" : store.debtFull() ? "A night’s worth, the most it counts" : "Built up over the last two weeks", value: Fmt.hours(o), action: openDebt).padding(.top, 14) }
         }
     }
     /// Which numbers tonight's aim is made of, in the words the other pages use.
@@ -257,13 +261,10 @@ struct SleepView: View {
                 ForEach(nights) { x in
                     HStack(spacing: 8) {
                         Text(Fmt.string(x.date, "EEE")).font(.g(13)).foregroundStyle(x.id == d.id ? .white : C.grey).frame(width: 34, alignment: .leading)
-                        GeometryReader { g in
-                            Capsule().fill(Color(hex: 0x141A33)).frame(height: 4).frame(maxHeight: .infinity)
-                            if let s = span(x) {
-                                Capsule().fill(x.id == d.id ? .white : C.blue).frame(width: max(8, (s.1 - s.0) / (b - a) * g.size.width), height: 10)
-                                    .frame(maxHeight: .infinity).offset(x: (s.0 - a) / (b - a) * g.size.width)
-                            }
-                        }
+                        // In dots, lit from falling asleep to waking up, over the quiet track of the hours.
+                        let s = span(x)
+                        DotBar(from: s.map { ($0.0 - a) / (b - a) } ?? 0, to: s.map { ($0.1 - a) / (b - a) } ?? 0, col: x.id == d.id ? .white : .blue)
+                            .frame(maxHeight: .infinity)
                         Text(x.sleepMin.map(Fmt.hours) ?? "–").font(.g(13, .medium)).monospacedDigit().lineLimit(1).frame(width: 48, alignment: .trailing)
                     }
                     .frame(height: 30).accessibilityElement(children: .ignore)

@@ -10,6 +10,7 @@ struct ServerView: View {
     @State private var back = false
     @State private var copied = false
     @FocusState private var typing: Field?
+    @Environment(\.scenePhase) private var phase
     private enum Field { case place, code }
     static let guide = URL(string: "https://github.com/thisistoni/noop-plus/blob/main/server/README.md")!
 
@@ -26,6 +27,16 @@ struct ServerView: View {
             if server.linked { on } else { off }
         }
         .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .onAppear { server.watching = true; server.knock = nil }
+        .onDisappear { server.watching = false }
+        .onChange(of: phase) { _, p in if p == .active { Task { await server.refresh(); await server.checkAsks() } } }
+        // While the page is open, a sign-in shows up within a few seconds.
+        .task(id: server.remote?.mcp.on == true && server.remote?.asksSent == true) {
+            while server.remote?.mcp.on == true, server.remote?.asksSent == true, !Task.isCancelled {
+                await server.checkAsks()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
         .task {
             await server.refresh()
             #if DEBUG
@@ -72,6 +83,7 @@ struct ServerView: View {
             Toggle("Let other AI apps read my data", isOn: Binding(get: { server.remote?.mcp.on ?? false }, set: { v in Haptic.tick(); Task { await server.setAccess(v) } }))
                 .labelsHidden().tint(C.blue).disabled(server.remote == nil)
         }
+        ForEach(server.remote?.asks ?? []) { a in AskCard(a: a).padding(.top, 10).transition(.opacity) }
         if let m = server.remote?.mcp, m.on {
             HStack(spacing: 10) {
                 Text(m.url).font(.system(size: 14, design: .monospaced)).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.75).textSelection(.enabled)
@@ -82,10 +94,10 @@ struct ServerView: View {
                 }.buttonStyle(Chip())
             }
             .padding(.leading, 18).padding(.trailing, 8).frame(height: 56).background(C.card, in: RoundedRectangle(cornerRadius: 18)).padding(.vertical, 6)
-            if server.atHome { line("Only apps in your home network reach this address. Claude and ChatGPT on the web need a public one.", C.grey).padding(.bottom, 6) }
-            Row("Connect an AI app", "Shows the code its sign-in page asks for") { sheet = true }
+            if let r = reachText { line(r, C.grey).padding(.bottom, 6) }
+            Row("Connect an AI app", server.remote?.asksSent == true ? "Its sign-in asks here, or shows a code" : "Shows the code its sign-in page asks for") { sheet = true }
             ForEach(server.remote?.apps ?? []) { a in
-                Row(title: a.name, sub: a.used.map { "Last read " + ago(Date(timeIntervalSince1970: Double($0))).lowercased() } ?? "Connected") {
+                Row(title: a.name, sub: appLine(a)) {
                     Button("Revoke") { Haptic.tick(); Task { await server.revoke(a) } }.buttonStyle(Chip())
                 }
             }
@@ -98,6 +110,23 @@ struct ServerView: View {
         Row("Disconnect", "Stops syncing. You decide what happens to the copy.") { leaving = true }
     }
 
+    private var reachText: String? {
+        switch server.reach {
+        case .home: "Only apps in your home network or VPN reach this address. Claude and ChatGPT on the web need a public one."
+        case .plain: "Claude and ChatGPT on the web need an https address. Apps nearby can use this one."
+        case .outside: "Reached just now over mobile data, so apps outside your home reach it too."
+        case .publicUntested: "A public address. Open Noop+ once on mobile data to be sure it works from outside."
+        case nil: nil
+        }
+    }
+    /// Where it lives, since when, last used: "claude.ai · since 3 Dec · read 10 min ago".
+    private func appLine(_ a: ServerLink.Remote.App) -> String {
+        var p: [String] = []
+        if let h = a.host, !h.isEmpty { p.append(h) }
+        if let c = a.created { p.append("since " + Fmt.string(Date(timeIntervalSince1970: Double(c)), "d MMM")) }
+        p.append(a.used.map { "read " + ago(Date(timeIntervalSince1970: Double($0))).lowercased() } ?? "not used yet")
+        return p.joined(separator: " · ")
+    }
     private func ago(_ d: Date) -> String {
         let m = Int(Date().timeIntervalSince(d) / 60)
         return m < 1 ? "Just now" : m < 60 ? "\(m) min ago" : Calendar.current.isDateInToday(d) ? Fmt.string(d, "HH:mm") : Fmt.string(d, "d MMM")
@@ -135,6 +164,37 @@ private struct Clouds: View {
             }
         }
     }
+}
+
+/// A sign-in waiting for a yes: who asks, where it goes back to, and the word both screens show.
+struct AskCard: View {
+    @EnvironmentObject private var server: ServerLink
+    let a: ServerLink.Remote.Ask
+    var done: () -> Void = {}
+    @State private var busy = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("\(a.name) wants to read your data").font(.g(17, .medium)).fixedSize(horizontal: false, vertical: true)
+            Text(goesBack).font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+            Text(a.word).font(.system(size: 30, weight: .medium, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.6)
+                .frame(maxWidth: .infinity).frame(height: 76).background(Color(hex: 0x0B0D11), in: RoundedRectangle(cornerRadius: 14)).padding(.top, 14)
+            Text("Approve only if your browser shows this same word.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+            HStack(spacing: 10) {
+                Button("Refuse") { act(false) }.buttonStyle(Big(quiet: true))
+                Button("Approve") { act(true) }.buttonStyle(Big())
+            }
+            .disabled(busy).padding(.top, 14)
+        }
+        .padding(18).overlay(RoundedRectangle(cornerRadius: 18).stroke(C.blue.opacity(0.55), lineWidth: 1)).shadow(color: C.blue.opacity(0.25), radius: 10)
+    }
+    private var goesBack: String {
+        switch a.kind {
+        case "computer": "Goes back to an app on your computer (\(a.host))."
+        case "app": "Goes back to the app \(a.host)."
+        default: "Goes back to \(a.host)." + (a.from.map { $0 == a.host ? "" : " Described by \($0)." } ?? "")
+        }
+    }
+    private func act(_ yes: Bool) { busy = true; Haptic.tick(); Task { await server.answer(a, yes: yes); busy = false; done() } }
 }
 
 private struct AccessCode: View {

@@ -70,7 +70,7 @@ struct Glow: View {
     }
 
     var body: some View {
-        let pad: CGFloat = 44
+        let pad: CGFloat = 44, edge: CGFloat = 12
         ZStack {
             Canvas { c, full in
                 let s = CGSize(width: full.width - 2 * pad, height: full.height - 2 * pad)
@@ -121,9 +121,10 @@ struct Glow: View {
                 let p = place(g.size)
                 if let i = pick, p.indices.contains(i) {
                     let q = p[i]
-                    // What comes after the finger steps back.
-                    Rectangle().fill(.black.opacity(0.62)).frame(width: max(0, g.size.width - q.x + pad), height: g.size.height + 2 * pad).offset(x: q.x, y: -pad)
-                    Rectangle().fill(LinearGradient(colors: [.white.opacity(0), .white.opacity(0.7), .white.opacity(0)], startPoint: .top, endPoint: .bottom)).frame(width: 1, height: g.size.height + pad).position(x: q.x, y: g.size.height / 2)
+                    // What comes after the finger steps back. Only a little above and below the chart, so it never dims
+                    // the line of text that says what's under the finger.
+                    Rectangle().fill(.black.opacity(0.62)).frame(width: max(0, g.size.width - q.x + pad), height: g.size.height + 2 * edge).offset(x: q.x, y: -edge)
+                    Rectangle().fill(LinearGradient(colors: [.white.opacity(0), .white.opacity(0.7), .white.opacity(0)], startPoint: .top, endPoint: .bottom)).frame(width: 1, height: g.size.height + 2 * edge).position(x: q.x, y: g.size.height / 2)
                     light(heat(q.y, g.size.height) > 0, 6).position(q)
                 } else if let q = p.last {
                     light(heat(q.y, g.size.height) > 0, big ? 6 : 4.2).position(q).opacity(lit ? 1 : 0).scaleEffect(lit ? 1 : 0.3, anchor: UnitPoint(x: q.x / max(1, g.size.width), y: q.y / max(1, g.size.height)))

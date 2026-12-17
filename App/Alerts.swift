@@ -75,8 +75,8 @@ enum Alert: String, CaseIterable, Identifiable {
         if let r = t.recovery, let n = t.night, (t.sleepMin ?? 0) >= 120, now.timeIntervalSince1970 - Double(n.end) > 1200, hour < 15 {
             post(.morning, "Recovery \(r)", glanceHead(t) + (t.sleepMin.map { " You slept \(Fmt.hours($0))." } ?? ""), key: t.key)
         }
-        if let r = t.recovery, r >= 34, let s = store.strain(t), s >= Double(Say.target(r).lowerBound) {
-            post(.target, "Strain target reached", "You’re at \(Int(s.rounded())), and \(Say.target(r).lowerBound) to \(Say.target(r).upperBound) suits today.", key: t.key)
+        if let r = t.recovery, r >= 34, let a = store.target(t)?.range, let s = store.strain(t), s >= Double(a.lowerBound) {
+            post(.target, "Strain target reached", "You’re at \(Int(s.rounded())), and \(a.lowerBound) to \(a.upperBound) suits today.", key: t.key)
         }
         if model.healthAlert != nil {
             let n = store.unusualNow().map { $0.name.lowercased() }
@@ -123,7 +123,7 @@ enum Alert: String, CaseIterable, Identifiable {
         guard store.loaded, let t = store.today else { return }
         let x = store.details[t.key]
         var g = Glance(day: t.key, recovery: t.recovery, sleep: t.sleepScore.map { Int($0.rounded()) }, strain: store.strain(t).map { Int($0.rounded()) },
-                       aim: t.recovery.flatMap { $0 >= 34 ? Say.target($0).lowerBound : nil }, aimTo: t.recovery.flatMap { $0 >= 34 ? Say.target($0).upperBound : nil }, asleep: t.sleepMin, head: glanceHead(t),
+                       aim: t.recovery.flatMap { $0 >= 34 ? store.target(t)?.range.lowerBound : nil }, aimTo: t.recovery.flatMap { $0 >= 34 ? store.target(t)?.range.upperBound : nil }, asleep: t.sleepMin, head: glanceHead(t),
                        battery: (model.live.batteryPct ?? store.savedBattery).map { Int($0.rounded()) }, bed: store.bedtime)
         if let h = x?.heart, h.low != nil { g.heart = h.columns.map(\.bpm); g.low = h.low; g.high = h.high; g.until = h.to }
         else if let o = Glance.load(), !o.heart.isEmpty { g.heart = o.heart; g.low = o.low; g.high = o.high; g.until = o.until }      // not read yet: keep the last chart

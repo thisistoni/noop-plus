@@ -25,7 +25,8 @@ import WhoopStore
 /// halves every three nights on its own: debt = max(0, 0.794 × debt before + need − slept). A night without
 /// data only lets it fade; a night awake with the strap on counts as no sleep. Under 10 minutes counts as none.
 /// So someone who sleeps their need owes nothing, one bad night is mostly gone within a week, and steady short
-/// sleep settles at about five nights' shortfall instead of growing.
+/// sleep settles at about five nights' shortfall instead of growing. It never goes above one night's need
+/// (`ceiling`).
 ///
 /// **A night's aim.** need + min(half the debt, 1 h) − naps since the night before, kept between 6 hours (a nap
 /// doesn't replace a night) and 9:30.
@@ -160,9 +161,15 @@ public enum SleepBook {
         return (c, min(top, max(min(shortestAimMin, need), need + c - naps)))
     }
     public static func debt(after before: Double, need: Double, slept: Double?) -> Double {
-        let d = keep * before + (slept.map { need - $0 } ?? 0)
+        let d = min(keep * before + (slept.map { need - $0 } ?? 0), ceiling(need: need))
         return d < clearBelowMin ? 0 : d
     }
+    /// Debt stops at one night's need. Lost sleep isn't paid back hour for hour: after a night without sleep,
+    /// people get back only part of the lost hours, and function returns within one or two nights of recovery sleep;
+    /// two weeks of 6-hour nights (about 28 hours short) impaired people about as much as one to two nights awake
+    /// (Van Dongen 2003). So "14 hours owed" overstated both the harm and what can be slept off; past a night's
+    /// worth the page says so in words.
+    public static func ceiling(need: Double) -> Double { need }
 
     /// - Parameter days: one entry for every calendar day, oldest first; today last.
     public static func build(_ days: [Day], settings: Settings = .init()) -> Result {

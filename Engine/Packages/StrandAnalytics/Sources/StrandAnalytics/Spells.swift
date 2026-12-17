@@ -1,0 +1,69 @@
+import Foundation
+import WhoopStore
+
+/// Noop+: stretches of days someone marks with one tap and ends with another: being ill, and working nights.
+///
+/// **Ill.** While someone is ill the training advice pauses, and the nights it covers stay out of the normal
+/// recovery is measured against (`dropIll`), so a week with a fever doesn't become the new normal. The night
+/// that ends on the day it was ended still counts as ill: an illness doesn't end at the tap.
+///
+/// **Night shift.** The coming main sleep is expected after the shift, in the day, so bedtime and the wake-up
+/// move (`shiftWake`).
+public struct Spell: Codable, Equatable, Sendable {
+    public var start: Double
+    public var end: Double?
+    public init(start: Double, end: Double? = nil) { self.start = start; self.end = end }
+    public var open: Bool { end == nil }
+}
+
+public enum Spells {
+    public enum Kind: String, CaseIterable, Sendable { case ill, shift }
+
+    private static func key(_ k: Kind) -> String { "spells.\(k.rawValue).v1" }
+
+    public static func load(_ k: Kind, _ d: UserDefaults = .standard) -> [Spell] {
+        d.data(forKey: key(k)).flatMap { try? JSONDecoder().decode([Spell].self, from: $0) } ?? []
+    }
+    public static func save(_ s: [Spell], _ k: Kind, _ d: UserDefaults = .standard) {
+        if let x = try? JSONEncoder().encode(s.suffix(200)) { d.set(x, forKey: key(k)) }
+    }
+    /// The open one, if there is.
+    public static func current(_ k: Kind, _ d: UserDefaults = .standard) -> Spell? { load(k, d).last(where: \.open) }
+
+    /// The days (`yyyy-MM-dd`, local) a set of spells covers, each from the day it started to the day it ended,
+    /// or to `now` while it's open.
+    public static func days(_ s: [Spell], now: Date = Date(), calendar: Calendar = .current) -> Set<String> {
+        var out = Set<String>()
+        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        for x in s {
+            var day = calendar.startOfDay(for: Date(timeIntervalSince1970: x.start))
+            let last = calendar.startOfDay(for: x.end.map { Date(timeIntervalSince1970: $0) } ?? now)
+            var guardDays = 0
+            while day <= last, guardDays < 400 {
+                out.insert(f.string(from: day))
+                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                day = next; guardDays += 1
+            }
+        }
+        return out
+    }
+
+    /// The days someone was ill, from what's saved.
+    public static func illDays(_ d: UserDefaults = .standard, now: Date = Date()) -> Set<String> { days(load(.ill, d), now: now) }
+
+    /// Rows without the days someone was ill, for working out a normal.
+    public static func dropIll(_ rows: [DailyMetric], ill: Set<String>) -> [DailyMetric] {
+        ill.isEmpty ? rows : rows.filter { !ill.contains($0.day) }
+    }
+
+    /// When the coming sleep ends while working nights, in minutes after midnight: the newest wake-up of a sleep
+    /// that ended inside an earlier night-shift stretch, or 15:00 when there's none yet (seven hours after a
+    /// shift that ends around 07:00, the usual end of a night shift, plus the way home).
+    public static let shiftWakeDefault = 15 * 60
+    public static func shiftWake(sleepEnds: [Int], spells: [Spell], calendar: Calendar = .current) -> Int {
+        let inShift = sleepEnds.filter { e in spells.contains { Double(e) >= $0.start && Double(e) <= ($0.end ?? .infinity) } }
+        guard let last = inShift.max() else { return shiftWakeDefault }
+        let c = calendar.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(last)))
+        return ((c.hour ?? 15) * 60 + (c.minute ?? 0)) / 5 * 5
+    }
+}

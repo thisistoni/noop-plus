@@ -1,34 +1,35 @@
 import StrandAnalytics
 import SwiftUI
 
-struct Fitness { let age: Double, vo2: Double?, rough: Bool, resting: Double, active: Int }
+struct Fitness { let age: Double, vo2: Double?, rough: Bool, resting: AwakeResting.Result, active: Int, strain: Double, pai: Double }
 
 @MainActor extension DayStore {
-    /// From the seven days up to `o` days ago: the middle resting heart rate and how active they were.
+    /// From the seven days up to `o` days ago: resting heart rate while awake (`AwakeResting`) and how active they were.
     func fitness(_ o: Int = 0) -> Fitness? {
-        let d = days.dropFirst(o).prefix(7).compactMap(\.metric), p = model.profile, r = d.compactMap(\.restingHr).sorted()
-        guard r.count >= 4, p.age >= 18 else { return nil }
-        let s = d.compactMap(\.strain).filter { $0 >= 30 }, rest = Double(r[r.count / 2])
-        let x = FitnessAgeEngine.compute(age: Double(p.age), sex: p.sex, restingHR: rest, paIndex: FitnessAgeEngine.physicalActivityIndexFromStrain(activeDaysPerWeek: s.count, meanActiveStrain: s.isEmpty ? 0 : s.reduce(0, +) / Double(s.count)),
-                                         waistCm: p.waistCm > 0 ? p.waistCm : nil)
-        guard let x else { return nil }
-        return Fitness(age: x.fitnessAge, vo2: x.vo2max ?? Calories.vo2maxFor(hrmax: highest, restingHR: rest), rough: x.vo2max == nil, resting: rest, active: s.count)
+        let span = Array(days.dropFirst(o).prefix(60)), d = span.prefix(7).compactMap(\.metric), p = model.profile
+        guard p.age >= 18, let rest = AwakeResting.resolve(awake: span.map { awakeRest[$0.key] }, asleep: span.map { $0.metric?.restingHr.map(Double.init) }) else { return nil }
+        let s = d.compactMap(\.strain).filter { $0 >= 30 }, mean = s.isEmpty ? 0 : s.reduce(0, +) / Double(s.count)
+        let pai = FitnessAgeEngine.physicalActivityIndexFromStrain(activeDaysPerWeek: s.count, meanActiveStrain: mean)
+        guard let x = FitnessAgeEngine.compute(age: Double(p.age), sex: p.sex, restingHR: rest.bpm, paIndex: pai, waistCm: p.waistCm > 0 ? p.waistCm : nil) else { return nil }
+        return Fitness(age: x.fitnessAge, vo2: x.vo2max ?? Calories.vo2maxFor(hrmax: highest, restingHR: rest.bpm), rough: x.vo2max == nil, resting: rest, active: s.count, strain: mean, pai: pai)
     }
 }
 
 struct FitnessView: View {
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var p: ProfileStore
+    @State private var sheet: How?
     private var weeks: [(i: Int, age: Double)] { (0..<26).compactMap { w in store.fitness(w * 7).map { (25 - w, $0.age) } } }
     var body: some View {
         Page { BackHeader("Body") } content: {
             if let f = store.fitness() {
                 let diff = Int((Double(p.age) - f.age).rounded())
-                Headline(value: "\(Int(f.age.rounded()))", name: "Fitness age", line: diff == 0 ? "Right at your real age." : "\(abs(diff)) year\(abs(diff) == 1 ? "" : "s") \(diff > 0 ? "younger" : "older") than you are.")
+                Headline(value: "\(Int(f.age.rounded()))", name: "Fitness age", line: diff == 0 ? "Right at your real age." : "\(abs(diff)) year\(abs(diff) == 1 ? "" : "s") \(diff > 0 ? "younger" : "older") than you are.",
+                         info: { sheet = .fitness })
                 let w = weeks
                 if w.count > 3 { chart(w).padding(.top, 26) }
                 Section2("What it’s made of")
-                Row("Resting heart rate", "Average of your last 7 nights. Lower is fitter", value: "\(Int(f.resting)) bpm", first: true)
+                Row("Resting heart rate, awake", f.resting.source == .measured ? "From quiet waking minutes, last 7 days. Lower is fitter" : "Your lowest asleep, plus the usual gap to awake", value: "\(Int(f.resting.bpm.rounded())) bpm", first: true)
                 Row("Active days", "With a strain of 30 or more, in the last 7 days", value: "\(f.active)")
                 Text("Compared with a typical \(p.age)-year-old: 65 bpm at rest, and a few workouts a week.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 Section2("VO₂ max")
@@ -40,8 +41,9 @@ struct FitnessView: View {
                         round("plus", "More") { p.waistCm = p.waistCm == 0 ? 85 : min(180, p.waistCm + 1) }
                     }
                 }
-            } else { PageTitle("Not enough nights yet.", "Your fitness age needs four nights within a week.") }
+            } else { PageTitle("Not enough nights yet.", "Your fitness age needs three nights within a week.") }
         }
+        .formulaSheet($sheet)
     }
     private func round(_ icon: String, _ l: String, _ go: @escaping () -> Void) -> some View {
         Button { Haptic.tick(); withAnimation(.snappy(duration: 0.2)) { go() } } label: { Image(systemName: icon).font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44).background(C.card, in: Circle()) }.buttonStyle(Press()).buttonRepeatBehavior(.enabled).accessibilityLabel(l)

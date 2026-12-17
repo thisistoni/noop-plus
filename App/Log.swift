@@ -69,6 +69,7 @@ struct LogChips: View {
                     }
             }
             chip("+", on: false) { adding = .init(tag: "", day: d.offset == 0 ? nil : d.date) }.accessibilityLabel("Log something else")
+            if d.offset == 0 { SpellChips() }
         }
         .padding(.top, 12)
         Row("What it does", "To your heart, your sleep and your recovery") { path.append(.journal) }.padding(.top, 16)
@@ -143,8 +144,8 @@ struct LogView: View {
             if let c = cards {
                 if c.isEmpty { Text("Nothing logged yet. Tap Coffee or anything else on Today when it happens, and it builds up here.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 10) }
                 ForEach(c) { LogCardView(c: $0) }
-                if c.contains(where: { $0.lines.contains { !$0.sure } }) {
-                    Text("A number in grey could still be chance. It firms up the more you log.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+                if !c.isEmpty {
+                    Text("An effect shows once it’s bigger than everyday ups and downs and unlikely to be chance, with everything here tested together. Mornings are compared with mornings after a similar day, and mornings while ill are left out.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
                 }
             }
             Section2("More")
@@ -183,40 +184,63 @@ struct LogCard: Identifiable {
             ("Heart rate variability", { $0.metric?.avgHrv }, true, " ms"),
             ("Resting heart rate", { $0.metric?.restingHr.map(Double.init) }, false, " bpm"),
         ]
-        let order = Tags.shared.list
-        var out: [LogCard] = []
+        // Like with like: each morning by the day before it, weekend or not and how hard (`LogEffects.groups`).
+        // Mornings while ill are left out on both sides: they say nothing about the thing logged.
+        let ill = store.illDays
+        var before: [String: Double] = [:], weekend: [String: Bool] = [:]
+        for d in store.days.prefix(400) {
+            if let p = store.day(d.offset + 1), let s = p.strain { before[d.key] = s }
+            let w = Calendar.current.component(.weekday, from: d.date); weekend[d.key] = w == 1 || w == 7
+        }
+        let groups = LogEffects.groups(previousStrain: before, weekend: weekend)
+        let values = outcomes.map { o in Dictionary(store.days.compactMap { d in o.1(d).map { (d.key, $0) } }, uniquingKeysWith: { a, _ in a }) }
+
+        var tests: [LogEffects.Test] = [], changes: [LogEffects.Changes] = [], cards: [LogCard] = [], units: [String: (String, Bool)] = [:]
+        for (name, _, up, unit) in outcomes { units[name] = (unit, up) }
         for (tag, e) in Dictionary(grouping: all, by: \.tag) {
             let e = e.sorted { $0.at < $1.at }
             var c = LogCard(tag: tag, count: e.count, last: e.last!.at)
-            // Right after: the hour after against the 20 minutes before.
+            // Right after: the hour after against the 20 minutes before, each time a change of its own.
             var deltas: [Double] = []
             for x in e.suffix(30) {
                 let t = Int(x.at.timeIntervalSince1970), h = await model.repo.hrSamples(from: t - 1200, to: t + 3600, limit: 6000)
                 let b = h.filter { $0.ts < t }.map { Double($0.bpm) }, a = h.filter { $0.ts >= t }.map { Double($0.bpm) }
                 if b.count >= 10, a.count >= 30 { deltas.append(a.reduce(0, +) / Double(a.count) - b.reduce(0, +) / Double(b.count)) }
             }
-            if deltas.count >= 3 {
-                let m = Int((deltas.reduce(0, +) / Double(deltas.count)).rounded())
-                c.lines.append(.init(name: "Heart rate", short: m == 0 ? "±0" : "\(m > 0 ? "+" : "−")\(abs(m))",
-                                     text: (m == 0 ? "No change" : "\(abs(m)) bpm \(m > 0 ? "higher" : "lower")") + " in the hour after, over \(deltas.count) times", sure: abs(m) >= 3, good: nil))
-            }
+            if deltas.count >= 3 { changes.append(.init(tag: tag, outcome: "Heart rate", values: deltas, worth: 3)) }
             // The morning after, against mornings without it since it was first logged.
-            let with = Set(e.compactMap { morning($0.at) })
+            let with = Set(e.compactMap { morning($0.at) }).subtracting(ill)
             let first = Calendar.current.startOfDay(for: e[0].at)
-            let since = store.days.filter { $0.date >= first && !with.contains($0.key) }.map(\.key)
+            let since = Set(store.days.filter { $0.date >= first && !with.contains($0.key) && !ill.contains($0.key) }.map(\.key))
             c.missing = max(0, need - with.count)
             if c.missing == 0 {
-                for (name, f, up, unit) in outcomes {
-                    let v = Dictionary(store.days.compactMap { d in f(d).map { (d.key, $0) } }, uniquingKeysWith: { a, _ in a })
-                    guard let r = BehaviorInsights.effect(behaviorDays: with, controlDays: Set(since), outcomeByDay: v, behavior: tag, outcome: name) else { continue }
-                    let d = Int(r.delta.rounded())
-                    let word = (d == 0 ? "The same" : "\(abs(d))\(unit) \(d < 0 ? "lower" : "higher")") + " the morning after, over \(r.nWith) mornings"
-                    c.lines.append(.init(name: name, short: d == 0 ? "±0" : "\(d > 0 ? "+" : "−")\(abs(d))", text: word,
-                                         sure: r.significant && d != 0, good: d == 0 ? nil : (d > 0) == up))
-                }
+                for (i, o) in outcomes.enumerated() { tests.append(.init(tag: tag, outcome: o.0, with: with, without: since, values: values[i], group: groups)) }
             }
+            cards.append(c)
+        }
+        // All of it tested together, so the more there is, the more each one has to show (`LogEffects`).
+        let results = LogEffects.run(tests, changes: changes)
+        var out: [LogCard] = []
+        for var c in cards {
+            for r in results where r.tag == c.tag {
+                let shown = r.shown
+                if r.outcome == "Heart rate" {
+                    let m = Int(r.delta.rounded())
+                    c.lines.append(.init(name: "Heart rate", short: shown ? (m == 0 ? "±0" : "\(m > 0 ? "+" : "−")\(abs(m))") : "–",
+                                         text: shown ? "\(abs(m)) bpm \(m > 0 ? "higher" : "lower") in the hour after, over \(r.nWith) times" : "No clear change in the hour after yet, over \(r.nWith) times",
+                                         sure: shown, good: nil))
+                    continue
+                }
+                let (unit, up) = units[r.outcome] ?? ("", true), d = Int(r.delta.rounded())
+                let how = r.matched ? "" : ", not matched by kind of day"
+                let text = shown ? "\(abs(d))\(unit) \(d < 0 ? "lower" : "higher") the morning after, over \(r.nWith) mornings against \(r.nWithout)\(how)"
+                    : "No clear effect yet, over \(r.nWith) mornings against \(r.nWithout)"
+                c.lines.append(.init(name: r.outcome, short: shown ? "\(d > 0 ? "+" : "−")\(abs(d))" : "–", text: text, sure: shown, good: shown ? (d > 0) == up : nil))
+            }
+            c.lines.sort { a, b in a.name == "Heart rate" ? true : b.name == "Heart rate" ? false : outcomes.firstIndex { $0.0 == a.name }! < outcomes.firstIndex { $0.0 == b.name }! }
             out.append(c)
         }
+        let order = Tags.shared.list
         return out.sorted { a, b in
             let i = order.firstIndex(of: a.tag) ?? .max, j = order.firstIndex(of: b.tag) ?? .max
             return i != j ? i < j : a.last > b.last
