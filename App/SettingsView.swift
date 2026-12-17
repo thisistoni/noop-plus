@@ -47,7 +47,8 @@ struct SettingsView: View {
             }
             Text(server.linked ? "Stored on this iPhone, with a copy on your server." : "Stored on this iPhone.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 10)
             Section2("About")
-            Row("Version", "Built on Noop by ryanbr, for non-commercial use",
+            // The build is the day and time it was made, to tell which test build is on the phone.
+            Row("Version", "Built on Noop by ryanbr, for non-commercial use. Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")",
                 value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", first: true)
                 // Held down: the last week of connects, syncs and alarm messages, for when a night went wrong.
                 .contextMenu { ShareLink(item: NightLog.url, preview: SharePreview("Noop+ night log")) { Label("Share the night log", systemImage: "moon.zzz") } }
