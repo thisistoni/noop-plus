@@ -20,7 +20,7 @@ It runs on the engine of [Noop](https://github.com/ryanbr/noop), the open-source
 
 Three scores as rings of light, one sentence on what they mean, and what suits today. Every reading has its own colour and chart, and they move when the day changes.
 
-- **Today**: recovery, sleep, strain, a plan, stress, and your heart rate over 24 hours or down to 10 minutes, with marks for what happened when
+- **Today**: recovery, sleep, strain, a plan, stress, your steps against a usual day, and your heart rate over 24 hours or down to 10 minutes, with marks for what happened when
 - **Sleep**: your night in stages, what you needed and what you got, naps included. What you need is learned from your own nights. Wrong times? Correct them, and the scores follow
 - **Training**: live workouts with zones and routes, a target from your own days and your recovery, and whether you do more than your body is used to
 - **Body**: HRV, resting heart rate, breathing, skin temperature, blood oxygen and steps, next to what's normal for *you*, plus your fitness age from your pulse while awake
