@@ -17,7 +17,7 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 ## Server and AI access
 
-- The test server still runs the version before: the new tools and "Approve" in the app work once it's updated. Behind a proxy it needs `TRUST_PROXY=1`
+- Behind a Cloudflare tunnel and Traefik together, the server sees only the tunnel, so wrong codes of all people count as one person's. Nobody gets in, but a stranger could block typing a code for ten minutes. "Approve" in the app still works. It needs its own setting for a tunnel, and the README says it too simply
 
 ## Ideas for next
 
