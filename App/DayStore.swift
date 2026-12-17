@@ -115,6 +115,7 @@ final class DayStore: ObservableObject {
     @Published private(set) var workouts: [Workout] = []   // newest first
     @Published private(set) var weekZones: [Double]?       // minutes in each zone over the last seven days
     private var thenCache: [String: (Int, ChargeBaselines.Resolved)] = [:]
+    private var reading: [String: (version: Int, task: Task<Void, Never>)] = [:]
     private var zoneCache: [String: (strain: Double?, zones: [Double])] = [:]
 
     /// What Apple Health counted, by day. Only used where the strap counted nothing.
@@ -138,8 +139,8 @@ final class DayStore: ObservableObject {
 
     init(model: AppModel) {
         self.model = model
-        model.repo.$refreshSeq.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.rebuild() }.store(in: &bag)
-        model.repo.$loaded.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.rebuild() }.store(in: &bag)
+        // Not before the history is in: there's one line to the database, and working on nothing held it up for a second.
+        model.repo.$refreshSeq.receive(on: DispatchQueue.main).sink { [weak self] _ in if self?.model.repo.loaded == true { self?.rebuild() } }.store(in: &bag)
     }
 
     var today: Day? { days.first }
@@ -229,13 +230,16 @@ final class DayStore: ObservableObject {
         let seen = Set(details.keys).union([todayKey])
         loaded = repo.loaded
         version += 1
-        Task { savedBattery = await repo.latestBattery()?.soc }
-        Task { await loadWorkouts(); await loadWeek() }
+        // One after the other, with what's on the first page first.
         Task {
+            savedBattery = await repo.latestBattery()?.soc
+            await loadDetail(0, join: true)
+            await loadWorkouts()
             let n = Dictionary(await repo.appleDailyRows().compactMap { r in r.steps.flatMap { $0 > 0 ? (r.day, $0) : nil } }, uniquingKeysWith: max)
             if n != phoneSteps { phoneSteps = n }
+            for d in days where d.offset > 0 && seen.contains(d.key) { await loadDetail(d.offset, join: true) }
+            await loadWeek()
         }
-        Task { for d in days where seen.contains(d.key) { await loadDetail(d.offset) } }
     }
 
     private static func date(_ key: String) -> Date? {
@@ -272,8 +276,22 @@ final class DayStore: ObservableObject {
 
     // MARK: One day, up close
 
-    func loadDetail(_ o: Int) async {
+    /// With `join`, it waits for a reading of the same data that's already under way instead of starting another.
+    func loadDetail(_ o: Int, join: Bool = false) async {
         guard let d = day(o) else { return }
+        if join, let r = reading[d.key], r.version == version { return await r.task.value }
+        let v = version, t = Task { await readDetail(d) }
+        reading[d.key] = (v, t)
+        await t.value
+        if reading[d.key]?.task == t { reading[d.key] = nil }
+    }
+    /// What stress was when the app was last open, if that's under an hour ago. Shown until the new one is worked out.
+    private static var lastStress: Double? {
+        guard let a = UserDefaults.standard.array(forKey: "stress.last") as? [Double], a.count == 2, (0..<3600).contains(Date().timeIntervalSince1970 - a[0]) else { return nil }
+        return a[1]
+    }
+    private func readDetail(_ d: Day) async {
+        let o = d.offset
         let repo = model.repo, profile = model.profile, now = Int(Date().timeIntervalSince1970)
         var x = DayDetail()
         // Today shows the last 24 hours. A past day starts at 22:00 the evening before, so its night is in one piece.
@@ -294,12 +312,18 @@ final class DayStore: ObservableObject {
             (StrainScorer.strain(hr, maxHR: top, restingHR: rest, method: .edwards, sex: sex), Self.zoneMinutes(hr, rest: rest, top: top))
         }.value
         x.liveStrain = r.0; x.zones = r.1
-        if o == 0 { x.stress = await awake()?.now }
+        if o == 0 { x.stress = details[d.key].map(\.stress) ?? Self.lastStress }
         if o == 0, let s = await repo.storeHandle(), let t = try? await s.stepSamples(deviceId: repo.deviceId, from: a, to: b, limit: 120_000) {
             let per = max(profile.stepTicksPerStep, 0.5)
             x.steps = await Task.detached(priority: .userInitiated) { StepsCounter.stepsInWindow(t).map { Int((Double($0) / per).rounded()) } }.value
         }
         details[d.key] = x
+        // Takes by far the longest, so the rest doesn't wait for it.
+        if o == 0 { Task {
+            let s = await awake()?.now
+            if details[d.key]?.stress != s { details[d.key]?.stress = s }
+            UserDefaults.standard.set(s.map { [Date().timeIntervalSince1970, $0] }, forKey: "stress.last")
+        } }
     }
 
     /// Heart rate from `from` on, in the columns `zoom` asks for.

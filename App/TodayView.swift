@@ -26,7 +26,7 @@ struct DayView: View {
         }) { header } content: {
             if store.loaded, let d = store.day(offset) { DayContent(d: d, path: $path, sheet: $sheet, openSleep: openSleep, openBody: openBody).transition(.opacity) }      // no "Connect your strap" while the history is still being read
         }
-        .task(id: [offset, store.version]) { if store.day(offset).map({ store.details[$0.key] == nil }) ?? false { await store.loadDetail(offset) } }
+        .task(id: [offset, store.version]) { if store.day(offset).map({ store.details[$0.key] == nil }) ?? false { await store.loadDetail(offset, join: true) } }
         .formulaSheet($sheet)
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: Debug.film)) { n in

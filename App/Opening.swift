@@ -8,7 +8,7 @@ struct Opening: View {
     @State private var since = Date()
     @State private var left: Date?
     @State private var gone = false
-    private static let least = 0.45, part = 0.6
+    private static let least = 0.3, part = 0.5
 
     var body: some View {
         if !gone {
