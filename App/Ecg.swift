@@ -22,6 +22,44 @@ struct Ecg: Codable, Identifiable, Hashable {
     func delete() { try? FileManager.default.removeItem(at: file) }
 }
 
+/// What gets drawn. The saved samples stay as the strap sent them.
+/// Slow waves from breathing and moving fingers are several times taller than a heartbeat at the wrist, so they are taken out.
+struct EcgLine {
+    var v: [Double], low: Double, high: Double
+    init(_ e: Ecg) { self.init(e.samples) }
+    init(_ raw: [Int16]) {
+        var f = HighPass(), b = HighPass()
+        let s = raw.dropFirst(Self.settled(raw)).map(Double.init)
+        v = s.map { f.next($0) }.reversed().map { b.next($0) }.reversed()   // forwards and backwards, so no beat moves
+        (low, high) = Self.reach(v[...])
+    }
+    /// Right after the first touch the signal jumps far out, then goes flat for a moment. Where that's over, in samples.
+    static func settled(_ s: [Int16]) -> Int {
+        let span = stride(from: 0, to: s.count - 99, by: 100).map { i in Int(s[i..<i + 100].max()!) - Int(s[i..<i + 100].min()!) }
+        guard span.count > 8 else { return 0 }
+        let usual = span.sorted()[span.count / 2]
+        return ((span.prefix(6).lastIndex { $0 * 2 > usual * 5 || $0 * 10 < usual }) ?? -1) * 100 + 100
+    }
+    /// The usual lowest and highest of two seconds, with room around them. One bad movement can't flatten every beat.
+    static func reach(_ s: ArraySlice<Double>) -> (Double, Double) {
+        let parts = stride(from: s.startIndex, to: s.endIndex, by: 200).map { s[$0..<min($0 + 200, s.endIndex)] }.filter { $0.count >= 100 }
+        guard !parts.isEmpty else { return (-100, 100) }
+        let a = parts.map { $0.min()! }.sorted()[parts.count / 2], b = parts.map { $0.max()! }.sorted()[parts.count / 2]
+        let m = (a + b) / 2, h = max(40, (b - a) / 2 * 1.4); return (m - h, m + h)
+    }
+}
+/// Second order Butterworth high-pass at 2 Hz.
+struct HighPass {
+    private static let k = tan(Double.pi * 2 / Ecg.rate), n = 1 / (1 + 2.0.squareRoot() * k + k * k)
+    private var first: Double?, x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0
+    mutating func next(_ raw: Double) -> Double {
+        if first == nil { first = raw }
+        let x = raw - first!, k = Self.k, n = Self.n
+        let y = n * (x - 2 * x1 + x2) - 2 * (k * k - 1) * n * y1 - (1 - 2.0.squareRoot() * k + k * k) * n * y2
+        (x2, x1, y2, y1) = (x1, x, y1, y); return y
+    }
+}
+
 /// Talks to the strap during a recording.
 @MainActor final class EcgRecorder: ObservableObject {
     enum Step: Equatable { case idle, starting, running, done(Ecg), failed(String) }
@@ -30,6 +68,18 @@ struct Ecg: Codable, Identifiable, Hashable {
     @Published private(set) var touching = true
     @Published private(set) var bpm: Int?
     private(set) var samples: [Int16] = []
+    private(set) var line: [Double] = []     // the same without slow waves, for the moving line
+    private var filter = HighPass(), from = (-100.0, 100.0), to = (-100.0, 100.0), since = Date.distantPast
+    /// Lowest and highest of the moving line. Glides, so the line never jumps.
+    func reach(_ now: Date) -> (Double, Double) {
+        let p = min(1, max(0, now.timeIntervalSince(since))), q = p * p * (3 - 2 * p)
+        return (from.0 + (to.0 - from.0) * q, from.1 + (to.1 - from.1) * q)
+    }
+    private func add(_ s: [Int16]) {
+        samples += s; line += s.map { filter.next(Double($0)) }
+        let now = Date(); from = reach(now); to = EcgLine.reach(line.suffix(600)); since = now
+        if samples.count <= 400 { from = to }
+    }
     private(set) var first = Date()          // when the first packet came, so the line can run smoothly behind it
     private var best: [Int] = [], watch: Task<Void, Never>?, tried = false, heard = false, last = Date(), began = Date()
     private weak var model: AppModel?
@@ -43,7 +93,7 @@ struct Ecg: Codable, Identifiable, Hashable {
     }
     private func begin() {
         guard let m = model else { return }
-        samples = []; best = []; heard = false; progress = 0; bpm = nil; touching = true; began = Date(); last = Date(); step = .starting
+        samples = []; line = []; filter = HighPass(); best = []; heard = false; progress = 0; bpm = nil; touching = true; began = Date(); last = Date(); step = .starting
         m.ble.onEcg = { [weak self] p in Task { @MainActor in self?.take(p) } }
         watch?.cancel()
         watch = Task { [weak self] in
@@ -80,7 +130,7 @@ struct Ecg: Codable, Identifiable, Hashable {
         heard = true; last = Date(); touching = p.presence
         if p.presence || !samples.isEmpty {
             if samples.isEmpty { first = Date(); withAnimation(.snappy) { step = .running }; Haptic.tick() }
-            samples += p.samples
+            add(p.samples)
         }
         if p.liveHR > 25 { bpm = Int(p.liveHR) }
         if p.signalQualityRaw <= 3 { best.append(Int(p.signalQualityRaw)) }
@@ -120,7 +170,8 @@ struct Ecg: Codable, Identifiable, Hashable {
     }
     func pretend(_ upTo: Double) {
         step = .running; first = Date(); touching = true; bpm = 70; began = Date()
-        Task { var i = 0; while step == .running { samples += Self.fake(100, i * 100); i += 1; progress = Double(i) / 38; if progress >= upTo { finish(nil); return }; try? await Task.sleep(for: .seconds(1)) } }
+        let real = CommandLine.arguments.contains("--ecg-saved") ? Ecg.all().last?.samples : nil
+        Task { var i = 0; while step == .running { add(real.map { Array($0.dropFirst(i * 100).prefix(100)) } ?? Self.fake(100, i * 100)); i += 1; progress = Double(i) / 38; if progress >= upTo { finish(nil); return }; try? await Task.sleep(for: .seconds(1)) } }
     }
     #endif
 }
@@ -134,7 +185,7 @@ struct EcgView: View {
     var body: some View {
         Page { BackHeader("Body") } content: {
             PageTitle("ECG", "The electrical signal of your heart, in 40 seconds.").padding(.bottom, 16)
-            if let e = all.first { Strip(samples: Array(e.samples.dropFirst(300).prefix(500))).frame(height: 110) } else { VStack(spacing: 16) { Hands(); Text("Hold both metal sides with your other hand").font(.g(15)).foregroundStyle(C.grey).multilineTextAlignment(.center) }.frame(maxWidth: .infinity).padding(.vertical, 10) }
+            if let e = all.first { let l = EcgLine(e); Strip(v: Array(l.v.prefix(500)), low: l.low, high: l.high).frame(height: 110) } else { VStack(spacing: 16) { Hands(); Text("Hold both metal sides with your other hand").font(.g(15)).foregroundStyle(C.grey).multilineTextAlignment(.center) }.frame(maxWidth: .infinity).padding(.vertical, 10) }
             Button("Record") { Haptic.tick(); recording = true }.buttonStyle(Big()).padding(.top, 18).disabled(!ready).opacity(ready ? 1 : 0.4)
             if !ready { Text(live.connected ? "This needs a WHOOP MG. The 5.0 and 4.0 have no electrodes." : "Connect your strap first.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 10) }
             if !all.isEmpty {
@@ -245,13 +296,6 @@ private struct EcgRecording: View {
     }
 }
 
-/// Lowest and highest a stretch reaches, without single wild samples.
-private func reach(_ s: ArraySlice<Int16>) -> (Double, Double) {
-    guard s.count > 20 else { return (-500, 1000) }
-    let o = s.sorted(), a = Double(o[o.count / 200]), b = Double(o[o.count - 1 - o.count / 200])
-    let m = (a + b) / 2, h = max(60, (b - a) / 2 * 1.15); return (m - h, m + h)
-}
-
 /// The line as it comes in: the newest on the right, with a soft light at its tip.
 private struct LiveStrip: View {
     @ObservedObject var r: EcgRecorder
@@ -260,11 +304,11 @@ private struct LiveStrip: View {
             Canvas { c, s in
                 grid(c, s, 3.6)
                 // A packet holds a second, so the line runs a good second behind and never stops.
-                let pos = min(Double(r.samples.count), max(0, t.date.timeIntervalSince(r.first) - 0.4) * Ecg.rate), n = Int(pos), span = 360
+                let pos = min(Double(r.line.count), max(0, t.date.timeIntervalSince(r.first) - 0.4) * Ecg.rate), n = Int(pos), span = 360
                 let a = max(0, n - span); guard n - a > 2 else { return }
-                let (lo, hi) = reach(r.samples[max(0, n - 600)..<n]), w = s.width - 30
+                let (lo, hi) = r.reach(t.date), w = s.width - 30
                 var l = Path(); var tip = CGPoint.zero
-                for i in a..<n { let p = CGPoint(x: w - CGFloat(pos - Double(i)) / CGFloat(span) * w, y: s.height - CGFloat((Double(r.samples[i]) - lo) / (hi - lo)) * s.height); i == a ? l.move(to: p) : l.addLine(to: p); tip = p }
+                for i in a..<n { let p = CGPoint(x: w - CGFloat(pos - Double(i)) / CGFloat(span) * w, y: s.height - CGFloat((r.line[i] - lo) / (hi - lo)) * s.height); i == a ? l.move(to: p) : l.addLine(to: p); tip = p }
                 c.stroke(l, with: .linearGradient(Gradient(colors: [.white.opacity(0), .white]), startPoint: .zero, endPoint: CGPoint(x: w * 0.4, y: 0)), style: .init(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
                 c.fill(Path(ellipseIn: CGRect(x: tip.x - 11, y: tip.y - 11, width: 22, height: 22)), with: .color(C.runDown.opacity(0.3)))
                 c.fill(Path(ellipseIn: CGRect(x: tip.x - 5, y: tip.y - 5, width: 10, height: 10)), with: .color(C.runDown))
@@ -281,16 +325,14 @@ private func grid(_ c: GraphicsContext, _ s: CGSize, _ seconds: Double) {
 }
 
 struct Strip: View {
-    let samples: [Int16]
-    var ink = Color.white, paper = false
+    let v: [Double], low: Double, high: Double
     var body: some View {
         Canvas { c, s in
-            let sec = Double(samples.count) / Ecg.rate
-            if !paper { grid(c, s, sec) }
-            guard samples.count > 2 else { return }
-            let (lo, hi) = reach(samples[...]); var l = Path()
-            for i in samples.indices { let p = CGPoint(x: CGFloat(i) / CGFloat(samples.count - 1) * s.width, y: s.height - CGFloat((Double(samples[i]) - lo) / (hi - lo)) * s.height); i == 0 ? l.move(to: p) : l.addLine(to: p) }
-            c.stroke(l, with: .color(ink), style: .init(lineWidth: paper ? 0.9 : 1.7, lineCap: .round, lineJoin: .round))
+            grid(c, s, Double(v.count) / Ecg.rate)
+            guard v.count > 2 else { return }
+            var l = Path()
+            for i in v.indices { let p = CGPoint(x: CGFloat(i) / CGFloat(v.count - 1) * s.width, y: s.height - CGFloat((v[i] - low) / (high - low)) * s.height); i == 0 ? l.move(to: p) : l.addLine(to: p) }
+            c.stroke(l, with: .color(.white), style: .init(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
         }
         .accessibilityLabel("ECG line")
     }
@@ -298,6 +340,8 @@ struct Strip: View {
 
 struct EcgOneView: View {
     let e: Ecg
+    private let line: EcgLine
+    init(e: Ecg) { self.e = e; line = EcgLine(e) }
     @Environment(\.dismiss) private var dismiss
     @State private var pdf: URL?
     @State private var deleting = false
@@ -307,17 +351,17 @@ struct EcgOneView: View {
             VStack(spacing: 18) { ForEach(0..<rows, id: \.self) { i in row(i) } }.padding(.top, 26)
             Text("Five seconds in each line").font(.g(13)).foregroundStyle(C.grey).padding(.top, 10)
             Section2("Details")
-            Row("Signal", value: e.clear, first: true); Row("Length", value: "\(Int(e.seconds.rounded())) s"); Row("Worn on", value: e.left ? "Left wrist" : "Right wrist")
+            Row("Signal", value: e.clear, first: true); Row("Length", value: "\(line.v.count / 100) s"); Row("Worn on", value: e.left ? "Left wrist" : "Right wrist")
             Text("Noop+ shows the signal and doesn’t judge the rhythm. A doctor can read it from the PDF.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
             Row("Delete this recording") { deleting = true }.padding(.top, 14)
         }
         .task { pdf = EcgPaper.pdf(e) }
         .alert("Delete this recording?", isPresented: $deleting) { Button("Delete", role: .destructive) { e.delete(); dismiss() }; Button("Cancel", role: .cancel) {} }
     }
-    private var rows: Int { Int((e.seconds / 5).rounded(.up)) }
+    private var rows: Int { (line.v.count + 499) / 500 }
     private func row(_ i: Int) -> some View {
-        let p = Array(e.samples.dropFirst(i * 500).prefix(500))
-        return GeometryReader { g in Strip(samples: p).frame(width: max(1, g.size.width * CGFloat(p.count) / 500)) }.frame(height: 84)
+        let p = Array(line.v.dropFirst(i * 500).prefix(500))
+        return GeometryReader { g in Strip(v: p, low: line.low, high: line.high).frame(width: max(1, g.size.width * CGFloat(p.count) / 500)) }.frame(height: 84)
     }
 }
 
@@ -332,12 +376,13 @@ enum EcgPaper {
             func words() {
                 text("ECG, single lead", left, 10 * mm, 17, .semibold)
                 text("\(Fmt.string(e.at, "d MMMM yyyy, HH:mm"))   Average heart rate \(e.bpm.map { "\($0) bpm" } ?? "not available")   \(e.left ? "Left" : "Right") wrist to the other hand   Signal: \(e.clear.lowercased())", left, 18 * mm, 10)
-                text("25 mm per second. The height is not calibrated in millivolts. Recorded with a WHOOP MG and Noop+.", left, 191 * mm, 9, .regular, .darkGray)
+                text("25 mm per second. The height is not calibrated in millivolts. Slow waves under 2 Hz are filtered out, which changes the shape of ST and T.", left, 188 * mm, 9, .regular, .darkGray)
+                text("Recorded with a WHOOP MG and Noop+.", left, 193 * mm, 9, .regular, .darkGray)
             }
-            let (lo, hi) = reach(e.samples[...])
-            for at in 0..<max(4, Int((e.seconds / 10).rounded(.up))) {
+            let l = EcgLine(e)
+            for at in 0..<max(4, (l.v.count + 999) / 1000) {
                 let r = at % 4
-                if r == 0 { k.beginPage(); words() }
+                if r == 0 { k.beginPage(); c.setFillColor(UIColor.white.cgColor); c.fill(page); words() }
                 let y = (27 + CGFloat(r) * 40) * mm
                 for (gap, col) in [(1.0, UIColor(red: 1, green: 0.87, blue: 0.87, alpha: 1)), (5.0, UIColor(red: 1, green: 0.68, blue: 0.68, alpha: 1))] {
                     c.setStrokeColor(col.cgColor); c.setLineWidth(gap == 1 ? 0.25 : 0.5)
@@ -345,10 +390,11 @@ enum EcgPaper {
                     for v in stride(from: 0.0, through: 35, by: gap) { c.move(to: CGPoint(x: left, y: y + v * mm)); c.addLine(to: CGPoint(x: left + wide, y: y + v * mm)) }
                     c.strokePath()
                 }
-                let p = e.samples.dropFirst(at * 1000).prefix(1000); guard p.count > 2 else { continue }
+                let p = l.v.dropFirst(at * 1000).prefix(1000); guard p.count > 2 else { continue }
+                c.saveGState(); c.clip(to: CGRect(x: left, y: y, width: wide, height: tall))   // a movement can be taller than the box
                 c.setStrokeColor(UIColor.black.cgColor); c.setLineWidth(0.8); c.setLineJoin(.round)
-                for (i, v) in p.enumerated() { let q = CGPoint(x: left + CGFloat(i) / 1000 * wide, y: y + tall - CGFloat((Double(v) - lo) / (hi - lo)) * tall); i == 0 ? c.move(to: q) : c.addLine(to: q) }
-                c.strokePath()
+                for (i, v) in p.enumerated() { let q = CGPoint(x: left + CGFloat(i) / 1000 * wide, y: y + tall - CGFloat((v - l.low) / (l.high - l.low)) * tall); i == 0 ? c.move(to: q) : c.addLine(to: q) }
+                c.strokePath(); c.restoreGState()
             }
         }
         return (try? d.write(to: to)) == nil ? nil : to

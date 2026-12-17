@@ -473,6 +473,7 @@ enum Debug {
             case "load": return .load
             case "fitness": return .fitness
             case "ecg": return .ecg
+            case "ecg1": return Ecg.all().last.map { .ecgOne($0) }
             case "alarm": return .alarm
             case "breathe": return .breathe
             case "stress": return .stress
