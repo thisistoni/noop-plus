@@ -65,11 +65,12 @@ private struct FormulaView: View {
     }
 
     @ViewBuilder private func need(_ n: SleepBook.Plan) -> some View {
-        let sum = n.need.minutes + n.catchUp - n.naps
+        // From the minutes on screen, so the rows add up to what's written under them.
+        let sum = n.need.minutes.rounded() + n.catchUp.rounded() - n.naps.rounded()
         title("How tonight’s sleep is worked out")
         note("What you need usually, plus part of what you still owe, minus naps since last night.")
         result([("Your need", Fmt.hours(n.need.minutes)), ("Half of the \(Fmt.hours(n.debt)) owed, 1 h at most", "+ \(Fmt.hours(n.catchUp))"), ("Naps", "− \(Fmt.hours(n.naps))")]
-               + (abs(sum - n.aim) > 1 ? [("All added up", Fmt.hours(max(0, sum)))] : []) + [("Tonight", Fmt.hours(n.aim))])
+               + (sum != n.aim.rounded() ? [("All added up", Fmt.hours(max(0, sum)))] : []) + [("Tonight", Fmt.hours(n.aim))])
         if sum < SleepBook.shortestAimMin, n.aim >= SleepBook.shortestAimMin { note("A nap doesn’t replace a night, so it never goes below 6 hours.").padding(.bottom, 10) }
         if sum > n.aim + 1 { note("More than 9:30 h in one night isn’t realistic, so it stops there.").padding(.bottom, 10) }
         note("Catching up a little each night works better than all at once. The Sleep page shows each past night’s own aim, worked out the same way that evening.")
@@ -79,9 +80,11 @@ private struct FormulaView: View {
         title("What this night should have been")
         note("Worked out the evening before, the same way as tonight’s: your need then, plus part of what you owed, minus naps since the night before.")
         result([("Your need then", Fmt.hours(e.need.minutes)), ("Half of the \(Fmt.hours(e.debtBefore)) owed, 1 h at most", "+ \(Fmt.hours(e.catchUp))"),
-                ("Naps", "− \(Fmt.hours(e.naps))"), ("The night’s aim", Fmt.hours(e.aim))])
+                ("Naps", "− \(Fmt.hours(e.naps))")] + (sum(e) != e.aim.rounded() ? [("All added up", Fmt.hours(max(0, sum(e))))] : []) + [("The night’s aim", Fmt.hours(e.aim))])
         note("The sleep score measures the night against your need, \(Fmt.hours(e.need.minutes)). The aim is what would also have paid back some of the debt.")
     }
+
+    private func sum(_ e: SleepBook.Entry) -> Double { e.need.minutes.rounded() + e.catchUp.rounded() - e.naps.rounded() }
 
     @ViewBuilder private func learned(_ n: SleepBook.Need) -> some View {
         title("How your need is learned")
@@ -116,8 +119,10 @@ private struct FormulaView: View {
         title("How sleep debt is worked out")
         note("Each night adds what it fell short of your need and takes off what it went over. On top, what’s owed halves every three nights on its own.")
         if let b = store.debt(1), let s = store.credited(0), let now = store.debt(), let e = store.today?.book {
+            // Added up from the rounded minutes shown, so 0:16 + 6:54 − 6:49 reads 0:21. Under 10 minutes the engine says nothing is owed.
+            let sum = (SleepBook.keep * b).rounded() + e.need.minutes.rounded() - s.rounded()
             result([("Owed before", Fmt.hours(b)), ("× 0.794, what three nights halve", Fmt.hours(SleepBook.keep * b)), ("Your need then", "+ \(Fmt.hours(e.need.minutes))"),
-                    ("Slept, with naps", "− \(Fmt.hours(s))"), ("Owed now", Fmt.hours(now))])
+                    ("Slept, with naps", "− \(Fmt.hours(s))"), ("Owed now", Fmt.hours(now < 1 || abs(sum - now) > 3 ? now : max(0, sum)))])
         }
         note("Less than 10 minutes counts as nothing, and extra sleep can’t be saved up for later. A night without readings only lets it fade; a night awake with the strap on counts as no sleep.")
     }
@@ -149,7 +154,7 @@ private struct FormulaView: View {
         if d.terms.isEmpty {
             note(d.recovery == nil ? "There’s no recovery for this day." : "This day’s \(d.recovery!) wasn’t worked out by Noop+ from your own normal, for example because it came with an import, so its parts can’t be shown.").padding(.top, 12)
         } else {
-        table("Reading", "Weight", "Adds", d.terms.map { (.white, $0.name, $0.detail, "\(Int(($0.weight * 100).rounded()))%", Fmt.signed($0.adds, 2)) })
+        table("Reading", "Weight", "Adds", d.terms.map { (Tint.of($0.name).color, $0.name, $0.detail, "\(Int(($0.weight * 100).rounded()))%", Fmt.signed($0.adds, 2)) })
         result([("All added up", Fmt.signed(z, 2)), ("100 ÷ (1 + e^(−1.6 × (sum + 0.2)))", "\(s)")])
         }
         note("A night exactly at your normal gives 58. From 67 you’re recovered, below 34 you’re run down. Your normal comes from the three weeks before that morning only, gives recent nights more weight, and needs four nights to start. Breathing and skin temperature count when they’re off in either direction.")

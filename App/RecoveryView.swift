@@ -26,40 +26,32 @@ struct RecoveryView: View {
     /// Starts at a normal night, then puts in one real reading after the other, so the steps add up to the score.
     private func steps(_ d: Day, _ r: Int) -> [Waterfall.Step] {
         var z = 0.0, c = Int(DayStore.score(0).rounded())
-        var out = [Waterfall.Step(name: "A normal night for you", value: "\(c)", from: 0, to: c, color: C.faint)]
+        var out = [Waterfall.Step(name: "A normal night for you", value: "\(c)", from: 0, to: c, color: RGB(0x5A616C))]
         for t in d.terms {
             z += t.adds
             let n = Int(DayStore.score(z).rounded())
-            out.append(.init(name: t.name, value: n == c ? "0" : Fmt.signed(Double(n - c)), from: min(c, n), to: max(c, n), color: n < c ? C.runDown : C.recovered))
+            out.append(.init(name: t.name, value: n == c ? "0" : Fmt.signed(Double(n - c)), from: min(c, n), to: max(c, n), color: Tint.of(t.name).base))
             c = n
         }
-        out.append(.init(name: d.name, value: "\(r)", from: 0, to: r, color: .white))
+        out.append(.init(name: d.name, value: "\(r)", from: 0, to: r, color: .recovery(r)))
         return out
     }
 }
 
+/// Each reading in its own colour, lit over the part of the scale it moved the score by.
 struct Waterfall: View {
-    struct Step: Identifiable { let name: String, value: String; let from: Int, to: Int; let color: Color; var id: String { name } }
+    struct Step: Identifiable { let name: String, value: String; let from: Int, to: Int; let color: RGB; var id: String { name } }
     let steps: [Step]
-    @State private var on = false
-    @Environment(\.accessibilityReduceMotion) private var calm
     var body: some View {
         let mid = steps.dropFirst().dropLast()
         let lo = Double((mid.map(\.from) + [steps.last!.to]).min()! - 14), hi = Double(steps.map(\.to).max()! + 4)
         ForEach(Array(steps.enumerated()), id: \.element.id) { i, s in
             VStack(alignment: .leading, spacing: 5) {
                 HStack { Text(s.name); Spacer(); Text(s.value).monospacedDigit() }.font(.g(17, .medium))
-                GeometryReader { g in
-                    let a = max(0, (Double(s.from) - lo) / (hi - lo)), b = (Double(s.to) - lo) / (hi - lo)
-                    Rectangle().fill(s.color).frame(width: max(0.015, b - a) * g.size.width)
-                        .scaleEffect(x: on ? 1 : 0, anchor: .leading).offset(x: a * g.size.width)
-                        .animation(calm ? nil : .spring(duration: 0.6).delay(Double(i) * 0.06 + 0.16), value: on)
-                }
-                .frame(height: 22)
+                DotBar(from: max(0, (Double(s.from) - lo) / (hi - lo)), to: (Double(s.to) - lo) / (hi - lo), col: s.color, order: i)
             }
             .padding(.vertical, 9).accessibilityElement(children: .combine)
         }
-        .onAppear { on = true }
     }
 }
 
@@ -90,7 +82,7 @@ struct HRVChart: View {
             GeometryReader { g in
                 let y = { (v: Double, h: CGFloat) in h - CGFloat((v - lo) / (hi - lo)) * h }
                 if let n { Dotted(y: y(n, g.size.height)).frame(width: g.size.width - 40) }
-                Glow(token: "\(d.key)\(p.map(\.v))", at: p.map { CGPoint(x: CGFloat($0.i) / span, y: CGFloat(($0.v - lo) / (hi - lo))) }, pick: at.flatMap { a in p.firstIndex { $0.i == a } }).frame(width: g.size.width - 40)
+                Glow(token: "\(d.key)\(p.map(\.v))", at: p.map { CGPoint(x: CGFloat($0.i) / span, y: CGFloat(($0.v - lo) / (hi - lo))) }, tint: Signal.hrv.tint, pick: at.flatMap { a in p.firstIndex { $0.i == a } }).frame(width: g.size.width - 40)
                 let e = y(last.v, g.size.height), m = n.map { y($0, g.size.height) }
                 if let n, let m { Text("\(Int(n.rounded()))").font(.g(13, .medium)).foregroundStyle(C.grey).position(x: g.size.width - 10, y: m) }
                 Text("\(Int(last.v.rounded()))").font(.g(15, .semi)).position(x: g.size.width - 10, y: m.map { abs(e - $0) < 17 ? $0 + (e <= $0 ? -17 : 17) : e } ?? e)

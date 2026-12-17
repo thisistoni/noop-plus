@@ -50,6 +50,10 @@ struct NoopApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+            #if DEBUG
+                // `--width 375`: the app in an iPhone SE wide column, to check narrow layouts.
+                .frame(maxWidth: Debug.arg("--width").flatMap { Double($0) }.map { CGFloat($0) } ?? .infinity)
+            #endif
                 .environmentObject(model).environmentObject(model.ble).environmentObject(model.live)
                 .environmentObject(model.repo).environmentObject(model.profile).environmentObject(store).environmentObject(session)
                 .environmentObject(ai).environmentObject(chat).environmentObject(health).environmentObject(server)
@@ -96,6 +100,7 @@ struct RootView: View {
             .overlay { Opening() }
         #if DEBUG
             .overlay { if CommandLine.arguments.contains("--faces") { Faces() } }
+            .overlay { if CommandLine.arguments.contains("--rings") { RingStates() } }
         #endif
     }
     private var content: some View {
@@ -329,24 +334,49 @@ struct AskGlyph: View {
 
 #if DEBUG
 /// `--faces` shows the widgets in their real sizes.
+/// `--rings`: every state a score ring can be in, side by side.
+private struct RingStates: View {
+    var body: some View {
+        let all: [(String, Int?, RGB, ClosedRange<Int>?, Int?)] = [("none", nil, .slate, nil, nil), ("learning", nil, .slate, nil, 2), ("zero", 0, .recovery(0), nil, nil),
+            ("red", 21, .recovery(21), nil, nil), ("yellow", 52, .recovery(52), nil, nil), ("full", 100, .recovery(100), nil, nil),
+            ("sleep", 84, .blue, nil, nil), ("strain", 62, .amber, 67...86, nil), ("past aim", 95, .amber, 67...86, nil)]
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20), count: 3), spacing: 18) {
+            ForEach(all.indices, id: \.self) { i in
+                VStack(spacing: 8) { ScoreRing(value: all[i].1, col: all[i].2, aim: all[i].3, learning: all[i].4, order: i % 3, waits: false); Text(all[i].0).font(.system(size: 14)).foregroundStyle(.gray) }
+            }
+        }
+        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
+    }
+}
+
 private struct Faces: View {
     var body: some View {
-        let g = Glance.load() ?? .sample, old = { var g = Glance.sample; g.day = "2020-01-01"; g.until = 0; return g.at(Date()) }()
+        let g = Glance.load() ?? .sample, old = { var g = Glance.sample; g.day = "2020-01-01"; g.until = 0; g.slept?.day = Glance.key(Date().addingTimeInterval(-3 * 86_400)); return g.at(Date()) }()
+        let none = { var g = Glance.sample.at(Date()); g.slept = nil; g.sleep = nil; return g }()
         let s = WorkoutAttributes.ContentState(bpm: 148, zone: 4, strain: 42, since: Date().addingTimeInterval(-1934), far: "5.42 km"), p = WorkoutAttributes.ContentState(bpm: 96, zone: 1, strain: 42, paused: 1934)
         ScrollView {
             VStack(spacing: 12) {
                 HStack(spacing: 12) { box(158, 158) { ScoresFace(g: g, f: .systemSmall) }; box(158, 158) { HeartFace(g: .sample, f: .systemSmall) } }
                 box(338, 158) { ScoresFace(g: g, f: .systemMedium) }
+                HStack(spacing: 12) { night(158) { SleepFace(g: g, f: .systemSmall, now: .now) }; night(158) { SleepFace(g: none, f: .systemSmall, now: .now) } }
+                night(338) { SleepFace(g: g, f: .systemMedium, now: .now) }
+                HStack(spacing: 12) { night(158) { SleepFace(g: old, f: .systemSmall, now: .now) }; VStack(spacing: 6) { lock(160, 72) { SleepFace(g: g, f: .accessoryRectangular, now: .now) }; HStack { lock(72, 72) { SleepFace(g: g, f: .accessoryCircular, now: .now) }; lock(72, 72) { ScoresFace(g: g, f: .accessoryCircular) } } } }
+                lock(172, 76) { ScoresFace(g: g, f: .accessoryRectangular) }
+                // Tinted home screen: no sky, everything in one colour, told apart by brightness.
+                HStack(spacing: 12) { box(158, 158) { ScoresFace(g: g, f: .systemSmall).environment(\.widgetRenderingMode, .accented) }; box(158, 158) { SleepFace(g: g, f: .systemSmall, now: .now).environment(\.widgetRenderingMode, .accented) } }
                 box(338, 158) { HeartFace(g: g, f: .systemMedium) }
                 LockFace(sport: "Running", s: s, stale: false).background(.black, in: RoundedRectangle(cornerRadius: 24)).frame(width: 360)
                 LockFace(sport: "Strength", s: p, stale: false).background(.black, in: RoundedRectangle(cornerRadius: 24)).frame(width: 360)
-                HStack(spacing: 12) { box(158, 158) { ScoresFace(g: old, f: .systemSmall) }; VStack { box(160, 72, 4) { ScoresFace(g: g, f: .accessoryRectangular) }; box(160, 72, 4) { HeartFace(g: g, f: .accessoryRectangular) } } }
+                HStack(spacing: 12) { box(158, 158) { ScoresFace(g: old, f: .systemSmall) }; VStack { box(160, 72, 4) { HeartFace(g: g, f: .accessoryRectangular) } } }
             }
             .frame(maxWidth: .infinity).padding(.top, 10)
         }
         .background(Color(hex: 0x3A4A60).ignoresSafeArea())
     }
     private func box(_ w: CGFloat, _ h: CGFloat, _ pad: CGFloat = 16, @ViewBuilder _ v: () -> some View) -> some View { v().padding(pad).frame(width: w, height: h).background(.black, in: RoundedRectangle(cornerRadius: 22)) }
+    private func night(_ w: CGFloat, @ViewBuilder _ v: () -> some View) -> some View { v().padding(16).frame(width: w, height: 158).background(SleepFace.sky, in: RoundedRectangle(cornerRadius: 22)).clipShape(RoundedRectangle(cornerRadius: 22)) }
+    /// The lock screen draws in white on the wallpaper.
+    private func lock(_ w: CGFloat, _ h: CGFloat, @ViewBuilder _ v: () -> some View) -> some View { v().frame(width: w, height: h).environment(\.widgetRenderingMode, .vibrant) }
 }
 
 private extension Array where Element == String { var pair: (String, String)? { count == 2 ? (self[0], self[1]) : nil } }

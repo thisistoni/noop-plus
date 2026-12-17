@@ -30,7 +30,7 @@ struct Opening: View {
         while store.today.map({ store.details[$0.key] == nil }) ?? false, Date().timeIntervalSince(read) < 1.2 { try? await Task.sleep(for: .milliseconds(40)) }
         let rest = Self.least - Date().timeIntervalSince(since)
         if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
-        left = Date()
+        left = Date(); Curtain.shared.open = true
         try? await Task.sleep(for: .seconds(Self.part + 0.05))
         gone = true
     }

@@ -107,7 +107,18 @@ struct Onboarding: View {
         default:
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 0)
-                Tanks(recovery: ready ? store.today?.recovery ?? 72 : 0, sleep: ready ? (store.today?.sleepScore ?? 80) / 100 : 0, strain: ready ? 40 : 0, aim: nil).frame(height: 170).padding(.horizontal, 10)
+                // The rings Today opens with: filled once there are scores, empty tracks before the first night.
+                let r = store.today?.recovery ?? 72
+                HStack(alignment: .top, spacing: 20) {
+                    ForEach(Array([("Recovery", ready ? r : nil, RGB.recovery(r)), ("Sleep", ready ? Int((store.today?.sleepScore ?? 80).rounded()) : nil, .blue), ("Strain", ready ? Int((store.today.flatMap(store.strain) ?? 40).rounded()) : nil, .amber)].enumerated()), id: \.offset) { i, x in
+                        VStack(spacing: 10) {
+                            ScoreRing(value: x.1, col: x.2, order: i, waits: false).frame(maxWidth: 104)
+                            Text(x.0).font(.g(16, .medium))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .dynamicTypeSize(...DynamicTypeSize.large).accessibilityHidden(true)
                 Spacer(minLength: 20)
                 Text(ready ? "Your scores are ready." : "Wear it tonight.").font(.g(38, .medium)).tracking(-0.9)
                 Text(ready ? "They get better with every night you wear your strap." : "Sleep appears tomorrow. Recovery needs four nights to learn your normal.")

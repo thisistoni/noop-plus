@@ -123,10 +123,14 @@ enum Alert: String, CaseIterable, Identifiable {
         guard store.loaded, let t = store.today else { return }
         let x = store.details[t.key]
         var g = Glance(day: t.key, recovery: t.recovery, sleep: t.sleepScore.map { Int($0.rounded()) }, strain: store.strain(t).map { Int($0.rounded()) },
-                       aim: t.recovery.flatMap { $0 >= 34 ? Say.target($0).lowerBound : nil }, asleep: t.sleepMin, head: glanceHead(t),
+                       aim: t.recovery.flatMap { $0 >= 34 ? Say.target($0).lowerBound : nil }, aimTo: t.recovery.flatMap { $0 >= 34 ? Say.target($0).upperBound : nil }, asleep: t.sleepMin, head: glanceHead(t),
                        battery: (model.live.batteryPct ?? store.savedBattery).map { Int($0.rounded()) }, bed: store.bedtime)
         if let h = x?.heart, h.low != nil { g.heart = h.columns.map(\.bpm); g.low = h.low; g.high = h.high; g.until = h.to }
         else if let o = Glance.load(), !o.heart.isEmpty { g.heart = o.heart; g.low = o.low; g.high = o.high; g.until = o.until }      // not read yet: keep the last chart
+        if let n = t.night, let m = t.sleepMin {
+            g.slept = .init(day: t.key, score: t.sleepScore.map { Int($0.rounded()) }, asleep: m, from: n.start, to: n.end,
+                            stages: DepthChart.slices(n).map { $0 == "wake" ? "W" : $0 == "rem" ? "R" : $0 == "deep" ? "D" : "L" }.joined())
+        } else { g.slept = Glance.load()?.slept }          // no night yet today: the last one stays, shown as old
         guard g != shown else { return }
         // iOS allows a few dozen redraws a day, so small changes wait.
         var same = g; same.heart = shown.heart; same.low = shown.low; same.high = shown.high; same.until = shown.until; same.battery = shown.battery; same.strain = shown.strain

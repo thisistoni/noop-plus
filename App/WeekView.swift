@@ -63,7 +63,8 @@ struct WeekView: View {
     }
     private func diff(_ a: Double?, _ b: Double?, _ f: (Double) -> String) -> String {
         guard let a, let b else { return a == nil ? "no data" : "" }
-        let t = f(abs(a - b)); return t == f(0) ? "same as before" : "\(a > b ? "up" : "down") \(t.replacingOccurrences(of: " minutes", with: " min"))"
+        // Between the numbers on screen.
+        let t = f(abs(a.rounded() - b.rounded())); return t == f(0) ? "same as before" : "\(a > b ? "up" : "down") \(t.replacingOccurrences(of: " minutes", with: " min"))"
     }
     private func part(_ n: String, _ v: String?, _ sub: String, _ days: [Double?], _ top: Double, _ c: @escaping (Double) -> RGB) -> some View {
         HStack(spacing: 0) {
@@ -73,12 +74,14 @@ struct WeekView: View {
                 Text(sub).font(.g(13)).foregroundStyle(C.grey).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(width: 118, alignment: .leading)
+            // A column a day, brighter towards its top, as on the month.
             Dots(days.map { $0 ?? -1 }) { s in
-                days.indices.flatMap { i in
-                    (0..<30).map { k in
-                        let on = days[i].map { k < Int(($0 / top * 30).rounded()) } ?? false
-                        return Dot(x: (CGFloat(i) + 0.5) * s.width / 7 + (CGFloat(k % 3) - 1) * 8.4, y: s.height - (CGFloat(k / 3) + 0.5) * s.height / 10, r: on ? 3.3 : k < 3 ? 1.3 : 0,
-                                   c: on ? c(days[i]!) : .dim, delay: Double(k / 3) * 0.02 + Double(i) * 0.03)
+                let w = s.width / 7, gap = s.height / 10, r = min(w * 0.3, gap * 0.4)
+                return days.indices.flatMap { i in
+                    (0..<10).map { k in
+                        let n = days[i].map { max(1, Int(($0 / top * 10).rounded())) } ?? 0, on = k < n
+                        return Dot(x: (CGFloat(i) + 0.5) * w, y: s.height - (CGFloat(k) + 0.5) * gap, r: on ? r : k == 0 ? 1.3 : 0,
+                                   c: on ? c(days[i]!).times(0.45 + 0.55 * Double(k + 1) / Double(n)) : .dim, delay: Double(k) * 0.02 + Double(i) * 0.03)
                     }
                 }
             }

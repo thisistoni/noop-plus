@@ -14,6 +14,33 @@ enum C {
     static func recovery(_ r: Int) -> Color { r >= 67 ? recovered : r >= 34 ? steady : runDown }
 }
 
+/// A colour of its own for a line or a reading: the line, the deeper glow under it, and how it shows outside the usual range.
+struct Tint: Equatable {
+    let base: RGB, deep: RGB
+    var hot = RGB.pure
+    var color: Color { base.color }
+    /// Charts that aren't one reading: blue, amber outside the usual.
+    static let plain = Tint(base: .blue, deep: .deep, hot: .amber)
+    static let sleep = Tint(base: .blue, deep: .deep)
+    static let cool = RGB(0xB4C6DC)        // skin temperature below zero: icy, kept apart from sleep blue
+    /// A recovery part by its name.
+    static func of(_ name: String) -> Tint { name == "Sleep score" ? .sleep : Signal.allCases.first { $0.name == name }?.tint ?? .plain }
+}
+
+/// Every reading keeps its colour on every page: Body, its own page, recovery, Ask's charts and the formula sheets.
+extension Signal {
+    var tint: Tint {
+        switch self {
+        case .hrv: Tint(base: RGB(0xA98BFF), deep: RGB(0x6E4FE0))
+        case .rhr: Tint(base: RGB(0xFF5873), deep: RGB(0xC2304E))
+        case .resp: Tint(base: RGB(0x6FDCEB), deep: RGB(0x2E9FB8))
+        case .temp: Tint(base: RGB(0xFF9470), deep: RGB(0xC85A3C))
+        case .ox: Tint(base: RGB(0x63E27F), deep: RGB(0x2E9E4E))
+        case .steps: Tint(base: RGB(0xD2EC63), deep: RGB(0x8FA62E))
+        }
+    }
+}
+
 extension Color {
     init(hex: Int) {
         self.init(.sRGB, red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255,
@@ -193,7 +220,11 @@ struct Page<H: View, B: View>: View {
             }
             .environment(\.toTop, { withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) } })
             .safeAreaInset(edge: .top, spacing: 0) {
+                // A coloured bar fades into the page below it instead of ending in a hard edge.
                 header.frame(height: 52).padding(.horizontal, 24).background(bar.ignoresSafeArea(edges: .top))
+                    .background(alignment: .bottom) {
+                        if bar != .black { LinearGradient(colors: [bar, bar.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 30).offset(y: 30).allowsHitTesting(false) }
+                    }
                     .environment(\.toTop, { withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) } })
             }
         }

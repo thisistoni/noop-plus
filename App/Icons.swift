@@ -20,7 +20,7 @@ struct IconView: View {
     let icon: Icon, on: Bool
     var body: some View { Canvas { c, _ in draw(&c) }.frame(width: 26, height: 26) }
 
-    private static let heart = Path { p in
+    static let heart = Path { p in
         p.move(to: .init(x: 12, y: 20.6))
         p.addCurve(to: .init(x: 2.4, y: 8.9), control1: .init(x: 7.2, y: 17.4), control2: .init(x: 2.4, y: 13.6))
         p.addCurve(to: .init(x: 7.5, y: 3.6), control1: .init(x: 2.4, y: 5.8), control2: .init(x: 4.6, y: 3.6))
@@ -76,5 +76,54 @@ struct IconView: View {
         case .body:
             shape(Self.heart); inside(Self.line([(5.6, 11.6), (8.7, 11.6), (10.6, 8.6), (13.2, 14.8), (15, 11.6), (18.4, 11.6)]), 1.6)
         }
+    }
+}
+
+/// A reading's icon, in its own colour, before its name. Same grid and line as the tab bar.
+struct SignalIcon: View {
+    let s: Signal
+    var size: CGFloat = 20
+    var body: some View {
+        Canvas { c, z in
+            c.scaleBy(x: z.width / 24, y: z.height / 24)
+            c.stroke(Self.path(s), with: .color(s.tint.color), style: .init(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: size, height: size).accessibilityHidden(true)
+    }
+    private static func path(_ s: Signal) -> Path {
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+        var p = Path()
+        switch s {
+        case .hrv:
+            p.addLines([pt(2, 13), pt(5.2, 13), pt(6.8, 7.5), pt(9, 17.5), pt(10.6, 13), pt(13.6, 13), pt(14.9, 8.5), pt(16.8, 17), pt(18.2, 13), pt(22, 13)])
+        case .rhr:
+            p = IconView.heart
+        case .resp:
+            p.move(to: pt(3, 8.5)); p.addLine(to: pt(13.5, 8.5))
+            p.addArc(center: pt(13.5, 5.75), radius: 2.75, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: true)
+            p.move(to: pt(3, 12.5)); p.addLine(to: pt(18.5, 12.5))
+            p.addArc(center: pt(18.5, 15.25), radius: 2.75, startAngle: .degrees(-90), endAngle: .degrees(180), clockwise: false)
+            p.move(to: pt(3, 16.5)); p.addLine(to: pt(9.5, 16.5))
+        case .temp:
+            p.move(to: pt(9.75, 14.2)); p.addLine(to: pt(9.75, 5.25))
+            p.addArc(center: pt(12, 5.25), radius: 2.25, startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
+            p.addLine(to: pt(14.25, 14.2))
+            p.addArc(center: pt(12, 17.806), radius: 4.25, startAngle: .degrees(-58.04), endAngle: .degrees(238.04), clockwise: false)
+            p.closeSubpath()
+            p.move(to: pt(12, 10.5)); p.addLine(to: pt(12, 16.5))
+        case .ox:
+            p.move(to: pt(12, 3.2)); p.addCurve(to: pt(18.2, 14.1), control1: pt(15.6, 7.5), control2: pt(18.2, 10.8))
+            p.addArc(center: pt(12, 14.1), radius: 6.2, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+            p.addCurve(to: pt(12, 3.2), control1: pt(5.8, 10.8), control2: pt(8.4, 7.5)); p.closeSubpath()
+            p.move(to: pt(9.2, 14.4)); p.addArc(center: pt(12, 14.4), radius: 2.8, startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true)
+        case .steps:
+            p.move(to: pt(2.8, 7.4)); p.addLine(to: pt(2.8, 16.5)); p.addLine(to: pt(19.4, 16.5))
+            p.addArc(center: pt(19.65, 14.125), radius: 2.39, startAngle: .degrees(96), endAngle: .degrees(-84), clockwise: true)
+            for q in [pt(14.8, 10.6), pt(12.1, 6), pt(9.8, 6), pt(8.9, 7.9), pt(5.4, 7.9)] { p.addLine(to: q) }; p.closeSubpath()
+            p.move(to: pt(2.8, 19.6)); p.addLine(to: pt(21.2, 19.6))
+            p.move(to: pt(10.4, 9.9)); p.addLine(to: pt(12.1, 9))
+            p.move(to: pt(11.7, 11.9)); p.addLine(to: pt(13.4, 11))
+        }
+        return p
     }
 }

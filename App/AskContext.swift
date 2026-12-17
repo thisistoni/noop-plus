@@ -157,7 +157,7 @@ struct ChartSpec: Equatable {
         case .skin_temp: "Skin temperature, \(UnitText.temperatureName)"; case .steps: "Steps"
         }
     }
-    private static func signal(_ m: Metric) -> Signal? { switch m { case .hrv: .hrv; case .resting_hr: .rhr; case .breathing: .resp; case .skin_temp: .temp; case .steps: .steps; default: nil } }
+    static func signal(_ m: Metric) -> Signal? { switch m { case .hrv: .hrv; case .resting_hr: .rhr; case .breathing: .resp; case .skin_temp: .temp; case .steps: .steps; default: nil } }
     func text(_ v: Double, _ m: Metric? = nil) -> String { let m = m ?? metric; return [.sleep_hours, .deep_sleep, .rem_sleep].contains(m) ? Fmt.hours(v) : Self.signal(m)?.text(v) ?? "\(Int(v.rounded()))" }
     @MainActor func value(_ d: Day, _ s: DayStore, _ m: Metric? = nil) -> Double? {
         switch m ?? metric {

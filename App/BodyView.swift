@@ -28,7 +28,7 @@ enum Signal: String, CaseIterable, Identifiable {
         }
     }
     /// The smallest gap the axis shows, so a steady reading looks steady.
-    fileprivate var least: Double {
+    var least: Double {
         switch self { case .hrv: 20; case .rhr: 10; case .resp: 3; case .temp: 1.5; case .ox: 6; case .steps: 4000 }
     }
 }
@@ -137,10 +137,10 @@ struct BodyView: View {
                 PageTitle(title, line).padding(.bottom, 18)
                 HStack(spacing: 7) {
                     Text("The last \(store.span30) days"); Spacer()
-                    Circle().fill(C.amber).frame(width: 7, height: 7).shadow(color: C.amber, radius: 4); Text("Outside your normal")
+                    Circle().fill(.white).frame(width: 7, height: 7).shadow(color: Signal.hrv.tint.color.opacity(0.8), radius: 3); Text("Outside your usual")
                 }
-                .font(.g(15)).foregroundStyle(C.grey).padding(.bottom, 12).dynamicTypeSize(...DynamicTypeSize.large)
-                ForEach(shown) { s in SignalRow(s: s) { path.append(.signal(s)) } }
+                .font(.g(15)).foregroundStyle(C.grey).padding(.bottom, 4).dynamicTypeSize(...DynamicTypeSize.large)
+                ForEach(shown) { s in SignalRow(s: s, first: s == shown.first) { path.append(.signal(s)) } }
             }
             Section2("Heart and mind")
             Row("Fitness age", store.fitness() == nil ? "After four nights" : "And your VO₂ max", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true) { path.append(.fitness) }
@@ -172,52 +172,35 @@ struct BodyView: View {
 }
 
 private struct SignalRow: View {
-    let s: Signal, open: () -> Void
+    let s: Signal, first: Bool, open: () -> Void
     @EnvironmentObject private var store: DayStore
 
     var body: some View {
         if let (day, v) = store.latest(s) {
+            let hot = store.normal(s).map { !$0.holds(v) } ?? false, n = store.span30
             Button { Haptic.tick(); open() } label: {
-                VStack(spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(s.name).font(.g(17))
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        HStack(spacing: 9) { SignalIcon(s: s); Text(s.name).font(.g(17)) }
                         Spacer()
-                        Text(s.text(v)).font(.g(21, .medium)).monospacedDigit().foregroundStyle(store.unusual(s, v) ? C.amber : .white)
-                        if !s.unit.isEmpty { Text(s.unit).font(.g(15)).foregroundStyle(C.grey) }
+                        Text(s.text(v)).font(.g(22, .light)).monospacedDigit().foregroundStyle(hot ? .white : s.tint.color)
+                            .shadow(color: hot ? s.tint.color.opacity(0.8) : .clear, radius: 8)
+                        if !s.unit.isEmpty { Text(s.unit).font(.g(14)).foregroundStyle(C.grey) }
                     }
-                    line
-                    if day.offset > (s == .steps ? 0 : 1) {
-                        Text("From \(day.short)").font(.g(13)).foregroundStyle(C.grey).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    // The date only when the newest reading is older than last night.
+                    Text(s.usual(store.normal(s)) + (day.offset > (s == .steps ? 0 : 1) ? ", newest from \(day.short)" : ""))
+                        .font(.g(14)).foregroundStyle(C.grey).padding(.leading, 29).padding(.top, 1)
+                    ReadingChart(s: s, p: (0..<n).compactMap { i in store.day(n - 1 - i).flatMap { store.value(s, $0) }.map { (i, $0) } }, count: n, normal: store.normal(s))
+                        .frame(height: s == .temp ? 78 : s == .resp ? 62 : 66).padding(.top, 14)
                 }
-                .padding(.vertical, 14)
-                .overlay(alignment: .top) { Rectangle().fill(C.line).frame(height: 1) }
+                .padding(.top, 16).padding(.bottom, 12)
+                .overlay(alignment: .top) { if !first { Rectangle().fill(C.line).frame(height: 1) } }
             }
-            .buttonStyle(Press())
+            .buttonStyle(Press()).dynamicTypeSize(...DynamicTypeSize.xLarge)
             .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
-            .accessibilityLabel("\(s.name) \(s.text(v)) \(s.unit)\(store.unusual(s, v) ? ", unusual" : "")")
+            .accessibilityLabel("\(s.name) \(s.text(v)) \(s.unit), \(s.usual(store.normal(s)))\(hot ? ", outside your usual" : "")")
         }
     }
-    /// The last 30 days. Only steps are an amount, so only they stand on the ground.
-    @ViewBuilder private var line: some View {
-        let n = store.span30, v = (0..<n).map { i in store.day(n - 1 - i).flatMap { store.value(s, $0) } }
-        if s == .steps {
-            let top = max(1, v.compactMap { $0 }.max() ?? 1)
-            Columns(token: v, at: v.map { $0.map { $0 / top } }, big: false).frame(height: 46).padding(.vertical, 5)
-        } else {
-            // From the first night to the newest, so it always reaches both edges.
-            let p = v.enumerated().compactMap { i, x in x.map { (i, $0) } }, a = p.first?.0 ?? 0, b = p.last?.0 ?? 0, u = store.normal(s), (lo, hi) = span(s, p.map(\.1), u), y = { (x: Double) in CGFloat((x - lo) / (hi - lo)) }
-            Glow(token: "\(p.map(\.1))\(lo)\(hi)", at: p.map { CGPoint(x: a == b ? 1 : CGFloat($0.0 - a) / CGFloat(b - a), y: y($0.1)) }, usual: u.map { y($0.low)...y($0.high) }, big: false)
-                .frame(height: 46).padding(.vertical, 5).padding(.trailing, 5)
-        }
-    }
-}
-
-/// Lowest and highest value a chart shows: the readings and the normal range, with air around them.
-private func span(_ s: Signal, _ v: [Double], _ n: Normal?) -> (Double, Double) {
-    var lo = min(v.min() ?? 0, n?.low ?? .infinity), hi = max(v.max() ?? 1, n?.high ?? -.infinity)
-    if hi - lo < s.least { let m = (hi + lo) / 2; lo = m - s.least / 2; hi = m + s.least / 2 }
-    return (lo, hi)
 }
 
 // MARK: - One reading
@@ -305,42 +288,26 @@ private struct SignalChart: View {
         return stride(from: b, through: a, by: -(days == 7 ? 1 : max(1, (b - a + 3) / 4))).map { ($0, name($0)) }
     }
     var body: some View {
-        let p = points, n = store.normal(s), (lo, hi) = span(s, p.map(\.v), n)
-        let sel = at.flatMap { a in p.first { $0.i == a } }, amount = s == .steps, top = max(1, p.map(\.v).max() ?? 1)
-        // Nights run from the first reading to the newest, so the line always reaches both edges. Days have their fixed places.
-        let a = amount ? 0 : p.first?.i ?? 0, b = amount ? count - 1 : p.last?.i ?? 0, wide = CGFloat(max(1, b - a))
+        let p = points, n = store.normal(s), sel = at.flatMap { a in p.first { $0.i == a } }
+        let a = p.first?.i ?? 0, b = p.last?.i ?? 0, from = s.line ? a : 0, to = s.line ? b : count - 1
         HStack {
-            Text(days == 365 ? "Average each week" : amount ? "Each day" : "Each night").font(.g(15, .semi))
+            Text(days == 365 ? "Average each week" : s == .steps ? "Each day" : "Each night").font(.g(15, .semi))
             Spacer()
             Text(sel.map { (days == 365 ? "Week of \(Fmt.string($0.day.date, "d MMM"))" : $0.day.short) + ", \(s.text($0.v)) \(s.unit)" } ?? "")
                 .font(.g(15)).monospacedDigit()
         }
         .dynamicTypeSize(...DynamicTypeSize.large)
         GeometryReader { g in
-            // Steps stand in columns of equal width, everything else runs from edge to edge.
-            let w = g.size.width - (amount ? 0 : 38), h = g.size.height
-            let x = { (i: Int) in amount ? (CGFloat(i) + 0.5) * w / CGFloat(count) : a == b ? w : CGFloat(i - a) * w / wide }, y = { (v: Double) in CGFloat((v - lo) / (hi - lo)) }
-            if amount {
-                Columns(token: "\(days)\(p.map(\.v))", at: (0..<count).map { i in p.first { $0.i == i }.map { $0.v / top } }, pick: sel?.i)
-            } else {
-                if let n {
-                    let up = (1 - y(n.high)) * h, down = (1 - y(n.low)) * h
-                    Dotted(y: up).frame(width: w); Dotted(y: down).frame(width: w)
-                    // Kept apart when the range is narrow.
-                    ForEach([(up, n.high), (max(up + 17, down), n.low)], id: \.1) { Text(s.text($0.1)).font(.g(13, .medium)).foregroundStyle(C.grey).fixedSize().frame(width: 60, alignment: .trailing).position(x: g.size.width - 30, y: $0.0) }
-                }
-                Glow(token: "\(days)\(p.map(\.v))", at: p.map { CGPoint(x: a == b ? 1 : CGFloat($0.i - a) / wide, y: y($0.v)) }, usual: n.map { y($0.low)...y($0.high) },
-                     marks: days == 7 ? Dictionary(uniqueKeysWithValues: p.enumerated().map { ($0, store.unusual(s, $1.v) ? .amber : .pure) }) : [:], pick: sel.flatMap { q in p.firstIndex { $0.i == q.i } })
-                    .frame(width: w)
-            }
+            let w = g.size.width - ReadingChart.gutter, h = g.size.height, x = { (i: Int) in ReadingChart.x(i, s, count, a, b, w) }
+            ReadingChart(s: s, p: p.map { ($0.i, $0.v) }, count: count, normal: n, big: true, pick: sel?.i)
             Scrub { f in
-                let want = f.map { amount ? Int($0 * CGFloat(count)) : a + Int(($0 * g.size.width / w * wide).rounded()) }
-                let k = want.flatMap { w in p.min { abs($0.i - w) < abs($1.i - w) }?.i }
+                let k = f.flatMap { f in p.min { abs(x($0.i) - f * w) < abs(x($1.i) - f * w) }?.i }
                 if k != at { if k != nil { Haptic.tick() }; at = k }
             }
-            ForEach(ticks(a, b), id: \.i) { t in
+            .frame(width: w)
+            ForEach(ticks(from, to), id: \.i) { t in
                 let half = CGFloat(t.t.count) * 4
-                Text(t.t).font(.g(13)).foregroundStyle(t.i == b ? .white : C.grey).fixedSize().position(x: min(max(half, x(t.i)), g.size.width - (amount ? half : 0)), y: h + 30)
+                Text(t.t).font(.g(13)).foregroundStyle(t.i == to ? .white : C.grey).fixedSize().position(x: min(max(half, x(t.i)), w), y: h + 30)
             }
         }
         .frame(height: 220).padding(.top, 24).padding(.bottom, 42).monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large)

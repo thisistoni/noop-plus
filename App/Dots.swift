@@ -5,17 +5,6 @@ struct Dot: Equatable {
     var x: CGFloat, y: CGFloat, r: CGFloat, c: RGB
     var delay: Double = 0
 }
-struct RGB: Equatable {
-    var r: Double, g: Double, b: Double
-    init(_ hex: Int) { r = Double(hex >> 16 & 255); g = Double(hex >> 8 & 255); b = Double(hex & 255) }
-    static let blue = RGB(0x6FA0FF), deep = RGB(0x3D6BE0), amber = RGB(0xFFA336), red = RGB(0xFF4A26)
-    static let white = RGB(0xE9EEF5), pure = RGB(0xFFFFFF), dim = RGB(0x30353E), slate = RGB(0x9EA7B5)
-    static let aim = RGB(0x8C5E2A), mid = RGB(0x7E8794)
-    /// The same colour, far in the background.
-    var faded: RGB { var c = self; c.r *= 0.36; c.g *= 0.36; c.b *= 0.36; return c }
-    static func recovery(_ r: Int) -> RGB { r >= 67 ? white : r >= 34 ? slate : red }
-}
-
 /// A chart made of dots. They appear where they belong, and travel when the values change.
 /// Every dot has its own spring, so the clock only runs until they have all come to rest.
 struct Dots: View {

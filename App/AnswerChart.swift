@@ -4,8 +4,6 @@ import SwiftUI
 struct AnswerChart: View {
     let c: ChartSpec
     @EnvironmentObject private var store: DayStore
-    @State private var on = false
-    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         switch c.kind {
@@ -46,19 +44,20 @@ struct AnswerChart: View {
             let x = a.reduce(0, +) / Double(a.count), y = b.reduce(0, +) / Double(b.count), top = [.recovery, .sleep_score, .strain].contains(c.metric) ? 100 : max(x, y) * 1.1
             VStack(alignment: .leading, spacing: 12) {
                 head(c.title, "Average")
-                side(c.name.isEmpty ? "Those days" : c.name, x, a.count, top, C.amber); side("Other days", y, b.count, top, C.steady)
+                side(c.name.isEmpty ? "Those days" : c.name, x, a.count, top, tone, 0); side("Other days", y, b.count, top, .mid, 1)
             }
-            .onAppear { on = true }
         }
     }
-    private func side(_ t: String, _ v: Double, _ n: Int, _ top: Double, _ k: Color) -> some View {
+    /// The colour of what's shown: a reading keeps its own, the scores theirs.
+    private var tone: RGB {
+        if let s = ChartSpec.signal(c.metric) { return s.tint.base }
+        return c.metric == .recovery ? .white : c.metric == .strain ? .amber : .blue
+    }
+    private func side(_ t: String, _ v: Double, _ n: Int, _ top: Double, _ k: RGB, _ i: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) { Text(t).font(.g(17)); Text("\(n) days").font(.g(15)).foregroundStyle(C.grey); Spacer(); Text(c.text(v)).font(.g(21, .medium)).monospacedDigit() }
-            GeometryReader { g in
-                // Below zero there's nothing a bar could show.
-                ZStack(alignment: .leading) { Rectangle().fill(C.card); Rectangle().fill(k).frame(width: on ? g.size.width * min(1, max(0, v / max(top, 0.01))) : 0) }
-            }
-            .frame(height: 20).animation(calm ? nil : .spring(duration: 0.6), value: on)
+            // Below zero there's nothing a row could show.
+            DotBar(from: 0, to: min(1, max(0, v / max(top, 0.01))), col: k, order: i)
         }
         .accessibilityElement(children: .combine)
     }
@@ -94,7 +93,7 @@ struct AnswerChart: View {
     /// Red only where the reading itself is a bad one.
     private func bad(_ v: Double?) -> Bool { v.map { c.metric == .recovery ? $0 < 34 : c.metric == .sleep_hours ? $0 < 420 : false } ?? false }
     private var scale: String {
-        switch c.metric { case .sleep_hours: "Full bar is 8 hours"; case .recovery, .sleep_score, .strain: "Out of 100"; default: "" }
+        switch c.metric { case .sleep_hours: "A full row is 8 hours"; case .recovery, .sleep_score, .strain: "Out of 100"; default: "" }
     }
     private func bars(_ days: [Day], _ v: [Double?], _ known: [Double]) -> some View {
         let top: Double = switch c.metric { case .sleep_hours: 480; case .recovery, .sleep_score, .strain: 100; default: known.max()! }
@@ -103,27 +102,21 @@ struct AnswerChart: View {
                 let m = c.marks.contains(d.key), red = bad(v[i])
                 HStack(spacing: 12) {
                     Text(d.offset == 0 ? "Today" : Fmt.string(d.date, "EEE")).foregroundStyle(m ? (red ? C.runDownText : C.amber) : C.grey).frame(width: 46, alignment: .leading)
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Rectangle().fill(C.card)
-                            Rectangle().fill(m ? (red ? C.runDown : C.amber) : C.recovered).frame(width: on ? g.size.width * min(1, (v[i] ?? 0) / top) : 0)
-                        }
-                    }
-                    .frame(height: 22)
+                    DotBar(from: 0, to: min(1, max(0, (v[i] ?? 0) / top)), col: m ? (red ? .red : tone) : tone.times(0.55), order: i)
                     Text(v[i].map { c.text($0) } ?? "–").foregroundStyle(m ? (red ? C.runDownText : C.amber) : .white).frame(width: 58, alignment: .trailing)
                 }
-                .animation(calm ? nil : .spring(duration: 0.6).delay(Double(i) * 0.05), value: on).accessibilityElement(children: .combine)
+                .accessibilityElement(children: .combine)
             }
         }
         .font(.g(15, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).padding(.top, 14).dynamicTypeSize(...DynamicTypeSize.large)
-        .onAppear { on = true }
     }
     @ViewBuilder private func plot(_ days: [Day], _ v: [Double?], _ known: [Double], long: Bool = false) -> some View {
         let lo = known.min()!, hi = max(known.max()!, lo + 0.01), n = CGFloat(max(1, days.count - 1))
         let p = v.enumerated().compactMap { i, x in x.map { (i, $0) } }
         GeometryReader { g in
             Glow(token: "\(c.from)\(c.to)\(c.metric)", at: p.map { CGPoint(x: CGFloat($0.0) / n, y: CGFloat(($0.1 - lo) / (hi - lo))) },
-                 marks: Dictionary(uniqueKeysWithValues: p.enumerated().compactMap { k, q in c.marks.contains(days[q.0].key) ? (k, bad(q.1) ? .red : .amber) : nil })).frame(width: g.size.width - 52)
+                 tint: ChartSpec.signal(c.metric)?.tint ?? .plain,
+                 marks: Dictionary(uniqueKeysWithValues: p.enumerated().compactMap { k, q in c.marks.contains(days[q.0].key) ? (k, bad(q.1) ? .red : ChartSpec.signal(c.metric) != nil ? .pure : .amber) : nil })).frame(width: g.size.width - 52)
             ForEach([(hi, 0.0), (lo, 1.0)], id: \.1) { Text(c.text($0.0)).font(.g(13, .medium)).foregroundStyle(C.grey).fixedSize().position(x: g.size.width - 16, y: $0.1 * g.size.height) }
         }
         .frame(height: 160).padding(.top, 20).monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large)

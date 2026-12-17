@@ -5,7 +5,7 @@ import WidgetKit
 
 @main struct NoopWidgets: WidgetBundle {
     var body: some Widget {
-        ScoresWidget(); HeartWidget(); WorkoutActivity()
+        ScoresWidget(); SleepWidget(); HeartWidget(); WorkoutActivity()
         if #available(iOS 18, *) { WorkoutControl(); MomentControl() }
     }
 }
@@ -31,6 +31,15 @@ struct ScoresWidget: Widget {
         StaticConfiguration(kind: "scores", provider: Reader()) { e in Sized { ScoresFace(g: e.g, f: $0) }.containerBackground(.black, for: .widget) }
             .configurationDisplayName("Today").description("Recovery, sleep and strain.")
             .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+// MARK: Last night
+
+struct SleepWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "sleep", provider: Reader()) { e in Sized { SleepFace(g: e.g, f: $0, now: e.date) }.containerBackground(for: .widget) { SleepFace.sky } }
+            .configurationDisplayName("Sleep").description("Last night, with its score and stages.")
+            .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular])
     }
 }
 // MARK: The heart rate of the last day

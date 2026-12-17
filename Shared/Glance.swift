@@ -6,7 +6,7 @@ import SwiftUI
 struct Glance: Codable, Equatable {
     var day = ""                        // the day it is about, "2026-12-16"
     var recovery: Int?, sleep: Int?, strain: Int?
-    var aim: Int?                       // strain to reach today
+    var aim: Int?, aimTo: Int?          // the strain that suits today, from and to
     var asleep: Double?                 // minutes
     var head = ""                       // "Recovered. Go hard today."
     var battery: Int?
@@ -14,6 +14,17 @@ struct Glance: Codable, Equatable {
     var heart: [Int] = []               // average per hour over the last 24 hours, 0 where there is none
     var low: Int?, high: Int?
     var until = 0                       // when the last of those hours ends
+    var slept: Slept?                   // the newest night, kept when the day turns so the sleep widget can show it as old
+
+    struct Slept: Codable, Equatable {
+        var day = ""                    // the day the night belongs to
+        var score: Int?
+        var asleep = 0.0                // minutes
+        var from = 0, to = 0            // in bed, as seconds since 1970
+        var stages = ""                 // the night in 44 slices: W awake, R REM, L light, D deep
+        /// About last night, as the app would show it at that time.
+        func fresh(_ d: Date) -> Bool { day == Glance.key(d) || day == Glance.key(d.addingTimeInterval(-4 * 3600)) }
+    }
 
     // Kept in a keychain group instead of an app group: it needs no registration, so it works for everyone who signs the app themselves.
     private static let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "glance", kSecAttrAccount: "glance",
@@ -41,7 +52,7 @@ struct Glance: Codable, Equatable {
     /// What there is to show at a time. Late in the night yesterday still counts, and in the morning it waits for the new day.
     func at(_ d: Date) -> Glance {
         if day == Self.key(d) || day == Self.key(d.addingTimeInterval(-4 * 3600)) { return self }
-        var g = Glance(); g.battery = battery; g.bed = bed; g.head = "Your night isn’t in yet."
+        var g = Glance(); g.battery = battery; g.bed = bed; g.head = "Your night isn’t in yet."; g.slept = slept
         if Double(until) > d.timeIntervalSince1970 - 12 * 3600 { g.heart = heart; g.low = low; g.high = high; g.until = until }
         return g
     }
@@ -49,8 +60,10 @@ struct Glance: Codable, Equatable {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
-    static let sample = Glance(day: key(Date()), recovery: 72, sleep: 84, strain: 31, aim: 67, asleep: 462, head: "Recovered. Go hard today.", battery: 80, bed: 23 * 60,
-                               heart: [58, 55, 54, 53, 55, 57, 62, 74, 81, 78, 76, 80, 88, 84, 79, 77, 92, 128, 96, 82, 78, 74, 70, 66], low: 49, high: 152, until: Int(Date().timeIntervalSince1970))
+    static let sample = Glance(day: key(Date()), recovery: 72, sleep: 84, strain: 31, aim: 67, aimTo: 86, asleep: 462, head: "Recovered. Go hard today.", battery: 80, bed: 23 * 60,
+                               heart: [58, 55, 54, 53, 55, 57, 62, 74, 81, 78, 76, 80, 88, 84, 79, 77, 92, 128, 96, 82, 78, 74, 70, 66], low: 49, high: 152, until: Int(Date().timeIntervalSince1970),
+                               slept: Slept(day: key(Date()), score: 84, asleep: 409, from: Int(Date().timeIntervalSince1970) - 37_000, to: Int(Date().timeIntervalSince1970) - 11_000,
+                                            stages: "LLDDDDDLLLRRLLDDDLLLRRRLLLDLLLWRRRLLLLRRRLLW"))
 }
 
 /// The running workout, on the lock screen and in the Dynamic Island.

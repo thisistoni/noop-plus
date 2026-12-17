@@ -28,7 +28,7 @@ struct DebtView: View {
             }
             if let m = usual, let n = store.need {
                 let end = settled(owed, m, n.minutes)
-                Row("Go on like lately", "\(Fmt.hours(m)) a night on average", value: owed < 1 && end < 1 ? "Stays at 0" : abs(end - owed) < 10 ? "Stays the same" : "\(end < owed ? "Falls" : "Grows") to \(Fmt.hours(end))")
+                Row("Go on like lately", "\(Fmt.hours(m)) a night on average", value: owed < 1 && end < 1 ? "Stays at 0" : abs(end - owed) < 10 ? "Stays the same" : end < 0.5 ? "Gone in two weeks" : "\(end < owed ? "Falls" : "Grows") to \(Fmt.hours(end))")
             }
             Text("Going to bed earlier works better than sleeping in, because your rhythm stays the same.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 12)
             if let n = store.need { NeedSection(need: n) { sheet = .learned } }
@@ -40,7 +40,7 @@ struct DebtView: View {
         if store.debt() == nil { return "No nights in the last two weeks yet." }
         if o < 1 { return "Nothing owed. You slept what you need." }
         guard let was, abs(was - o) >= 20 else { return o < 45 ? "A little behind. One good night clears it." : "About the same as a week ago." }
-        return was > o ? "Down from \(Fmt.hours(was)) a week ago." : "Up from \(Fmt.hours(was)) a week ago."
+        return was > o ? "Down from \(Fmt.hours(was)) a week ago." : was < 0.5 ? "Up from nothing a week ago." : "Up from \(Fmt.hours(was)) a week ago."
     }
     private var usual: Double? { let v = (0..<Self.nights).compactMap { store.credited($0) }; return v.count < 4 ? nil : v.reduce(0, +) / Double(v.count) }
     /// Nights until nothing is owed, sleeping what each night asks for.
@@ -54,7 +54,7 @@ struct DebtView: View {
 
     /// Each night against the need known before it. A dot is a quarter of an hour: above the line is extra, below is missing.
     private var chart: some View {
-        let v = (0..<Self.nights).reversed().map { o in store.credited(o).flatMap { s in store.day(o)?.book.map { s - $0.need.minutes } } }
+        let v = (0..<Self.nights).reversed().map { o in store.credited(o).flatMap { s in store.day(o)?.book.map { s.rounded() - $0.need.minutes.rounded() } } }
         let rows = { (m: Double) -> Int in (Int((max(0, m) / Self.quarter).rounded()) + 1) / 2 }
         let most = v.compactMap { $0 }.max() ?? 0, least = v.compactMap { $0 }.min() ?? 0
         let up = max(2, min(8, rows(most))), down = max(4, min(14, rows(-least)))

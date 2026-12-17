@@ -17,19 +17,20 @@ enum W {
 }
 func num(_ v: Int?) -> String { v.map(String.init) ?? "–" }
 
-/// A block of dots that fills from the bottom, like on Today.
-struct Tank: View {
-    let v: Int?, c: Color
-    var cols = 6, rows = 10, aim: Int?
+/// One of Today's rings with its number inside. Glows on the home screen; tinted and clear widgets get it in white.
+struct WRing: View {
+    let v: Int?, col: RGB, d: CGFloat
+    var aim: ClosedRange<Int>?
+    var size: CGFloat
+    @Environment(\.widgetRenderingMode) private var mode
     var body: some View {
-        Canvas { x, s in
-            let n = cols * rows, on = v.map { max(1, Int((Double($0) / 100 * Double(n)).rounded())) } ?? 0, dx = s.width / CGFloat(cols), dy = s.height / CGFloat(rows)
-            let goal = aim.map { Int((Double($0) / 100 * Double(n)).rounded()) } ?? 0
-            for i in 0..<n {
-                let full = i < on, r = min(dx, dy) * (full ? 0.4 : i < goal ? 0.22 : 0.12)
-                x.fill(Path(ellipseIn: CGRect(x: (CGFloat(i % cols) + 0.5) * dx - r, y: s.height - (CGFloat(i / cols) + 0.5) * dy - r, width: 2 * r, height: 2 * r)), with: .color(full ? c : i < goal ? W.hex(0x8C5E2A) : W.dim))
-            }
+        Canvas { c, s in
+            let o = (s.width - d) / 2
+            RingArt.draw(c, CGRect(x: o, y: o, width: d, height: d), p: v.map { Double($0) / 100 }, lit: 1,
+                         .init(col: col, aim: aim.map { Double($0.lowerBound) / 100...Double($0.upperBound) / 100 }, soft: false, mono: mode != .fullColor))
         }
+        .frame(width: d * 1.3, height: d * 1.3).frame(width: d, height: d)
+        .overlay { Text(num(v)).font(W.f(size, d > 50 ? "Light" : "Regular")).tracking(-size * 0.03).monospacedDigit().minimumScaleFactor(0.6).padding(.horizontal, d * 0.14) }
         .accessibilityHidden(true)
     }
 }
@@ -39,55 +40,172 @@ struct Tank: View {
 struct ScoresFace: View {
     let g: Glance
     let f: WidgetFamily
+    private var aim: ClosedRange<Int>? { g.aim.flatMap { a in g.aimTo.map { a...$0 } } }
     var body: some View {
         switch f {
         case .accessoryInline: Text("Recovery \(num(g.recovery)), strain \(num(g.strain))")
         case .accessoryCircular:
-            Gauge(value: Double(g.recovery ?? 0), in: 0...100) { Text("Recovery") } currentValueLabel: { Text(num(g.recovery)).font(W.f(19, "SemiBold")) }
-                .gaugeStyle(.accessoryCircularCapacity).widgetURL(Place.recovery.url).accessibilityLabel("Recovery \(num(g.recovery))")
+            ZStack { AccessoryWidgetBackground(); WRing(v: g.recovery, col: .white, d: 50, size: 19) }
+                .widgetURL(Place.recovery.url).accessibilityElement().accessibilityLabel("Recovery \(num(g.recovery))")
         case .accessoryRectangular:
-            HStack(spacing: 8) { small(g.recovery, "Recovery"); small(g.sleep, "Sleep"); small(g.strain, "Strain") }.widgetURL(Place.today.url)
+            HStack(spacing: 0) { small(g.recovery, "Recovery", .white); small(g.sleep, "Sleep", .blue); small(g.strain, "Strain", .amber) }.widgetURL(Place.today.url)
         case .systemMedium:
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 16) {
-                    tile(g.recovery, "Recovery", g.recovery.map(W.recovery) ?? W.dim, .recovery)
-                    tile(g.sleep, "Sleep", W.blue, .sleep)
-                    tile(g.strain, "Strain", W.amber, .training, g.aim)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
+                    tile(g.recovery, "Recovery", g.recovery.map(RGB.recovery) ?? .slate, .recovery)
+                    tile(g.sleep, "Sleep", .blue, .sleep)
+                    tile(g.strain, "Strain", .amber, .training, aim)
                 }
-                Text(g.head.isEmpty ? " " : g.head).font(W.f(14)).foregroundStyle(W.sub).lineLimit(1)
+                Spacer(minLength: 6)
+                Text(g.head.isEmpty ? " " : g.head).font(W.f(14)).foregroundStyle(W.sub).lineLimit(1).minimumScaleFactor(0.85)
             }
             .foregroundStyle(.white).widgetURL(Place.today.url)
         default:
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(num(g.recovery)).font(W.f(50, "Light")).tracking(-2).lineLimit(1).minimumScaleFactor(0.7).frame(height: 46)
-                        Text("Recovery").font(W.f(14, "Medium")).lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
-                    Tank(v: g.recovery, c: g.recovery.map(W.recovery) ?? W.dim, cols: 5, rows: 8).frame(width: 38, height: 62)
+                    ring(g.recovery, "Recovery", g.recovery.map(RGB.recovery) ?? .slate)
+                    ring(g.sleep, "Sleep", .blue)
+                    ring(g.strain, "Strain", .amber, aim)
                 }
                 Spacer(minLength: 4)
-                line("Sleep", g.sleep, W.blue); line("Strain", g.strain, W.amber).padding(.top, 5)
+                Text(g.head.isEmpty ? " " : g.head).font(W.f(14, "Medium")).lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(.white).widgetURL(Place.today.url)
         }
     }
-    private func line(_ n: String, _ v: Int?, _ c: Color) -> some View {
-        HStack(spacing: 6) { Circle().fill(v == nil ? W.dim : c).frame(width: 7, height: 7); Text(n).foregroundStyle(W.sub); Spacer(); Text(num(v)).font(W.f(15, "SemiBold")) }.font(W.f(15)).accessibilityElement(children: .combine)
+    private func ring(_ v: Int?, _ n: String, _ c: RGB, _ aim: ClosedRange<Int>? = nil) -> some View {
+        VStack(spacing: 6) { WRing(v: v, col: c, d: 38, aim: aim, size: 14); Text(n).font(W.f(10.5)).foregroundStyle(W.grey).lineLimit(1).minimumScaleFactor(0.8) }
+            .frame(maxWidth: .infinity).accessibilityElement(children: .ignore).accessibilityLabel("\(n) \(num(v))")
     }
-    private func small(_ v: Int?, _ n: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) { Text(num(v)).font(W.f(26, "Medium")).tracking(-0.6); Text(n).font(W.f(12)).opacity(0.8).minimumScaleFactor(0.7).lineLimit(1) }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+    private func small(_ v: Int?, _ n: String, _ c: RGB) -> some View {
+        VStack(spacing: 3) { WRing(v: v, col: c, d: 36, size: 13); Text(n).font(W.f(10)).opacity(0.8).minimumScaleFactor(0.7).lineLimit(1) }
+            .frame(maxWidth: .infinity).accessibilityElement(children: .ignore).accessibilityLabel("\(n) \(num(v))")
     }
-    private func tile(_ v: Int?, _ n: String, _ c: Color, _ to: Place, _ aim: Int? = nil) -> some View {
+    private func tile(_ v: Int?, _ n: String, _ c: RGB, _ to: Place, _ aim: ClosedRange<Int>? = nil) -> some View {
         Link(destination: to.url) {
-            HStack(alignment: .bottom, spacing: 8) {
-                Tank(v: v, c: c, cols: 4, rows: 9, aim: aim).frame(width: 34)
-                VStack(alignment: .leading, spacing: 0) { Text(num(v)).font(W.f(30, "Light")).tracking(-1); Text(n).font(W.f(12, "Medium")).foregroundStyle(W.sub).lineLimit(1).minimumScaleFactor(0.8) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 6) { WRing(v: v, col: c, d: 62, aim: aim, size: 22); Text(n).font(W.f(12, "Medium")).foregroundStyle(W.sub).lineLimit(1).minimumScaleFactor(0.8) }
+                .frame(maxWidth: .infinity)
         }
         .accessibilityLabel("\(n) \(num(v))")
+    }
+}
+
+// MARK: Last night
+
+/// The night sky of the Sleep page: a few stars, the moon filled by the score, and the night in stages as dots.
+struct SleepFace: View {
+    let g: Glance, f: WidgetFamily, now: Date
+    @Environment(\.widgetRenderingMode) private var mode
+    private var n: Glance.Slept? { g.slept }
+    private var old: Bool { n.map { !$0.fresh(now) } ?? false }
+    private var color: Bool { mode == .fullColor }
+    static let sky = LinearGradient(stops: [.init(color: W.hex(0x111C52), location: 0), .init(color: W.hex(0x0A1238), location: 0.4), .init(color: W.hex(0x050920), location: 0.78), .init(color: W.hex(0x03050F), location: 1)], startPoint: .top, endPoint: .bottom)
+
+    var body: some View {
+        Group {
+            switch f {
+            case .accessoryRectangular:
+                HStack(spacing: 10) {
+                    Canvas { c, s in moon(c, CGPoint(x: s.width / 2, y: s.height / 2), 19, 5, 1.75, 0.75) }.frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(num(n?.score)).font(W.f(24)).tracking(-0.7)
+                        Text(n.map { Fmt2.hours($0.asleep) + " asleep" } ?? "No night yet").font(W.f(13, "Medium"))
+                        Text(n.map { old ? Fmt2.day($0.day) : Fmt2.span($0) } ?? "Wear it tonight").font(W.f(12)).opacity(0.7)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .background { AccessoryWidgetBackground().clipShape(RoundedRectangle(cornerRadius: 14)) }
+            case .accessoryCircular:
+                ZStack {
+                    AccessoryWidgetBackground()
+                    Canvas { c, s in
+                        let k = 40, on = Int((Double(n?.score ?? 0) / 100 * Double(k)).rounded()), r = s.width / 2 - 5
+                        for i in 0..<k {
+                            let a = (Double(i) + 0.5) / Double(k) * 2 * .pi - .pi / 2, lit = i < on && !old, d: CGFloat = lit ? 1.7 : 0.8
+                            c.fill(Path(ellipseIn: CGRect(x: s.width / 2 + cos(a) * r - d, y: s.height / 2 + sin(a) * r - d, width: 2 * d, height: 2 * d)), with: .color(.white.opacity(lit ? 1 : 0.4)))
+                        }
+                    }
+                    VStack(spacing: 1) { Text(num(n?.score)).font(W.f(20)).tracking(-0.6); Text(n.map { Fmt2.hours($0.asleep) } ?? "–").font(W.f(10)).opacity(0.75) }
+                }
+            default:
+                ZStack(alignment: .topLeading) {
+                    Canvas { c, s in sky(c, s) }.padding(-16)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Sleep").font(W.f(13, "Medium")).foregroundStyle(color ? W.hex(0xA9B8EE) : .white)
+                        Spacer(minLength: 0)
+                        Text(num(n?.score)).font(W.f(46, "Light")).tracking(-2.4).frame(height: 46).opacity(old ? 0.5 : 1)
+                        Text(n.map { Fmt2.hours($0.asleep) } ?? "No night yet").font(W.f(15, "Medium")).padding(.top, 4).opacity(old ? 0.5 : 1)
+                        Text(n.map { old ? Fmt2.day($0.day) : Fmt2.span($0) } ?? "Wear your strap tonight").font(W.f(12)).foregroundStyle(color ? W.hex(0x8F9BC4) : .white.opacity(0.7)).padding(.top, 1)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    if f == .systemMedium, let n, !n.stages.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Deepest at the bottom").font(W.f(12)).foregroundStyle(color ? W.hex(0x8F9BC4) : .white.opacity(0.7))
+                            Spacer(minLength: 0)
+                            HStack { Text(Fmt2.clock(n.from)); Spacer(); Text(Fmt2.clock(n.to)) }.font(W.f(12)).foregroundStyle(color ? W.hex(0x8F9BC4) : .white.opacity(0.7)).monospacedDigit()
+                        }
+                        .padding(.leading, 132).opacity(old ? 0.55 : 1)
+                    }
+                }
+                .foregroundStyle(.white)
+            }
+        }
+        .widgetURL(Place.sleep.url)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(n.map { "Sleep \(num($0.score)), \(Fmt2.hours($0.asleep)) asleep, \(Fmt2.span($0))\(old ? ", \(Fmt2.day($0.day))" : "")" } ?? "No night yet")
+    }
+
+    /// Stars, the moon and, on the medium one, the night's stages. All dots, in one canvas.
+    private func sky(_ c: GraphicsContext, _ s: CGSize) {
+        let wide = f == .systemMedium, mc = CGPoint(x: wide ? 112 : s.width - 36, y: 38), mr: CGFloat = wide ? 17 : 21
+        var seed: UInt64 = wide ? 5 : 3
+        func r() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return CGFloat(seed >> 40) / CGFloat(1 << 24) }
+        for _ in 0..<40 {
+            let x = r() * s.width, y = r() * s.height, b = r()
+            if hypot(x - mc.x, y - mc.y) < mr + 9 || y > 66 || x < 74 || (wide && x > 140) { continue }        // clear of the moon, the words and the stages
+            let k = Double(0.45 + 0.55 * (1 - y / s.height)), d = 0.45 + b * b * 1.05
+            c.fill(Path(ellipseIn: CGRect(x: x - d, y: y - d, width: 2 * d, height: 2 * d)), with: .color(color ? Color(.sRGB, red: 170 * k / 255, green: 190 * k / 255, blue: 1 * k) : .white.opacity(0.5 * k)))
+        }
+        moon(c, mc, mr, wide ? 4 : 5, wide ? 1.9 : 1.85, 0.8)
+        guard wide, let n, !n.stages.isEmpty else { return }
+        // Each slice of the night hangs from the top: the deeper, the longer.
+        let st = Array(n.stages), area = CGRect(x: 162, y: 44, width: s.width - 162 - 30, height: 78), rows = 12, rr: CGFloat = 1.45
+        for (i, q) in st.enumerated() {
+            let m = q == "W" ? 1 : q == "R" ? rows / 3 : q == "L" ? Int((Double(rows) * 0.58).rounded()) : rows
+            for j in 0..<m {
+                let t = Double(j) / Double(rows - 1)
+                let col: Color = !color ? .white.opacity(q == "W" ? 1 : 0.85 - 0.4 * t) : q == "W" ? .white : q == "R" ? W.hex(0xB9CEFF) : Color(.sRGB, red: (150 - 89 * t) / 255, green: (188 - 81 * t) / 255, blue: (255 - 23 * t) / 255)
+                let x = area.minX + (CGFloat(i) + 0.5) * area.width / CGFloat(st.count), y = area.minY + (CGFloat(j) + 0.5) * area.height / CGFloat(rows)
+                c.fill(Path(ellipseIn: CGRect(x: x - rr, y: y - rr, width: 2 * rr, height: 2 * rr)), with: .color(old ? col.opacity(0.5) : col))
+            }
+        }
+    }
+    /// A disc of dots, lit from the right as far as the score.
+    private func moon(_ c: GraphicsContext, _ at: CGPoint, _ mr: CGFloat, _ n: Int, _ rl: CGFloat, _ ru: CGFloat) {
+        var cells: [(u: Double, v: Double)] = []
+        for a in -n...n { for b in -n...n { let u = Double(a) / (Double(n) + 0.2), v = Double(b) / (Double(n) + 0.2); if u * u + v * v <= 1 { cells.append((u, v)) } } }
+        cells.sort { $0.u != $1.u ? $0.u > $1.u : $0.v < $1.v }
+        let on = old ? 0 : Int((Double(self.n?.score ?? 0) / 100 * Double(cells.count)).rounded()), full = f == .systemSmall || f == .systemMedium
+        for (i, q) in cells.enumerated() {
+            let lit = i < on, d = lit ? rl : ru
+            let col: Color = full && color ? (lit ? W.hex(0xFFF6DE) : W.hex(0x465696)) : .white.opacity(lit ? 1 : 0.4)
+            c.fill(Path(ellipseIn: CGRect(x: at.x + CGFloat(q.u) * mr - d, y: at.y + CGFloat(q.v) * mr - d, width: 2 * d, height: 2 * d)), with: .color(col))
+        }
+    }
+}
+
+/// Words for times in the widgets, which can't reach the app's.
+enum Fmt2 {
+    static func hours(_ m: Double) -> String { let x = Int(m.rounded()); return "\(x / 60):" + String(format: "%02d", x % 60) + " h" }
+    static func clock(_ t: Int) -> String { let c = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(t))); return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0) }
+    static func span(_ n: Glance.Slept) -> String { "\(clock(n.from)) to \(clock(n.to))" }
+    /// "Night to Mon 15 Dec", for a night that isn't last night.
+    static func day(_ k: String) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_GB"); f.dateFormat = "yyyy-MM-dd"
+        guard let d = f.date(from: k) else { return "An older night" }
+        f.dateFormat = "EEE d MMM"; return "Night to \(f.string(from: d))"
     }
 }
 

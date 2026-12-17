@@ -54,13 +54,14 @@ enum Measure: CaseIterable {
             let l = x.known.filter { amount(m, $0) != nil }; guard l.count > 2, let b = l.max(by: { amount(m, $0)! < amount(m, $1)! }) else { return }
             out.append(("\(t): \(m.text(amount(m, b)!))", Fmt.string(b.date, "EEEE d MMMM"), c, b))
         }
-        top(.recovery, "Best recovery", C.recovered); top(.sleep, "Longest night", C.blue); top(.strain, "Highest strain", C.amber); top(.steps, "Most steps", C.ok)
+        top(.recovery, "Best recovery", C.recovered); top(.sleep, "Longest night", C.blue); top(.strain, "Highest strain", C.amber); top(.steps, "Most steps", Signal.steps.tint.color)
         if let h = hours(x) { out.append(("Asleep from \(Fmt.clock(minutes: h.from)) to \(Fmt.clock(minutes: h.to))", "On average", C.blue, nil)) }
         return out
     }
-    static func diff(_ a: Double?, _ b: Double?, _ than: String, _ f: (Double) -> String) -> String {
+    /// Between the numbers as they're shown, so the difference matches them. `step` is what the number is rounded to.
+    static func diff(_ a: Double?, _ b: Double?, _ than: String, step: Double = 1, _ f: (Double) -> String) -> String {
         guard let a, let b else { return "" }
-        let t = f(abs(a - b)); return t == f(0) ? "Like \(than)" : "\(t) \(a > b ? "more" : "less") than \(than)"
+        let t = f(abs((a / step).rounded() - (b / step).rounded()) * step); return t == f(0) ? "Like \(than)" : "\(t) \(a > b ? "more" : "less") than \(than)"
     }
 }
 
@@ -85,7 +86,7 @@ struct MonthView: View {
                 }
                 Section2("Your body")
                 ForEach(Array([Signal.hrv, .rhr, .resp, .ox].filter { store.mean($0, m) != nil }.enumerated()), id: \.element) { i, s in
-                    Row(s.name, DayStore.diff(store.mean(s, m), b.flatMap { store.mean(s, $0) }, than, s.text), value: "\(s.text(store.mean(s, m)!)) \(s.unit)", first: i == 0) { path.append(.signal(s)) }
+                    Row(s.name, DayStore.diff(store.mean(s, m), b.flatMap { store.mean(s, $0) }, than, step: s == .resp ? 0.1 : 1, s.text), value: "\(s.text(store.mean(s, m)!)) \(s.unit)", first: i == 0) { path.append(.signal(s)) }
                 }
                 Section2("Training")
                 ForEach(Array(m.sports.prefix(6).enumerated()), id: \.element.name) { i, s in Row(s.name, s.times == 1 ? "Once" : "\(s.times) times", value: Fmt.hours(s.minutes), first: i == 0) }
@@ -147,7 +148,7 @@ private struct MonthChart: View {
         .padding(.vertical, 18).overlay(alignment: .bottom) { Rectangle().fill(C.line).frame(height: 1) }
         .dynamicTypeSize(...DynamicTypeSize.large).accessibilityElement(children: .ignore).accessibilityLabel("\(x.name), \(mean.map(x.text) ?? "no data") on average. \(sub)")
     }
-    static func colour(_ x: Measure, _ v: Double) -> RGB { switch x { case .recovery: .recovery(Int(v)); case .sleep: .blue; case .strain: .amber; case .steps: RGB(0x8FD9A8) } }
+    static func colour(_ x: Measure, _ v: Double) -> RGB { switch x { case .recovery: .recovery(Int(v)); case .sleep: .blue; case .strain: .amber; case .steps: Signal.steps.tint.base } }
 }
 
 /// Made the moment it's shared, so it always has the newest numbers.

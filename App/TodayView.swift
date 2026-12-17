@@ -21,7 +21,7 @@ struct DayView: View {
 
     var body: some View {
         Page(onScroll: { y in
-            let s = y > 205
+            let s = y > 118
             if s != small { withAnimation(.easeOut(duration: 0.2)) { small = s } }
         }) { header } content: {
             if store.loaded, let d = store.day(offset) { DayContent(d: d, path: $path, sheet: $sheet, openSleep: openSleep, openBody: openBody).transition(.opacity) }      // no "Connect your strap" while the history is still being read
@@ -87,17 +87,22 @@ private struct MiniScores: View {
     @Environment(\.toTop) private var toTop
     var body: some View {
         Button(action: toTop) {
-            HStack(spacing: 16) {
-                item(d.recovery.map(C.recovery) ?? C.faint, d.recovery.map(String.init) ?? "–")
-                item(C.blue, d.sleepScore.map { String(Int($0.rounded())) } ?? "–")
-                item(C.amber, store.strain(d).map { String(Int($0.rounded())) } ?? "–")
+            HStack(spacing: 14) {
+                item(d.recovery, d.recovery.map(RGB.recovery) ?? .slate)
+                item(d.sleepScore.map { Int($0.rounded()) }, .blue)
+                item(store.strain(d).map { Int($0.rounded()) }, .amber)
             }
             .font(.g(17, .medium)).monospacedDigit().frame(height: 44)
         }
         .buttonStyle(Press()).fixedSize().accessibilityLabel("Back to the top")
     }
-    private func item(_ c: Color, _ t: String) -> some View {
-        HStack(spacing: 6) { Circle().fill(c).frame(width: 8, height: 8); Text(t) }
+    /// The same rings, small enough for the header.
+    private func item(_ v: Int?, _ c: RGB) -> some View {
+        HStack(spacing: 6) {
+            LightRing(p: Double(v ?? 0) / 100, lit: 1, col: c, has: v != nil).frame(width: 28, height: 28).frame(width: 20, height: 20)
+                .animation(.snappy(duration: 0.5), value: v)
+            Text(v.map(String.init) ?? "–").contentTransition(.numericText())
+        }
     }
 }
 
@@ -158,21 +163,17 @@ private struct DayContent: View {
     // MARK: The three scores
 
     private var scores: some View {
-        ZStack(alignment: .top) {
-            Tanks(recovery: d.recovery, sleep: d.sleepScore.map { $0 / 100 }, strain: strain,
-                  aim: d.offset == 0 && (d.recovery ?? 0) >= 34 ? target?.lowerBound : nil)
-                .frame(height: 152)
-            HStack(alignment: .top, spacing: 20) {
-                tile(d.recovery.map(String.init), "Recovery", recoveryNote) {
-                    if d.recovery != nil { path.append(.recovery(d.offset)) } else { sheet = .first(store.nightsLearned) }
-                }
-                tile(d.sleepScore.map { String(Int($0.rounded())) }, "Sleep", d.sleepMin.map { Fmt.hours($0) + " asleep" } ?? "no night yet") {
-                    if d.sleepMin != nil || d.offset > 0 { path.append(.sleep(d.offset)) } else { openSleep() }
-                }
-                tile(strain.map { String(Int($0.rounded())) }, "Strain", strainNote) { if strain != nil { sheet = .strain(d) } }
+        let today = d.offset == 0, learning = d.recovery == nil && store.nightsLearned < 4 && !(store.oldest == 0 && d.isEmpty) ? store.nightsLearned : nil
+        return HStack(alignment: .top, spacing: 20) {
+            tile(d.recovery, d.recovery.map(RGB.recovery) ?? .slate, "Recovery", recoveryNote, learning: learning, order: 0) {
+                if d.recovery != nil { path.append(.recovery(d.offset)) } else { sheet = .first(store.nightsLearned) }
             }
+            tile(d.sleepScore.map { Int($0.rounded()) }, .blue, "Sleep", d.sleepMin.map { Fmt.hours($0) + " asleep" } ?? "no night yet", order: 1) {
+                if d.sleepMin != nil || d.offset > 0 { path.append(.sleep(d.offset)) } else { openSleep() }
+            }
+            tile(strain.map { Int($0.rounded()) }, .amber, "Strain", strainNote, aim: today && d.recovery != nil ? target : nil, order: 2) { if strain != nil { sheet = .strain(d) } }
         }
-        .padding(.top, 10).dynamicTypeSize(...DynamicTypeSize.large)
+        .padding(.top, 12).dynamicTypeSize(...DynamicTypeSize.large)
     }
     private var recoveryNote: String {
         if d.recovery != nil { return store.average(d.offset).map { "average is \($0)" } ?? "learning you" }
@@ -185,18 +186,17 @@ private struct DayContent: View {
         if d.recovery! < 34 { return s > Double(t.upperBound) ? "enough for today" : "stay under \(t.upperBound)" }
         return s >= Double(t.lowerBound) ? "target reached" : "aim for \(t.lowerBound)+"
     }
-    private func tile(_ v: String?, _ name: String, _ note: String, _ tap: @escaping () -> Void) -> some View {
+    private func tile(_ v: Int?, _ col: RGB, _ name: String, _ note: String, aim: ClosedRange<Int>? = nil, learning: Int? = nil, order: Int, _ tap: @escaping () -> Void) -> some View {
         Button { Haptic.tick(); tap() } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(tight: v ?? "–", -2.6).font(.fixed(48)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-                    .frame(height: 46).padding(.leading, -2).contentTransition(.numericText())
-                Text(name).font(.g(16, .medium)).frame(height: 22)
-                Text(note).font(.g(14)).foregroundStyle(C.grey).lineLimit(1).minimumScaleFactor(0.85).frame(height: 18)
+            VStack(spacing: 0) {
+                ScoreRing(value: v, col: col, aim: aim, learning: learning, order: order).frame(maxWidth: 104)
+                Text(name).font(.g(16, .medium)).frame(height: 22).padding(.top, 10)
+                Text(note).font(.g(14)).foregroundStyle(C.grey).lineLimit(1).minimumScaleFactor(0.8).frame(height: 18)
             }
-            .padding(.top, 164).frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity).contentShape(Rectangle())
         }
         .buttonStyle(Press())
-        .accessibilityElement(children: .ignore).accessibilityLabel("\(name) \(v ?? "not available"), \(note)").accessibilityAddTraits(.isButton)
+        .accessibilityElement(children: .ignore).accessibilityLabel("\(name) \(v.map(String.init) ?? "not available"), \(note)").accessibilityAddTraits(.isButton)
     }
 
     // MARK: What it means
@@ -259,25 +259,6 @@ private struct DayContent: View {
             }
             if let b = bed, let w = store.wake {
                 Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(w - b - 10))) before \(store.wakePhrase), at \(Fmt.clock(minutes: w))", first: target == nil) { path.append(.alarm) }
-            }
-        }
-    }
-}
-
-/// Recovery, sleep, strain: three tanks of 96 dots.
-struct Tanks: View {
-    let recovery: Int?, sleep: Double?, strain: Double?, aim: Int?
-    private struct Key: Hashable { let a: Int?, b: Int?, c: Int?, d: Int? }
-    var body: some View {
-        Dots(Key(a: recovery, b: sleep.map { Int($0 * 96) }, c: strain.map { Int($0) }, d: aim)) { s in
-            let g: CGFloat = 20, bw = (s.width - 2 * g) / 3, sx = bw / 8, sy = s.height / 12
-            let v: [(Double, RGB)] = [(Double(recovery ?? 0) / 100, RGB.recovery(recovery ?? 0)), (min(1, sleep ?? 0), .blue), ((strain ?? 0) / 100, .amber)]
-            return (0..<288).map { i in
-                let b = i / 96, j = i % 96, on = j < Int((v[b].0 * 96).rounded())
-                let room = b == 2 && !on && j < Int((Double(aim ?? 0) * 0.96).rounded())
-                return Dot(x: CGFloat(b) * (bw + g) + (CGFloat(j % 8) + 0.5) * sx, y: s.height - (CGFloat(j / 8) + 0.5) * sy,
-                           r: on ? min(sx, sy) * 0.39 : room ? 2.3 : 1.3, c: on ? v[b].1 : room ? .aim : .dim,
-                           delay: Double(j / 8) * 0.026 + Double(b) * 0.06)
             }
         }
     }

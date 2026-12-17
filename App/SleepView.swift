@@ -91,7 +91,7 @@ struct SleepView: View {
     // MARK: The night
 
     @ViewBuilder private func night(_ d: Day, _ min: Double) -> some View {
-        let aim = d.book?.aim ?? SleepBook.prior(age: nil), short = aim - min
+        let aim = d.book?.aim ?? SleepBook.prior(age: nil), short = aim.rounded() - min.rounded()          // from the minutes on screen, so 7:04 h less 6:49 h is 15 min
         Headline(value: d.sleepScore.map { String(Int($0.rounded())) } ?? "–", name: "Sleep score",
                  line: store.rescoring ? "Working out your scores again." : d.night.map { "Asleep from \(Fmt.clock($0.start)) to \(Fmt.clock($0.end))" } ?? "Asleep for \(Fmt.span(min))",
                  info: d.sleepScore == nil ? nil : { sheet = .sleep(d) })
@@ -101,7 +101,7 @@ struct SleepView: View {
             Text("\(Fmt.span(u)) not recorded, not counted as sleep.").font(.g(15)).foregroundStyle(C.grey).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
         }
-        let awake = d.night.map { Swift.max(0, Double($0.end - $0.start) / 60 - min - $0.unrecordedMin) }
+        let awake = d.night.map { Swift.max(0, (Double($0.end - $0.start) / 60).rounded() - min.rounded() - $0.unrecordedMin.rounded()) }
         VStack(spacing: 16) {
             HStack(alignment: .top, spacing: 0) {
                 fact(Fmt.hours(min), "Asleep")
@@ -121,9 +121,9 @@ struct SleepView: View {
         if let m = d.metric, let l = m.lightMin, let r = m.remMin, let p = m.deepMin, l + r + p > 0 {
             Section2("What it was made of")
             let top = max(l + r + p, 1)
-            part("Light", l, 0, top, C.blue)
-            part("REM", r, l, top, Color(hex: 0xB9CEFF))
-            part("Deep", p, l + r, top, Color(hex: 0x3D6BE0))
+            part("Light", l, 0, top, .blue, 0)
+            part("REM", r, l, top, RGB(0xB9CEFF), 1)
+            part("Deep", p, l + r, top, .deep, 2)
         }
         if !d.naps.isEmpty {
             Section2("Also asleep")
@@ -153,10 +153,11 @@ struct SleepView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading).accessibilityElement(children: .combine)
     }
-    private func part(_ n: String, _ v: Double, _ from: Double, _ top: Double, _ c: Color) -> some View {
+    /// Each stage lit over its share of the night, one after the other, so the three rows add up to the whole.
+    private func part(_ n: String, _ v: Double, _ from: Double, _ top: Double, _ c: RGB, _ i: Int) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack { Text(n); Spacer(); Text(Fmt.hours(v)).monospacedDigit().contentTransition(.numericText()) }.font(.g(17, .medium))
-            GeometryReader { g in Rectangle().fill(c).frame(width: max(3, v / top * g.size.width)).offset(x: from / top * g.size.width) }.frame(height: 22)
+            DotBar(from: from / top, to: (from + v) / top, col: c, order: i)
         }
         .padding(.vertical, 9).accessibilityElement(children: .combine)
     }
@@ -265,9 +266,11 @@ struct DepthChart: View {
     var change: (() -> Void)?
     @State private var at: Int?
     private static let cols = 44
-    private var stages: [String] {
-        let w = Double(n.end - n.start) / Double(Self.cols)
-        return (0..<Self.cols).map { c in
+    private var stages: [String] { Self.slices(n) }
+    /// The stage that fills most of each slice of the night. The sleep widget shows the same.
+    static func slices(_ n: Night) -> [String] {
+        let w = Double(n.end - n.start) / Double(cols)
+        return (0..<cols).map { c in
             let a = Double(n.start) + Double(c) * w, b = a + w
             var t: [String: Double] = [:]
             for s in n.stages { let o = min(b, Double(s.end)) - max(a, Double(s.start)); if o > 0 { t[s.stage, default: 0] += o } }

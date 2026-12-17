@@ -34,12 +34,13 @@ struct Curve {
 }
 
 /// A line of light over a field of dots that fades into the dark.
-/// Within the usual range it's white and blue. Where it leaves that range, the line and the dots under it turn amber.
+/// Within the usual range it's in its tint, white towards now. Where it leaves that range it turns amber, or white-hot for a reading.
 struct Glow: View {
     let token: AnyHashable
     /// Both from 0 to 1. y grows upwards.
     let at: [CGPoint]
     var usual: ClosedRange<CGFloat>?
+    var tint = Tint.plain
     /// Points that get a dot of their own, on top of the newest.
     var marks: [Int: RGB] = [:]
     var big = true
@@ -64,7 +65,7 @@ struct Glow: View {
     private func shade(_ cool: RGB, _ h: CGFloat, _ pad: CGFloat) -> GraphicsContext.Shading {
         let n = 40
         return .linearGradient(Gradient(stops: (0...n).map { i in
-            let t = CGFloat(i) / CGFloat(n); return .init(color: Self.mix(cool, .amber, heat(t * h, h)), location: t)
+            let t = CGFloat(i) / CGFloat(n); return .init(color: Self.mix(cool, tint.hot, heat(t * h, h)), location: t)
         }), startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: 0, y: h))
     }
 
@@ -79,21 +80,22 @@ struct Glow: View {
                 let g: CGFloat = big ? 7 : 5, r: CGFloat = big ? 1.5 : 1, n = Int(s.width / g), step = s.width / CGFloat(max(1, n)), deep = s.height * (big ? 0.95 : 1.15)
                 for i in 0...n {
                     let x = CGFloat(i) * step; guard let top = l.y(min(x, l.p.last?.x ?? 0)), x <= (l.p.last?.x ?? 0) + 0.5 else { continue }
-                    let hot = heat(top, s.height), old = 0.45 + 0.55 * x / s.width
+                    let hot = heat(top, s.height) * (reading ? 0.25 : 1), old = 0.45 + 0.55 * x / s.width
                     var y = (top / g).rounded(.up) * g + (big ? 2 : 1)
                     while y <= s.height + (big ? 0 : 4) {
                         let d = max(0, 1 - (y - top) / deep)
-                        c.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Self.mix(.blue, .amber, hot).opacity(max(0.2, pow(d, 1.6) * (big ? 0.95 : 0.8)) * old)))
+                        c.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Self.mix(tint.base, tint.hot, hot).opacity(max(0.2, pow(d, 1.6) * (big ? 0.95 : 0.8)) * old)))
                         y += g
                     }
                 }
                 // Two soft layers of light, then the line itself. The past is a little darker.
                 c.drawLayer { k in
-                    k.drawLayer { b in b.opacity = 0.55; b.addFilter(.blur(radius: big ? 16 : 8)); b.stroke(line, with: shade(.deep, s.height, pad), style: .init(lineWidth: big ? 12 : 7, lineCap: .round, lineJoin: .round)) }
-                    k.drawLayer { b in b.opacity = 0.6; b.addFilter(.blur(radius: big ? 5 : 2.5)); b.stroke(line, with: shade(.blue, s.height, pad), style: .init(lineWidth: big ? 4.5 : 3, lineCap: .round, lineJoin: .round)) }
-                    // Blue in the past, and white towards now. Never grey.
-                    k.stroke(line, with: shade(.blue, s.height, pad), style: .init(lineWidth: big ? 2.5 : 2, lineCap: .round, lineJoin: .round))
+                    k.drawLayer { b in b.opacity = 0.55; b.addFilter(.blur(radius: big ? 16 : 8)); b.stroke(line, with: shade(tint.deep, s.height, pad), style: .init(lineWidth: big ? 12 : 7, lineCap: .round, lineJoin: .round)) }
+                    k.drawLayer { b in b.opacity = 0.6; b.addFilter(.blur(radius: big ? 5 : 2.5)); b.stroke(line, with: shade(tint.base, s.height, pad), style: .init(lineWidth: big ? 4.5 : 3, lineCap: .round, lineJoin: .round)) }
+                    // Its colour in the past, and lighter towards now. Never grey.
+                    k.stroke(line, with: shade(tint.base, s.height, pad), style: .init(lineWidth: big ? 2.5 : 2, lineCap: .round, lineJoin: .round))
                     k.drawLayer { b in
+                        b.opacity = reading ? 0.55 : 1
                         b.stroke(line, with: shade(.pure, s.height, pad), style: .init(lineWidth: big ? 2.5 : 2, lineCap: .round, lineJoin: .round))
                         b.blendMode = .destinationIn
                         b.fill(Path(CGRect(x: -pad, y: -pad, width: full.width, height: full.height)), with: .linearGradient(Gradient(colors: [.white.opacity(0), .white]), startPoint: CGPoint(x: s.width * 0.1, y: 0), endPoint: CGPoint(x: s.width * 0.9, y: 0)))
@@ -142,11 +144,13 @@ struct Glow: View {
         run += 1
         withAnimation(.easeInOut(duration: big ? 1 : 0.9)) { shown = 1 }
     }
+    /// A reading's newest point is white-hot outside the usual, a light version of its colour inside.
     private func light(_ hot: Bool, _ r: CGFloat) -> some View {
-        let c = hot ? C.amber : C.blue
-        return Circle().fill(hot ? C.amber : .white).frame(width: 2 * r, height: 2 * r)
-            .shadow(color: c.opacity(0.8), radius: r * 0.8).shadow(color: c.opacity(0.5), radius: r * 2.4)
+        let c = hot && !reading ? tint.hot.color : tint.color
+        return Circle().fill(hot ? tint.hot.color : reading ? tint.base.mix(.pure, 0.6).color : .white).frame(width: 2 * r, height: 2 * r)
+            .shadow(color: c.opacity(0.8), radius: r * 0.8).shadow(color: c.opacity(hot && reading ? 0.8 : 0.5), radius: r * 2.4)
     }
+    private var reading: Bool { tint.hot == .pure }
 }
 
 /// A quiet line of fine dots across a chart.
@@ -160,26 +164,19 @@ struct Dotted: View {
     }
 }
 
-/// An amount for each day, as a column of dots that gets brighter towards its top.
-struct Columns: View {
-    let token: AnyHashable
-    /// One for each place, from 0 to 1. Nothing where there was no reading.
-    let at: [CGFloat?]
-    var big = true
-    var pick: Int?
-
+/// A share of a whole as a row of dots, lit from `from` to `to` (both 0 to 1) over a quiet track of small ones.
+struct DotBar: View {
+    let from: Double, to: Double, col: RGB
+    var order = 0                       // rows below start a little later
     var body: some View {
-        Dots([token, AnyHashable(pick)] as [AnyHashable]) { s in
-            let n = CGFloat(max(1, at.count)), w = s.width / n, r = min(big ? 4.6 : 3, w * 0.34), gap = max(r * 2.45, big ? 0 : 6.4), rows = Int((s.height + gap - 2 * r) / gap)
-            return at.enumerated().flatMap { i, v -> [Dot] in
-                let x = (CGFloat(i) + 0.5) * w, high = v.map { max(1, Int(($0 * CGFloat(rows)).rounded())) } ?? 0, me = pick.map { $0 == i } ?? (i == at.count - 1), dark = pick != nil && !me
-                return (0..<rows).map { j in
-                    let on = j < high, t = CGFloat(j + 1) / CGFloat(max(1, high)), a = on ? (0.22 + 0.78 * t * t) * (dark ? 0.4 : 1) : 0.09
-                    let base: RGB = !on ? .slate : me ? .pure : .blue
-                    var c = base; c.r *= a; c.g *= a; c.b *= a
-                    return Dot(x: x, y: s.height - r - CGFloat(j) * gap, r: on ? r : r * 0.45, c: c, delay: Double(i) * 0.012 + Double(j) * 0.018)
-                }
+        Dots("\(from) \(to) \(col.r) \(col.g) \(col.b)") { s in
+            let n = max(8, Int(s.width / 8.4)), step = s.width / CGFloat(n), first = min(n - 1, Int(from * Double(n)))
+            return (0..<n).map { i in
+                // Something to see even when the share is smaller than one dot.
+                let m = (Double(i) + 0.5) / Double(n), on = (m >= from && m <= to) || (i == first && to > from)
+                return Dot(x: (CGFloat(i) + 0.5) * step, y: s.height / 2, r: on ? min(3.4, step * 0.4) : 1.3, c: on ? col : .dim, delay: Double(order) * 0.06 + Double(i) * 0.008)
             }
         }
+        .frame(height: 12)
     }
 }
