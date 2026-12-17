@@ -84,7 +84,9 @@ private struct FormulaView: View {
     @ViewBuilder private func range(_ s: Signal) -> some View {
         title("How your normal is worked out")
         if let n = store.normal(s), let c = n.change {
-            note(s == .temp ? "Skin temperature is shown as the difference from your own average, so 0 is a normal night for you." : "An average of your nights. A night two weeks ago counts half as much as last night, and freak readings are capped.")
+            note(s == .temp ? "Skin temperature is shown as the difference from your own average, so 0 is a normal night for you."
+                 : s == .hrv ? "An average of the three weeks of nights before today, taken in proportion. A night a week ago counts half as much as last night, and freak readings are capped."
+                 : "An average of your nights. A night two weeks ago counts half as much as last night, and freak readings are capped.")
             result([(s == .temp ? "Your average" : "Your normal", "\(s == .temp ? "0" : s.text(n.middle)) \(s.unit)"),
                     ("Usual change from night to night", "± " + String(format: s == .hrv || s == .rhr ? "%.0f" : "%.1f", c)),
                     ("Range: normal ± 2 × that change", "\(s.text(n.low)) to \(s.text(n.high))")])
@@ -105,10 +107,7 @@ private struct FormulaView: View {
         note("Last night’s readings are compared with your own normal. The bigger the difference, the more it counts.")
         table("Reading", "Weight", "Adds", d.terms.map { (.white, $0.name, $0.detail, "\(Int(($0.weight * 100).rounded()))%", Fmt.signed($0.adds, 2)) })
         result([("All added up", Fmt.signed(z, 2)), ("100 ÷ (1 + e^(−1.6 × (sum + 0.2)))", "\(s)")])
-        if let r = d.recovery, r != s {
-            note("The saved score is \(r). Your normal has shifted a little since that morning.").padding(.bottom, 10)
-        }
-        note("A night exactly at your normal gives 58. From 67 you’re recovered, below 34 you’re run down. Your normal gives recent nights more weight, and it needs four nights to start.")
+        note("A night exactly at your normal gives 58. From 67 you’re recovered, below 34 you’re run down. Your normal comes from the three weeks before that morning only, gives recent nights more weight, and needs four nights to start. Breathing and skin temperature count when they’re off in either direction.")
     }
 
     @ViewBuilder private func sleep(_ d: Day) -> some View {
@@ -116,16 +115,16 @@ private struct FormulaView: View {
             let deep = m.deepMin ?? 0, good = (deep + (m.remMin ?? 0)) / t
             let p = [min(1, t / DayStore.need), min(1, e),
                      min(1, good / R.restorativeTarget) * (R.deepFloorFactor + (1 - R.deepFloorFactor) * min(1, deep / t / R.deepShareTarget)),
-                     R.neutralConsistency]
+                     d.regularity ?? R.neutralConsistency]
             let w = [R.wDuration, R.wEfficiency, R.wRestorative, R.wConsistency]
             let n = [("Time asleep", "\(Fmt.hours(t)) of 8 h"), ("Efficiency", "Asleep for \(pct(e)) of your time in bed"),
                      ("Deep and REM", "\(pct(good)) of the night, goal is 50%. Deep alone is \(pct(deep / t)), goal is 13%"),
-                     ("Regular hours", "Not measured yet, so it counts half")]
+                     ("Regular hours", d.regularity.map { "\(Int(($0 * 100).rounded())) of 100: how often you were asleep or awake at the same clock time a day later, over the last week" } ?? "Needs four nights close together, so it counts half")]
             title("How the sleep score is calculated")
             note("Four parts, with sleeping long enough counting most.")
             table("Part", "Weight", "Adds", n.indices.map { (.white, n[$0].0, n[$0].1, pct(w[$0]), String(format: "%.1f", p[$0] * w[$0] * 100)) })
             result([("Sleep score", "\(Int(score.rounded()))")])
-            note("The score rates the night on its own, always against 8 hours. Naps don’t change it. Little deep sleep lowers the deep and REM part.")
+            note("The score rates the night against 8 hours, and the hours against the week before. Naps don’t change it. Little deep sleep lowers the deep and REM part. Recovery uses the night without the regular hours part.")
         }
     }
 

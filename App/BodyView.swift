@@ -82,7 +82,11 @@ extension DayStore {
             return Normal(middle: m, low: m - 2 * c, high: m + 2 * c, change: c)
         }
         switch s {
-        case .hrv: return of(baselines?.hrv)
+        case .hrv:
+            // Compared in logs, as recovery does: the range is a share either side of the middle.
+            guard let b = baselines?.hrvLn, b.usable else { return nil }
+            let c = Baselines.sigma(b), m = exp(b.baseline)
+            return Normal(middle: m, low: exp(b.baseline - 2 * c), high: exp(b.baseline + 2 * c), change: m * c)
         case .rhr: return of(baselines?.restingHR)
         case .resp: return of(baselines?.resp)
         case .temp:

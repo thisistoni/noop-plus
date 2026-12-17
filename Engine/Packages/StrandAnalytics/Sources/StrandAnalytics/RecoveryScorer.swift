@@ -13,7 +13,7 @@ import WhoopProtocol
 //   higher HRV vs baseline       → higher recovery  (W_HRV       = 0.55, dominant)
 //   lower resting HR vs baseline → higher recovery  (W_RHR       = 0.20)
 //   higher rest quality (sleep)  → higher recovery  (W_SLEEP     = 0.15)
-//   lower resp vs baseline       → higher recovery  (W_RESP      = 0.05)
+//   resp away from baseline      → lower recovery   (W_RESP      = 0.05, either way, Noop+)
 //   skin-temp deviation from 0   → lower recovery   (W_SKIN_TEMP = 0.05)
 //
 // The Charge/Effort/Rest redesign folds skin temperature in (illness/overreach
@@ -80,6 +80,15 @@ public enum RecoveryScorer {
     public static let wActivityBalance: Double = 0.05
 
     /// Logistic spread: ±2 z-units ≈ full Red–Green band (15%–95%).
+    ///
+    /// Noop+, checked and kept: one sigma of HRV moves the score about 20 points around the middle. With a
+    /// sigma that matches the real night-to-night scatter, the weighted sum spreads about ±0.65, which puts
+    /// roughly a fifth of mornings under 34 and a third over 67, so all three bands stay in use and a red
+    /// morning stays the exception. HRV-guided training reads half a sigma as the smallest change worth
+    /// acting on (Plews et al. 2013), which this curve shows as about 10 points. What made it look harsh was a sigma estimated too small in the first weeks (the HRV floor
+    /// was about 6 %, real nights scatter about 9 %) and a normal that rescored past days; both are fixed
+    /// where they arise (`Baselines.chargeHRVLnCfg`, `ChargeBaselines.before`), so 34, 67 and the texts keep
+    /// their meaning. A calmer curve would also hide a real two-sigma night, which is rare and worth seeing.
     public static let logisticK: Double = 1.6
     /// Logistic offset so Z=0 → 58%.
     public static let logisticZ0: Double = -0.20
@@ -279,6 +288,27 @@ public enum RecoveryScorer {
         return (value - mean) / sigma
     }
 
+    /// Noop+: the breathing-rate term, −|z|. It was "lower is better", which read a night breathing slower
+    /// than usual as extra recovery. Sleeping breathing rate is one of the steadiest personal signals and
+    /// rises with illness and fever (Natarajan et al. 2020), but nothing shows that breathing slower than
+    /// one's own normal means better recovery, and an odd low reading is as likely a poor estimate. So only
+    /// how far it is from normal counts, like skin temperature.
+    public static func respTermZ(_ value: Double, mean: Double, spread: Double) -> Double {
+        -abs(zScore(value, mean: mean, spread: spread))
+    }
+
+    /// Noop+: rise of the night skin temperature expected in the second half of the cycle, °C. Wrist and
+    /// finger readings rise about 0.3 °C after ovulation (Shilaih et al. 2018; Maijala et al. 2019).
+    public static let lutealRiseC: Double = 0.3
+
+    /// Noop+: the skin deviation the score counts. In the second half of the cycle the expected warmth is
+    /// not a sign of strain, so up to `lutealRiseC` of a warm deviation is left out; warmth beyond it and
+    /// any cold deviation still count.
+    public static func skinTempDevForScore(_ dev: Double, secondHalf: Bool) -> Double {
+        guard secondHalf, dev > 0 else { return dev }
+        return max(0, dev - lutealRiseC)
+    }
+
     /// Z-score + logistic recovery score in [0, 100]. APPROXIMATE.
     ///
     /// Returns nil when the HRV baseline (dominant driver) is not yet usable, or
@@ -348,9 +378,9 @@ public enum RecoveryScorer {
         if let b = rhrBaseline {
             terms.append((zScore(b.mean, mean: rhr, spread: b.spread), wRHR))
         }
-        // Resp term: lower is better, optional.
+        // Resp term: unusual in either direction, optional. See `respTermZ`.
         if let r = resp, let b = respBaseline {
-            terms.append((zScore(b.mean, mean: r, spread: b.spread), wResp))
+            terms.append((respTermZ(r, mean: b.mean, spread: b.spread), wResp))
         }
         // Sleep-performance / Rest-quality term: no baseline needed; centered at SLEEP_PERF_CENTER.
         if let sp = sleepPerf {

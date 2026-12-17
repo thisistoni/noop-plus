@@ -79,11 +79,10 @@ final class RecoveryScorerTests: XCTestCase {
         XCTAssertEqual(withResp, withoutResp, accuracy: 1e-6)
     }
 
-    func testRespAboveBaselineLowersAndBelowRaisesRecovery() {
-        // Pins the resp-into-recovery wiring direction (mirrors the Android BaselineSeedingTest
-        // addition): with HRV/RHR pinned at baseline, a nightly respiratory rate above the resp
-        // baseline must LOWER recovery and one below it must RAISE it. A nil resp renormalizes
-        // to the no-resp score (testRespTermDropAndRenormalize already pins that).
+    func testRespAwayFromBaselineLowersRecoveryEitherWay() {
+        // Noop+: breathing rate counts as unusual in both directions (it was "lower is better"). With
+        // HRV/RHR pinned at baseline, a nightly respiratory rate above OR below the resp baseline must
+        // lower recovery, by the same amount for the same distance, and one at baseline must not.
         func score(_ resp: Double?) -> Double {
             RecoveryScorer.recovery(
                 hrv: 50, rhr: 55, resp: resp,
@@ -92,11 +91,10 @@ final class RecoveryScorerTests: XCTestCase {
                 respBaseline: baseline(mean: 14.5, sigma: 1),
                 sleepPerf: 0.9)!
         }
-        let neutral = score(nil)
-        let elevated = score(17.5)
-        let lowered = score(12.0)
-        XCTAssertLessThan(elevated, neutral, "resp above baseline must lower recovery")
-        XCTAssertGreaterThan(lowered, neutral, "resp below baseline must raise recovery")
+        let atNormal = score(14.5)
+        XCTAssertLessThan(score(17.5), atNormal, "resp above baseline must lower recovery")
+        XCTAssertLessThan(score(11.5), atNormal, "resp below baseline must lower recovery too")
+        XCTAssertEqual(score(17.5), score(11.5), accuracy: 1e-9)
     }
 
     func testSkinTempNilLeavesScoreIdenticalToBefore() {

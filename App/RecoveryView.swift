@@ -33,9 +33,6 @@ struct RecoveryView: View {
             out.append(.init(name: t.name, value: n == c ? "0" : Fmt.signed(Double(n - c)), from: min(c, n), to: max(c, n), color: n < c ? C.runDown : C.recovered))
             c = n
         }
-        if c != r {
-            out.append(.init(name: "Normal has shifted since", value: Fmt.signed(Double(r - c)), from: min(c, r), to: max(c, r), color: C.steady))
-        }
         out.append(.init(name: d.name, value: "\(r)", from: 0, to: r, color: .white))
         return out
     }

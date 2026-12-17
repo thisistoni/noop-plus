@@ -83,6 +83,8 @@ final class RecoveryOptionalBaselineUsableTests: XCTestCase {
         }
         XCTAssertEqual(cases, 625)
         // Compiled original Swift output with only eligible states supplied, copied verbatim to Kotlin.
+        // Noop+: the usable-resp rows changed when breathing became unusual in both directions (resp 14
+        // under a 16 normal now lowers the score); the Kotlin twin has not followed.
         XCTAssertEqual(oracleLines.joined(separator: "\n"), """
         nil/nil|4051b9be0a68921e
         nil/calibrating|4051b9be0a68921e
@@ -94,16 +96,16 @@ final class RecoveryOptionalBaselineUsableTests: XCTestCase {
         calibrating/provisional|405119a83eb9de93
         calibrating/trusted|405119a83eb9de93
         calibrating/stale|4051b9be0a68921e
-        provisional/nil|4051e5d635c94772
-        provisional/calibrating|4051e5d635c94772
-        provisional/provisional|40514d26488c9eb1
-        provisional/trusted|40514d26488c9eb1
-        provisional/stale|4051e5d635c94772
-        trusted/nil|4051e5d635c94772
-        trusted/calibrating|4051e5d635c94772
-        trusted/provisional|40514d26488c9eb1
-        trusted/trusted|40514d26488c9eb1
-        trusted/stale|4051e5d635c94772
+        provisional/nil|4051437a1103a9a2
+        provisional/calibrating|4051437a1103a9a2
+        provisional/provisional|4050ab646ae5dc9a
+        provisional/trusted|4050ab646ae5dc9a
+        provisional/stale|4051437a1103a9a2
+        trusted/nil|4051437a1103a9a2
+        trusted/calibrating|4051437a1103a9a2
+        trusted/provisional|4050ab646ae5dc9a
+        trusted/trusted|4050ab646ae5dc9a
+        trusted/stale|4051437a1103a9a2
         stale/nil|4051b9be0a68921e
         stale/calibrating|4051b9be0a68921e
         stale/provisional|405119a83eb9de93
