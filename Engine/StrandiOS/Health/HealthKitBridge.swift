@@ -1556,24 +1556,24 @@ final class HealthKitBridge: ObservableObject {
         ])
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             let q = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
-                var asleep: [String: Double] = [:], deep: [String: Double] = [:]
-                var rem: [String: Double] = [:], core: [String: Double] = [:]
+                // Noop+: whole nights keyed by wake day, from the one source that recorded the most sleep in
+                // each (`AppleSleepNights`), so a watch night can be set beside the strap's.
+                var parts: [AppleSleepNights.Sample] = []
                 for case let s as HKCategorySample in samples ?? [] {
-                    let mins = s.endDate.timeIntervalSince(s.startDate) / 60
-                    let day = HealthKitBridge.dayString(s.endDate)
+                    let stage: AppleSleepNights.Stage
                     switch s.value {
-                    case HKCategoryValueSleepAnalysis.asleepDeep.rawValue:
-                        deep[day, default: 0] += mins; asleep[day, default: 0] += mins
-                    case HKCategoryValueSleepAnalysis.asleepREM.rawValue:
-                        rem[day, default: 0] += mins; asleep[day, default: 0] += mins
-                    case HKCategoryValueSleepAnalysis.asleepCore.rawValue, HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue:
-                        core[day, default: 0] += mins; asleep[day, default: 0] += mins
-                    default:
-                        break
+                    case HKCategoryValueSleepAnalysis.asleepDeep.rawValue: stage = .deep
+                    case HKCategoryValueSleepAnalysis.asleepREM.rawValue: stage = .rem
+                    case HKCategoryValueSleepAnalysis.asleepCore.rawValue, HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue: stage = .core
+                    default: continue
                     }
+                    parts.append(AppleSleepNights.Sample(start: Int(s.startDate.timeIntervalSince1970),
+                                                         end: Int(s.endDate.timeIntervalSince1970), stage: stage,
+                                                         source: s.sourceRevision.source.bundleIdentifier))
                 }
-                for day in Set(asleep.keys) {
-                    sink(day, asleep[day], deep[day], rem[day], core[day])
+                let nights = AppleSleepNights.nights(parts) { HealthKitBridge.dayString(Date(timeIntervalSince1970: TimeInterval($0))) }
+                for (day, n) in nights {
+                    sink(day, n.asleepMin, n.deepMin > 0 ? n.deepMin : nil, n.remMin > 0 ? n.remMin : nil, n.coreMin > 0 ? n.coreMin : nil)
                 }
                 cont.resume()
             }
