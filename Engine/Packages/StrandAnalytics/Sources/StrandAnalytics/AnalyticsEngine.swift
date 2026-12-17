@@ -553,9 +553,12 @@ public enum AnalyticsEngine {
         // night-window stream the caller passed for the rest of this analysis; the pass self-gates on its
         // observed density, so an empty/sparse `steps` (e.g. a WHOOP 4.0, which never emits StepSample at
         // all) is a no-op regardless of `useMotionAwareWake`.
-        let refinedSessions = useMotionAwareWake
+        let refinedSessions = (useMotionAwareWake
             ? detectedSessions.map { WakeMotionRefinement.refine($0, grav: gravity, steps: steps) }
-            : detectedSessions
+            : detectedSessions)
+            // Noop+: stretches with no data at all are cut out of the stages instead of taking the stage
+            // before them (`SleepStager.dataHoles`). The session keeps its bounds, so it stays one night.
+            .map { SleepStager.removingHoles($0, hr: hr, rr: rr, grav: gravity) }
         // #804 Fix A: fold in the caller's device-provided hypnogram (see `providedSleep`). Empty = the
         // byte-identical motion-only path. Otherwise enrich each provided session's nightly restingHR/avgHRV
         // from THIS day's hr/rr over its window (the stored ring row carries neither), using the SAME helpers
@@ -638,11 +641,15 @@ public enum AnalyticsEngine {
         var coveredS = 0.0, spanS = 0.0
         for s in mainGroup {
             let m = SleepStager.hypnogramMetrics(s)
-            let inBed = Double(s.end - s.start)
+            let span = Double(s.end - s.start)
+            var covered = 0.0
+            for seg in s.stages where seg.end > seg.start { covered += Double(seg.end - seg.start) }
+            // Noop+: a fragment with a data hole is in bed for its recorded time only, like its efficiency.
+            let inBed = covered > 0 && span - covered >= Double(SleepStager.holeMinS) ? covered : span
             inBedS += inBed                       // each fragment's own in-bed span (the gap is added below)
             effWeighted += s.efficiency * inBed   // in-bed-weighted efficiency across the group
-            spanS += inBed
-            for seg in s.stages where seg.end > seg.start { coveredS += Double(seg.end - seg.start) }
+            spanS += span
+            coveredS += covered
             deepS += m.deepMin * 60.0
             remS += m.remMin * 60.0
             lightS += m.lightMin * 60.0
@@ -657,7 +664,16 @@ public enum AnalyticsEngine {
         // unchanged), so efficiency and the Rest composite both reflect it. ONE shared definition with the
         // edit/recompute seam (`SleepStageTotals.interFragmentAwakeSeconds`), so the two paths agree and the
         // denominator is never double-counted. A bridged gap also counts as one disturbance.
-        let gapAwakeS = SleepStageTotals.interFragmentAwakeSeconds(mainGroup.map { (start: $0.start, end: $0.end) })
+        var gapAwakeS = SleepStageTotals.interFragmentAwakeSeconds(mainGroup.map { (start: $0.start, end: $0.end) })
+        // Noop+: unless nothing was recorded there. A data hole between two fragments is not awake time.
+        if gapAwakeS > 0, let a = mainGroup.map(\.start).min(), let b = mainGroup.map(\.end).max() {
+            let inFragments = { (t0: Int, t1: Int) in
+                mainGroup.reduce(0) { $0 + max(0, min(t1, $1.end) - max(t0, $1.start)) }
+            }
+            let holeInGaps = SleepStager.dataHoles(start: a, end: b, hr: hr, rr: rr, grav: gravity)
+                .reduce(0) { $0 + ($1.end - $1.start) - inFragments($1.start, $1.end) }
+            gapAwakeS = max(0, gapAwakeS - Double(holeInGaps))
+        }
         if gapAwakeS > 0 {
             inBedS += gapAwakeS              // the gap is fully awake: extends in-bed, adds 0 to effWeighted
             disturbances += 1

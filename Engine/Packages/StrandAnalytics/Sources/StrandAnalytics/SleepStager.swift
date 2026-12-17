@@ -1638,11 +1638,83 @@ public enum SleepStager {
 
     /// asleep / in-bed in [0, 1]; asleep = in-bed − wake.
     static func efficiency(start: Int, end: Int, stages: [StageSegment]) -> Double {
-        let inBed = Double(end - start)
+        var inBed = Double(end - start)
         if inBed <= 0 { return 0 }
+        // Noop+: over the time that was recorded. Stages tile the night except across a data hole
+        // (`removingHoles`, at least `holeMinS` long), which is neither asleep nor awake, so it leaves
+        // both sides of the ratio. A few seconds of rounding at an edge is not a hole.
+        let recorded = stages.reduce(0.0) { $0 + Double(max(0, min($1.end, end) - max($1.start, start))) }
+        if recorded > 0, inBed - recorded >= Double(holeMinS) { inBed = recorded }
         let wake = stages.filter { SleepStageVocabulary.isWake($0.stage) }.reduce(0.0) { $0 + Double($1.end - $1.start) }
         let asleep = max(0.0, inBed - wake)
         return min(1.0, asleep / inBed)
+    }
+
+    // MARK: - Data holes (Noop+)
+
+    /// No sample of any kind (heart rate, beat-to-beat or motion) for at least this long inside a night is
+    /// a hole in the recording. It used to be staged as whatever stage came before it: on the owner's
+    /// nights a 2-hour cut became 2 hours of unbroken deep sleep. Five minutes because the strap sends
+    /// heart rate and motion about once a second, so five empty minutes are ~300 missing samples in a row:
+    /// lost data, not a quiet moment. Shorter dropouts (a Bluetooth hiccup, a few lost records) last
+    /// seconds and the 30 s epochs bridge them harmlessly. It is also the length of one HRV and breathing
+    /// window, so nothing shorter could move a nightly figure.
+    public static let holeMinS = 300
+
+    /// Holes are only looked for where the heart rate is dense: the median gap between two heart rate
+    /// samples of the night at most this many seconds. A WHOOP 4.0 night synced from its memory carries
+    /// sparse heart rate whose ordinary gaps are how it records, not lost data, so it stays as it was.
+    static let holeDenseSpacingS = 2
+
+    /// The stretches inside `[start, end]` with no sample at all for at least `holeMinS`, ascending.
+    /// Empty when the night's heart rate is too sparse to tell a hole from how the strap records.
+    public static func dataHoles(start: Int, end: Int, hr: [HRSample], rr: [RRInterval],
+                                 grav: [GravitySample]) -> [(start: Int, end: Int)] {
+        guard end - start >= holeMinS else { return [] }
+        var ts = hr.lazy.map(\.ts).filter { $0 >= start && $0 <= end }
+            + rr.lazy.map(\.ts).filter { $0 >= start && $0 <= end }
+            + grav.lazy.map(\.ts).filter { $0 >= start && $0 <= end }
+        ts.sort()
+        var holes: [(start: Int, end: Int)] = []
+        var prev = start
+        for t in ts + [end] {
+            if t - prev >= holeMinS { holes.append((start: prev, end: t)) }
+            prev = max(prev, t)
+        }
+        guard !holes.isEmpty else { return [] }
+        let hrTs = hr.map(\.ts).filter { $0 >= start && $0 <= end }.sorted()
+        guard hrTs.count > 2 else { return [] }
+        let steps = zip(hrTs.dropFirst(), hrTs).map { $0 - $1 }.sorted()
+        return steps[steps.count / 2] <= holeDenseSpacingS ? holes : []
+    }
+
+    /// `stages` with the holes cut out. A segment across a hole is split around it, so the night stays one
+    /// night but the hole counts as nothing: not asleep, not awake, not a stage.
+    public static func removingHoles(_ stages: [StageSegment], holes: [(start: Int, end: Int)]) -> [StageSegment] {
+        guard !holes.isEmpty else { return stages }
+        var out: [StageSegment] = []
+        for seg in stages {
+            var from = seg.start
+            for h in holes where h.end > from && h.start < seg.end {
+                if h.start > from { out.append(StageSegment(start: from, end: h.start, stage: seg.stage)) }
+                from = max(from, h.end)
+            }
+            if seg.end > from { out.append(StageSegment(start: from, end: seg.end, stage: seg.stage)) }
+        }
+        return out
+    }
+
+    /// The session with its data holes cut out of the stages and its efficiency over the recorded time.
+    /// Unchanged when there is no hole.
+    public static func removingHoles(_ session: SleepSession, hr: [HRSample], rr: [RRInterval],
+                                     grav: [GravitySample]) -> SleepSession {
+        let holes = dataHoles(start: session.start, end: session.end, hr: hr, rr: rr, grav: grav)
+        guard !holes.isEmpty else { return session }
+        let stages = removingHoles(session.stages, holes: holes)
+        return SleepSession(start: session.start, end: session.end,
+                            efficiency: efficiency(start: session.start, end: session.end, stages: stages),
+                            stages: stages, restingHR: session.restingHR, avgHRV: session.avgHRV,
+                            hrOnly: session.hrOnly)
     }
 
     // MARK: - Stage 1–3: staging over a 30 s epoch grid

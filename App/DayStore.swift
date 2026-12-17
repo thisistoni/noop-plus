@@ -17,6 +17,13 @@ struct Night {
     let stages: [StageSegment]
     let sessions: [CachedSleepSession]       // the pieces it was recorded in
     var asleepMin: Double { Double(stages.filter { $0.stage != "wake" }.reduce(0) { $0 + $1.end - $1.start }) / 60 }
+    /// Minutes inside the night the strap recorded nothing at all. They count as neither asleep nor awake.
+    var unrecordedMin: Double {
+        sessions.reduce(0) { sum, s in
+            let covered = HypnogramCoverage.coveredSeconds(stagesJSON: s.stagesJSON)
+            return covered > 0 ? sum + max(0, Double(s.endTs - s.effectiveStartTs) - covered) : sum
+        } / 60
+    }
 
     init(_ s: [CachedSleepSession]) {
         sessions = s
