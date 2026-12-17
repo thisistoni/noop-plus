@@ -359,7 +359,7 @@ struct DepthChart: View {
         } }
         HStack {
             Text(Fmt.clock(n.start)); Spacer()
-            if let change { Button { Haptic.tick(); change() } label: { Text("Change times").font(.g(13, .semi)).foregroundStyle(C.sub).padding(.horizontal, 14).frame(height: 44) }.buttonStyle(Press()).padding(.vertical, -14) }
+            if let change { Button { Haptic.tick(); change() } label: { Text("Not right?").font(.g(13, .semi)).foregroundStyle(C.sub).padding(.horizontal, 14).frame(height: 44) }.buttonStyle(Press()).padding(.vertical, -14) }
             Spacer(); Text(Fmt.clock(n.end))
         }
         .font(.g(13)).foregroundStyle(C.grey).padding(.top, 12)

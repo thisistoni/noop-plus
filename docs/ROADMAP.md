@@ -13,8 +13,13 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - The log: heart rate in the hour after is compared with the 20 minutes before, so something always done at the same time of day, like coffee on getting up, can take credit for what the body does then anyway. Compare with the same hour on days without it
 - Opening Ask: in a test, the glass tab bar melts into the text field. It needs our own bar, which loses what iOS does for free (sliding along it, VoiceOver, other screen sizes), and the first opening after a start stumbles. To decide: finish it or drop it
 - A hint when the strap has sent nothing for hours, before a night is lost
+- Sitting still in the dark looks like sleep to the strap. On a day without a night, a short sleep in the afternoon or evening becomes the day's night: an evening at the cinema gave a recovery of 0. It should count as a nap, with no sleep score and no recovery from it
 
 ## Built, but not yet proven on a real strap and iPhone
+
+New on 18 Dec:
+
+- [ ] "I wasn't asleep" for a night the strap found wrongly: the night goes, and its sleep score and recovery with it
 
 New on 17 Dec:
 

@@ -482,6 +482,10 @@ public enum AnalyticsEngine {
                                   // caller/test byte-identical; IntelligenceEngine threads
                                   // `PuffinExperiment.motionAwareWakeEnabled`.
                                   useMotionAwareWake: Bool = false,
+                                  // Noop+: stretches the person said they weren't asleep in ("I wasn't asleep").
+                                  // Sleep found there counts for nothing that day: no night, no totals, no
+                                  // heart rate variability and no recovery from it. Empty changes nothing.
+                                  notAsleep: [(start: Int, end: Int)] = [],
                                   // Caller-supplied, already-staged sleep sessions to fold in ALONGSIDE the
                                   // motion detector's — the day owner's OWN device-provided hypnogram (an
                                   // Oura ring's SleepNet night, #773), reconstructed from its persisted
@@ -592,7 +596,7 @@ public enum AnalyticsEngine {
         }
         // Sessions attributed to `day` = those whose end falls on `day` (LOCAL day, #277). `day` is
         // the caller's local-day key; attribute by the same offset so the bucket and the key agree.
-        let matched = allSessions.filter { tsInDay($0.end) }
+        let matched = allSessions.filter { tsInDay($0.end) && !NotAsleep.covers(start: $0.start, end: $0.end, notAsleep) }
 
         // ── The day's MAIN night (#525) ───────────────────────────────────────
         // A day can hold an overnight AND a daytime nap (both end on `day`, so both are in `matched`).

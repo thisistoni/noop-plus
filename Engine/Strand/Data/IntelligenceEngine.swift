@@ -103,7 +103,7 @@ final class IntelligenceEngine: ObservableObject {
         "hrvBaseline", "rhrBaseline", "age", "sex", "stepTicksPerStep", "maxHROverride",
         "tzOffset", "sleepNeedHours", "sleepConsistency", "habitualMidsleep",
         "experimentalSleepV2", "motionAwareWake", "deepHrvWindow", "spo2CandidateDisplay",
-        "effortMethod", "dayCycleMode",
+        "effortMethod", "dayCycleMode", "notAsleep",
     ]
 
     /// Which config field(s) moved between two signatures, for the `configDropped` tally.
@@ -1072,6 +1072,8 @@ final class IntelligenceEngine: ObservableObject {
         // day); read them ONCE here too so the config signature can fold them without reaching into the
         // detached loop.
         let useSleepStagerV2Global = PuffinExperiment.experimentalSleepV2Enabled
+        // Noop+: read once, before the days are scored off the main actor.
+        let notAsleep = DismissedSleepSpans.windows(from: UserDefaults.standard.stringArray(forKey: Repository.dismissedSleepDefaultsKey) ?? [])
         let useMotionAwareWakeGlobal = PuffinExperiment.motionAwareWakeEnabled
         // Cache eligibility for the whole pass: never reuse while a Test-Centre trace is active (a cached
         // scan carries no fresh gate trace). Owner-level eligibility (registered WHOOP) is checked per day.
@@ -1109,6 +1111,7 @@ final class IntelligenceEngine: ObservableObject {
         // the construction stays a plain value list. Add or reorder here and add or reorder there:
         // `changedConfigField` refuses to name anything when the counts disagree, but it cannot see a
         // REORDER, which would quietly label the wrong field.
+        let notAsleepSig: String = notAsleep.map { w in "\(w.start)-\(w.end)" }.joined(separator: ",")
         let dayCacheConfigSig = [
             String(describing: baselines1.hrv),
             String(describing: baselines1.restingHR),
@@ -1125,6 +1128,8 @@ final class IntelligenceEngine: ObservableObject {
             // window of days scored by a recipe the user just turned off, with nothing to explain it.
             "\(effortMethodGlobal)",
             dayCycleMode.rawValue,
+            // Noop+: sleep that was removed, or allowed again, changes what a day's night is.
+            notAsleepSig,
         ].joined(separator: "|")
         // Drop the whole cache on a config change, then snapshot it into a Sendable `let` for the detached
         // loop (the engine is @MainActor; the loop can't touch `self`). The loop returns the updated cache
@@ -1561,6 +1566,8 @@ final class IntelligenceEngine: ObservableObject {
                                                      // #364 follow-up: same threading for the motion-aware wake
                                                      // refinement post-pass.
                                                      useMotionAwareWake: useMotionAwareWake,
+                                                     // Noop+: sleep the person removed counts for nothing.
+                                                     notAsleep: notAsleep,
                                                      // #804 Fix A: the owner's own device-provided hypnogram
                                                      // (empty for WHOOP / non-ring days → default path).
                                                      providedSleep: providedSleep,
@@ -2258,9 +2265,10 @@ final class IntelligenceEngine: ObservableObject {
             let editsByStart = Dictionary(dayEditedRows.map { ($0.startTs, $0) }, uniquingKeysWith: { a, _ in a })
             // Noop+: a piece of the night that was cut off by hand, or found again a few seconds next to its
             // corrected twin, must not count beside the corrected one.
-            let corrected = dayEditedRows.map { (start: $0.effectiveStartTs, end: $0.endTs) } + repo.dismissedSleepWindows()
+            let corrected = dayEditedRows.map { (start: $0.effectiveStartTs, end: $0.endTs) }, removed = repo.dismissedSleepWindows()
             let detectedLeft = night.cachedSleep.filter { s in
-                editsByStart[s.startTs] != nil || !corrected.contains { s.effectiveStartTs < $0.end && $0.start < s.endTs }
+                editsByStart[s.startTs] != nil || !(corrected.contains { s.effectiveStartTs < $0.end && $0.start < s.endTs }
+                                                    || NotAsleep.covers(start: s.effectiveStartTs, end: s.endTs, removed))
             }
             var daily = sleepEditedDaily(night.daily, detected: detectedLeft, editsByStart: editsByStart,
                                          habitualMidsleepSec: habitualMidsleepSec)
@@ -2920,9 +2928,11 @@ final class IntelligenceEngine: ObservableObject {
         // from regenerating, mirroring the dismissed-WORKOUT guard above. Overlap (not exact startTs)
         // because a re-detected onset drifts as more raw data arrives. (Android twin: dismissedWindows.)
         let dismissedWindows = repo.dismissedSleepWindows()
-        let skipWindows = editedWindows + dismissedWindows
+        // Noop+: removed sleep is known by lying mostly in a removed stretch (`NotAsleep`), as in `analyzeDay`,
+        // so what's scored and what's stored stay the same. A corrected twin is still any overlap.
         let cachedSleepKept = cachedSleep.filter { s in
-            !skipWindows.contains { s.startTs < $0.end && $0.start < s.endTs }   // time-overlap test
+            !editedWindows.contains { s.startTs < $0.end && $0.start < s.endTs }   // time-overlap test
+                && !NotAsleep.covers(start: s.startTs, end: s.endTs, dismissedWindows)
         }
         do {
             if !cachedSleepKept.isEmpty {

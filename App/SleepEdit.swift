@@ -19,6 +19,8 @@ extension Night {
     private static let key = "sleep.added"
     /// Starts of sleep that was added by hand, so it's still known once its times were changed.
     static var own: [Int] { get { UserDefaults.standard.array(forKey: key) as? [Int] ?? [] } set { UserDefaults.standard.set(Array(newValue.suffix(200)), forKey: key) } }
+    /// Stretches someone said they weren't asleep in. Taking a night back to the strap's times leaves them out.
+    static var never: [String] { get { UserDefaults.standard.stringArray(forKey: "sleep.never") ?? [] } set { UserDefaults.standard.set(Array(newValue.suffix(200)), forKey: "sleep.never") } }
 }
 
 @MainActor extension DayStore {
@@ -41,12 +43,25 @@ extension Night {
     }
     func addSleep(start: Date, end: Date) async { Night.own.append(Int(start.timeIntervalSince1970)); await model.repo.addManualNap(startTs: Int(start.timeIntervalSince1970), endTs: Int(end.timeIntervalSince1970)); settle() }
     /// Sleep that wasn't: it's gone and won't be found again.
-    func removeSleep(_ n: Night) async { for s in n.sessions { await model.repo.deleteSleepSession(detectedStartTs: s.startTs, endTs: s.endTs) }; settle() }
+    func removeSleep(_ n: Night) async {
+        for s in n.sessions {
+            if !n.added {
+                // The engine marks the stretch itself, but not for a piece whose times were changed: the strap's own version would be found again.
+                let from = s.userEdited ? min(s.startTs, s.effectiveStartTs) : s.startTs, to = s.userEdited ? max(s.endTs, s.startTs + 600) : s.endTs
+                if s.userEdited { let u = UserDefaults.standard, k = Repository.dismissedSleepDefaultsKey; u.set(DismissedSleepSpans.adding(startTs: from, endTs: to, to: u.stringArray(forKey: k) ?? []), forKey: k) }
+                Night.never.append(DismissedSleepSpans.token(startTs: from, endTs: to))
+            }
+            await model.repo.deleteSleepSession(detectedStartTs: s.startTs, endTs: s.endTs)
+        }
+        settle()
+    }
     /// Back to what the strap found.
     func resetSleep(_ n: Night) async {
         for s in n.sessions where s.userEdited { await model.repo.deleteSleepSession(detectedStartTs: s.startTs, endTs: s.endTs) }
         // Pieces that were cut off may come back too.
-        for w in model.repo.dismissedSleepManagementWindows() where w.start < n.end + 7200 && w.end > n.start - 7200 { await model.repo.allowSleepReDetection(startTs: w.start, endTs: w.end) }
+        for w in model.repo.dismissedSleepManagementWindows() where w.start < n.end + 7200 && w.end > n.start - 7200 && !Night.never.contains(DismissedSleepSpans.token(startTs: w.start, endTs: w.end)) {
+            await model.repo.allowSleepReDetection(startTs: w.start, endTs: w.end)
+        }
         settle()
     }
     private func settle() {
@@ -95,9 +110,11 @@ struct SleepSheet: View {
         Button(busy ? "Saving" : "Save") { go { if let o = d.old { await store.change(o, start: d.start, end: d.end) } else { await store.addSleep(start: d.start, end: d.end) } } }
             .buttonStyle(Big()).disabled(!ready).opacity(ready || busy ? 1 : 0.4).padding(.top, 8)
         if let o = d.old {
-            if o.added { quiet("Remove it") { await store.removeSleep(o) } }
-            else if o.edited { quiet("Use the strap’s times again") { await store.resetSleep(o) } }
-            else if d.nap { quiet("I wasn’t asleep") { await store.removeSleep(o) } }
+            // Sitting still in the dark looks like sleep to a strap, so any sleep it found can be said not to be one.
+            if o.added { quiet("Remove it") { await store.removeSleep(o) } } else {
+                if o.edited { quiet("Use the strap’s times again") { await store.resetSleep(o) } }
+                quiet("I wasn’t asleep") { await store.removeSleep(o) }
+            }
         }
         Color.clear.frame(height: 0).task(id: [d.start, d.end]) {
             guard d.end > d.start else { return }

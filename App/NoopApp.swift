@@ -569,6 +569,18 @@ enum Debug {
         await store.addSleep(start: at(free), end: at(free + 3000)); await show("added")
         if let a = day.naps.first(where: \.added) { await store.change(a, start: at(a.start + 600), end: at(a.end)); await show("added changed"); print("EDIT still known as added:", day.naps.contains(where: \.added)) }
         if let a = day.naps.first(where: \.added) { await store.removeSleep(a); await show("added gone") } else { print("EDIT added one not found") }
+        // A night that wasn't one: gone, also after its times were changed, and it stays gone when another night nearby goes back to the strap's times.
+        func back(_ t: String) async {
+            Night.never = []
+            for w in store.model.repo.dismissedSleepManagementWindows() where w.start < n.end + 7200 && w.end > n.start - 7200 { await store.model.repo.allowSleepReDetection(startTs: w.start, endTs: w.end) }
+            await store.resetSleep(n); await show(t)
+        }
+        await store.removeSleep(day.night!); await show("night gone")
+        await store.resetSleep(n); await show("still gone after a reset nearby")
+        await back("night back")
+        await store.change(day.night!, start: at(n.start + 3600), end: at(n.end - 1800)); await show("shorter again")
+        await store.removeSleep(day.night!); await show("changed night gone")
+        await back("night back again")
     }
     /// `--demo-cycle 20`: four logged cycles, today is day 20, and warmer skin from day 16 on.
     @MainActor static func cycle(_ model: AppModel, _ store: DayStore, _ day: Int) async {
