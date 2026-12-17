@@ -91,6 +91,7 @@ struct ProfileView: View {
 struct ProfileFields: View {
     @EnvironmentObject private var p: ProfileStore
     @AppStorage(UnitPrefs.systemKey) private var system = ""
+    @AppStorage(DayStore.cycleKey) private var cycles = true
     private var imperial: Bool { UnitText.imperial }
     var body: some View {
         VStack(spacing: 0) {
@@ -105,6 +106,7 @@ struct ProfileFields: View {
             Row(title: "Sex") {
                 Picker("Sex", selection: $p.sex) { Text("Male").tag("male"); Text("Female").tag("female"); Text("Nonbinary").tag("nonbinary") }.tint(.white)
             }
+            if p.cycleAwarenessApplies { Row(title: "Cycle tracking", sub: "On the Body page") { Toggle("", isOn: $cycles).labelsHidden().tint(C.blue) } }
             step("Highest heart rate", "\(p.hrMax) bpm", p.hrMaxOverride > 0 ? "Set by you" : "208 − 0.7 × your age") { p.hrMaxOverride = min(230, max(130, p.hrMax + Int($0))) }
             if p.hrMaxOverride > 0 { Row("Use the formula again") { p.hrMaxOverride = 0 } }
         }

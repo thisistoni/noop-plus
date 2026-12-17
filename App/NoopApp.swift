@@ -126,6 +126,7 @@ struct RootView: View {
             if CommandLine.arguments.contains("--server-actions") { await Debug.actions(server) }
             if let l = Debug.link { await server.link(l.0, code: l.1) }
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
+            if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
             if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
             if let p = Debug.place { door.go(p) }
             if let k = Debug.draft { session.draft = k }
@@ -225,6 +226,7 @@ struct RootView: View {
         case .chats: ChatsView()
         case .week(let n): WeekView(back: n, path: path)
         case .month(let n): MonthView(back: n, path: path)
+        case .cycle: CycleView()
         case .moments: MomentsView()
         case .alerts: AlertsView()
         case .share: ShareHeartView()
@@ -437,6 +439,23 @@ enum Debug {
         await store.addSleep(start: at(free), end: at(free + 3000)); await show("added")
         if let a = day.naps.first(where: \.added) { await store.removeSleep(a); await show("added gone") } else { print("EDIT added one not found") }
     }
+    /// `--demo-cycle 20`: four logged cycles, today is day 20, and warmer skin from day 16 on.
+    @MainActor static func cycle(_ model: AppModel, _ store: DayStore, _ day: Int) async {
+        while !store.loaded { try? await Task.sleep(for: .milliseconds(200)) }
+        model.profile.sex = "female"
+        await model.repo.deleteAllPeriodStarts()
+        let first = DayStore.number(Date()) - day + 1, starts = [0, 28, 57, 85, 115].map { first - $0 }
+        for s in starts { await model.repo.logPeriodStart(day: Repository.localDayKey(DayStore.date(s))) }
+        guard let db = try? await model.repo.storeHandle() else { return }
+        let rows = ((try? await db.dailyMetrics(deviceId: model.repo.deviceId, from: "2000-01-01", to: "2100-01-01")) ?? []).compactMap { d -> DailyMetric? in
+            guard let data = try? JSONEncoder().encode(d), var o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let x = store.days.first(where: { $0.key == d.day }) else { return nil }
+            let n = DayStore.number(x.date), c = n - (starts.first { $0 <= n } ?? n) + 1
+            o["skinTempDevC"] = (c >= 16 ? 0.28 : -0.1) + 0.09 * sin(Double(n) * 2.3)
+            return (try? JSONSerialization.data(withJSONObject: o)).flatMap { try? JSONDecoder().decode(DailyMetric.self, from: $0) }
+        }
+        _ = try? await db.upsertDailyMetrics(rows, deviceId: model.repo.deviceId)
+        await model.repo.refresh(); await store.loadPeriods()
+    }
     @MainActor static func bring(_ model: AppModel) async {
         guard let a = arg("--bring")?.split(separator: ":", maxSplits: 1), a.count == 2, let s = ImportSource(rawValue: String(a[0])) else { return }
         await Importer.shared.start(s, URL(fileURLWithPath: String(a[1])), model)
@@ -499,6 +518,7 @@ enum Debug {
             case "server": return .server
             case "week": return .week(n)
             case "month": return .month(n)
+            case "cycle": return .cycle
             case "moments": return .moments
             case "alerts": return .alerts
             case "share": return .share

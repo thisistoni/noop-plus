@@ -117,6 +117,7 @@ final class DayStore: ObservableObject {
     private var thenCache: [String: (Int, ChargeBaselines.Resolved)] = [:]
     private var zoneCache: [String: (strain: Double?, zones: [Double])] = [:]
 
+    @Published var periods: [Int] = []                     // first days, as day numbers, oldest first
     @Published var rescoring = false         // after sleep was changed by hand
     @Published var found: Draft?                           // looks like a workout, not saved yet
 

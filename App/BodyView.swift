@@ -111,6 +111,8 @@ struct BodyView: View {
         return seen || ble.isWhoop5MG
     }
     @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var profile: ProfileStore
+    @AppStorage(DayStore.cycleKey) private var cycles = true
 
     var body: some View {
         let shown = Signal.allCases.filter { store.latest($0) != nil }
@@ -133,8 +135,10 @@ struct BodyView: View {
             Row("Fitness age", store.fitness() == nil ? "After four nights" : "And your VO₂ max", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true) { path.append(.fitness) }
             Row("Stress", "Through the day") { path.append(.stress) }
             Row("Breathe", "Calm down, with the strap as your guide") { path.append(.breathe) }
+            if profile.cycleAwarenessApplies, cycles { Row("Cycle", "Your period and the next one", value: store.cycle.map { $0.stale ? "" : "Day \($0.day)" } ?? "") { path.append(.cycle) } }
             if ecg { Row("ECG", "40 seconds, right on the strap") { path.append(.ecg) } }
         }
+        .task { if profile.cycleAwarenessApplies { await store.loadPeriods() } }
     }
     private var title: String {
         if store.nightsLearned < 4, store.normal(.hrv) == nil { return "Learning what’s normal for you." }

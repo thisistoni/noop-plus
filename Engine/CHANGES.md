@@ -26,3 +26,4 @@ Changed here:
 - `AppModel`: the nightly re-arm is not started. With the engine's alarm off it cleared all alarms on the strap at 00:01.
 - `SmartWake`: when someone will have slept enough, from the strap's own sleep state.
 - `IntelligenceEngine`: sleep the strap found is left out where it overlaps a night someone has corrected or removed, so nothing counts twice.
+- `CycleForecast`: the cycle day and the next period, from logged starts and the rise in skin temperature. Used instead of `CyclePhaseEngine`, whose window comes about two weeks late.
