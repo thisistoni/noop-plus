@@ -128,6 +128,7 @@ struct RootView: View {
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
             if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
             if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
+            if CommandLine.arguments.contains("--demo-log") { Debug.log(model) }
             if let p = Debug.place { door.go(p) }
             if let k = Debug.draft { session.draft = k }
             if CommandLine.arguments.contains("--from-server") {
@@ -221,8 +222,9 @@ struct RootView: View {
         case .ai: AIView()
         case .server: ServerView()
         case .health: HealthView()
-        case .journal: JournalView(path: path)
-        case .habits: HabitsView()
+        case .journal: LogView(path: path)
+        case .habits: TagsView()
+        case .answers: JournalView()
         case .chats: ChatsView()
         case .week(let n): WeekView(back: n, path: path)
         case .month(let n): MonthView(back: n, path: path)
@@ -465,6 +467,17 @@ enum Debug {
     @MainActor static func scrollAll(_ y: CGFloat) {
         func walk(_ v: UIView) { if let s = v as? UIScrollView { let end = max(0, s.contentSize.height + s.adjustedContentInset.bottom + s.adjustedContentInset.top - s.bounds.height); s.setContentOffset(CGPoint(x: 0, y: min(y, end) - s.adjustedContentInset.top), animated: true) }; v.subviews.forEach(walk) }
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).forEach(walk)
+    }
+    /// `--demo-log` fills the log with coffee most afternoons and alcohol some evenings of the last five weeks.
+    @MainActor static func log(_ m: AppModel) {
+        guard Moments.shared.entries(m).isEmpty else { return }
+        let day = Calendar.current.startOfDay(for: Date())
+        for o in 0..<35 {
+            let d = day.addingTimeInterval(Double(-o) * 86_400)
+            if o % 3 != 1, o > 0 { Moments.shared.log("Coffee", at: d.addingTimeInterval(15 * 3600 + Double(o * 7 % 50) * 60), m) }
+            if o % 5 == 2 { Moments.shared.log("Alcohol", at: d.addingTimeInterval(21 * 3600), m) }
+            if o == 3 { Moments.shared.log("Sauna", at: d.addingTimeInterval(19 * 3600), m) }
+        }
     }
     static func beforeLaunch() {
         if let f = arg("--restore") { print("RESTORE", DataBackup.restore(from: URL(fileURLWithPath: f))) }

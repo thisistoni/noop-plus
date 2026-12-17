@@ -10,7 +10,7 @@ import SwiftUI
         let t = t.trimmingCharacters(in: .whitespacesAndNewlines)
         notes[key(d)] = t.isEmpty ? nil : t; UserDefaults.standard.set(notes, forKey: "moments.notes")
     }
-    private func save(_ all: [Date], _ m: AppModel) { m.moments = all.sorted(); UserDefaults.standard.set(m.moments.map(\.timeIntervalSince1970), forKey: "moments") }
+    func save(_ all: [Date], _ m: AppModel) { m.moments = all.sorted(); UserDefaults.standard.set(m.moments.map(\.timeIntervalSince1970), forKey: "moments") }
     func move(_ d: Date, to n: Date, _ m: AppModel) { let t = note(d); note(d, ""); save(m.moments.filter { $0 != d } + [n], m); note(n, t) }
     func delete(_ d: Date, _ m: AppModel) { note(d, ""); save(m.moments.filter { $0 != d }, m) }
 }
@@ -55,7 +55,7 @@ struct MomentsView: View {
     var body: some View {
         let months = Dictionary(grouping: model.moments) { Fmt.string($0, "yyyy-MM") }.sorted { $0.key > $1.key }
         Page { BackHeader("Back") } content: {
-            PageTitle("Moments", "Something just happened? Mark it, and see how your heart reacted.").padding(.bottom, 14)
+            PageTitle("Everything you logged", "And the moments you marked. Tap one to name it or change its time.").padding(.bottom, 14)
             Button("Mark this moment") { Haptic.tick(); model.markMoment(); open = model.moments.last.map(Marked.init) }.buttonStyle(Big())
             Toggle2("Double tap your strap", "Marks a moment without your phone", on: model.behavior.doubleTapAction == .markMoment) { model.behavior.doubleTapAction = $0 ? .markMoment : .none; model.objectWillChange.send() }.padding(.top, 14)
             LazyVStack(spacing: 0) {

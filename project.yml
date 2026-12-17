@@ -30,6 +30,7 @@ targets:
         CFBundleDisplayName: Noop+
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         AppGroupIdentifier: $(APP_GROUP_ID)
         SharedKeychain: $(AppIdentifierPrefix)$(APP_ID).shared
         CFBundleURLTypes: [{CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER), CFBundleURLSchemes: [noopplus]}]

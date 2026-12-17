@@ -1846,7 +1846,8 @@ final class AppModel: ObservableObject {
     /// invocation time even though the app only drains the queue later when it becomes active).
     func markMoment(at date: Date) {
         moments.append(date)
-        if moments.count > 500 { moments.removeFirst(moments.count - 500) }
+        // Noop change: 5000, not 500. Moments are also the log (coffee, alcohol...), which needs a long history.
+        if moments.count > 5000 { moments.removeFirst(moments.count - 5000) }
         UserDefaults.standard.set(moments.map(\.timeIntervalSince1970), forKey: "moments")
         buzz(loops: 1)
         live.append(log: "Moment marked")

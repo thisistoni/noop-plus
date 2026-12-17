@@ -4,6 +4,8 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 ## Ideas for next
 
+- The log: what a thing does to the rest of the day (stress, strain), and a reminder for things you log daily
+- Steps: the usual curve through the day drawn under today's, as Apple Health does
 - "Regular hours" in the sleep score. It isn't measured yet, so it counts half. This changes sleep and recovery a little
 - Say which reading is missing when a day has no score
 - Period dates from Apple Health
@@ -31,6 +33,10 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - [ ] Widgets, lock screen workout and Dynamic Island
 - [ ] Claude and ChatGPT connected to your own server over MCP
 - [ ] Ask with each AI provider
+- [ ] Your phone syncing real data to your server (linked on 17 Dec), and an agent reading it over MCP
+- [ ] The log: coffee and the rest logged when it happens, and "What it does" once there are five mornings with it
+- [ ] Steps "usually … by now" with real strap data
+- [ ] Installing test builds through TestFlight
 
 ## Known problems
 

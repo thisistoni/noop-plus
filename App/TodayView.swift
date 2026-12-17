@@ -1,7 +1,7 @@
 import SwiftUI
 import WhoopStore
 
-enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workout(Workout), signal(Signal), ai, server, health, journal, week(Int), moments, alerts, share, load, fitness, ecg, ecgOne(Ecg), breathe, stress, habits, chats, alarm, workoutSettings, debt, month(Int), cycle }
+enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workout(Workout), signal(Signal), ai, server, health, journal, week(Int), moments, alerts, share, load, fitness, ecg, ecgOne(Ecg), breathe, stress, habits, answers, chats, alarm, workoutSettings, debt, month(Int), cycle }
 
 /// The home page, and the same page for any past day.
 struct DayView: View {
@@ -152,8 +152,7 @@ private struct DayContent: View {
         if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
-        if store.oldest > 0, d.offset < 60 { JournalChips(d: d) { path.append(.journal) } }
-        if d.offset == 0, store.oldest > 0 { Row("Moments", "Something just happened? Mark it") { path.append(.moments) } }
+        if d.offset == 0, store.oldest > 0 { LogChips(path: $path) }
     }
 
     // MARK: The three scores
@@ -321,23 +320,27 @@ private struct StepsRow: View {
     @EnvironmentObject private var store: DayStore
     var body: some View {
         let v = store.value(.steps, d), usual = store.normal(.steps).map { max(100, ($0.middle / 100).rounded() * 100) }, part = usual.map { (v ?? 0) / max(1, $0) } ?? 0
+        // Today: where you usually are at this time, as Apple Health shows it. Rounded, so it doesn't twitch.
+        let byNow = d.offset == 0 && !store.usesPhone(d) ? store.stepsByNow.map { Double(Int((Double($0) / 50).rounded()) * 50) } : nil
+        let mark = usual.flatMap { u in byNow.map { min(39, Int($0 / max(1, u) * 40)) } }
         Button { Haptic.tick(); open() } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(tight: v.map(Signal.steps.text) ?? "–", -0.6).font(.g(26, .medium)).monospacedDigit().contentTransition(.numericText())
                     Text("steps").font(.g(17)).foregroundStyle(C.grey)
                     Spacer(minLength: 8)
-                    if let usual { Text("usually \(Signal.steps.text(usual))").font(.g(15)).monospacedDigit().foregroundStyle(C.grey) }
+                    if let byNow { Text("usually \(Signal.steps.text(byNow)) by now").font(.g(15)).monospacedDigit().foregroundStyle(C.grey) }
+                    else if let usual { Text("usually \(Signal.steps.text(usual))").font(.g(15)).monospacedDigit().foregroundStyle(C.grey) }
                 }
                 if usual != nil {
-                    Dots(Int(part * 40)) { s in (0..<40).map { i in let on = Double(i) < part * 40; return Dot(x: (CGFloat(i) + 0.5) * s.width / 40, y: s.height / 2, r: on ? 3.4 : 1.4, c: on ? .white : .mid, delay: Double(i) * 0.01) } }
+                    Dots(Int(part * 40)) { s in (0..<40).map { i in let on = Double(i) < part * 40; return Dot(x: (CGFloat(i) + 0.5) * s.width / 40, y: s.height / 2, r: on ? 3.4 : i == mark ? 2.6 : 1.4, c: on ? .white : i == mark ? .slate : .mid, delay: Double(i) * 0.01) } }
                         .frame(height: 12).padding(.top, 10)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(Press()).padding(.top, 30).dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .accessibilityElement(children: .ignore).accessibilityLabel("\(v.map(Signal.steps.text) ?? "No") steps\(usual.map { ", usually \(Signal.steps.text($0))" } ?? "")").accessibilityAddTraits(.isButton)
+        .accessibilityElement(children: .ignore).accessibilityLabel("\(v.map(Signal.steps.text) ?? "No") steps\(byNow.map { ", usually \(Signal.steps.text($0)) by now" } ?? usual.map { ", usually \(Signal.steps.text($0))" } ?? "")").accessibilityAddTraits(.isButton)
     }
 }
 

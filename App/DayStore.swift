@@ -114,6 +114,8 @@ final class DayStore: ObservableObject {
     @Published private(set) var savedBattery: Double?
     @Published private(set) var workouts: [Workout] = []   // newest first
     @Published private(set) var weekZones: [Double]?       // minutes in each zone over the last seven days
+    @Published private(set) var stepsByNow: Int?           // what the strap usually counted by this time of day
+    private var stepsByNowAt = Date.distantPast
     private var thenCache: [String: (Int, ChargeBaselines.Resolved)] = [:]
     private var reading: [String: (version: Int, task: Task<Void, Never>)] = [:]
     private var zoneCache: [String: (strain: Double?, zones: [Double])] = [:]
@@ -234,6 +236,7 @@ final class DayStore: ObservableObject {
         Task {
             savedBattery = await repo.latestBattery()?.soc
             await loadDetail(0, join: true)
+            await loadStepsByNow()
             await loadWorkouts()
             let n = Dictionary(await repo.appleDailyRows().compactMap { r in r.steps.flatMap { $0 > 0 ? (r.day, $0) : nil } }, uniquingKeysWith: max)
             if n != phoneSteps { phoneSteps = n }
@@ -272,6 +275,26 @@ final class DayStore: ObservableObject {
 
     static func score(_ z: Double) -> Double {
         100 / (1 + exp(-RecoveryScorer.logisticK * (z - RecoveryScorer.logisticZ0)))
+    }
+
+    /// The middle of the last four weeks, each counted from midnight to the same time as now. Needs seven days with steps.
+    func loadStepsByNow() async {
+        guard Date().timeIntervalSince(stepsByNowAt) > 600 else { return }
+        stepsByNowAt = Date()
+        let repo = model.repo, per = max(model.profile.stepTicksPerStep, 0.5), cal = Calendar.current, now = Date()
+        let midnight = cal.startOfDay(for: now), into = Int(now.timeIntervalSince(midnight))
+        let starts = (1...28).compactMap { cal.date(byAdding: .day, value: -$0, to: midnight).map { Int($0.timeIntervalSince1970) } }
+        guard let s = await repo.storeHandle(), let from = starts.last,
+              let t = try? await s.stepSamples(deviceId: repo.deviceId, from: from, to: Int(midnight.timeIntervalSince1970), limit: 400_000) else { return }
+        let n = await Task.detached(priority: .utility) { () -> Int? in
+            let v = starts.compactMap { a -> Int? in
+                let day = t.filter { $0.ts >= a && $0.ts < a + 86_400 }
+                guard (StepsCounter.stepsInWindow(day) ?? 0) > 0 else { return nil }    // the strap wasn't worn that day
+                return Int((Double(StepsCounter.stepsInWindow(day.filter { $0.ts <= a + into }) ?? 0) / per).rounded())
+            }.sorted()
+            return v.count < 7 ? nil : v[v.count / 2]
+        }.value
+        if n != stepsByNow { stepsByNow = n }
     }
 
     // MARK: One day, up close
