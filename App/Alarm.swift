@@ -4,11 +4,13 @@ import Combine
 import StrandAnalytics
 import SwiftUI
 import UserNotifications
+import WhoopProtocol
 
 /// Wakes you with the strap, and with the iPhone if that didn't do it.
 ///
 /// The strap keeps the times itself, so it buzzes even if this app isn't running: the latest time in slot 2, and for a smart
 /// alarm the moment you'll have slept enough in slot 1. That moment is worked out again after every sync during the night.
+/// Messages to the strap wait while it hands over its history, see `AlarmSendGate`.
 @MainActor final class Alarm: ObservableObject {
     static let shared = Alarm()
     struct Plan: Codable, Equatable {
@@ -19,7 +21,8 @@ import UserNotifications
     @Published var plan: Plan { didSet { guard plan != oldValue else { return }; if let x = try? JSONEncoder().encode(plan) { d.set(x, forKey: "alarm.plan") }; changed() } }
     @Published private(set) var next: Date?              // the latest time, the next time around
     @Published private(set) var early: Date?             // when the smart one is expected to go off
-    @Published private(set) var stored: [UInt8: Int] = [:]
+    /// What the strap said its slots hold, kept across launches with the strap it came from.
+    @Published private(set) var stored: [UInt8: Int] = [:] { didSet { d.set(Dictionary(uniqueKeysWithValues: stored.map { (String($0.key), $0.value) }), forKey: "alarm.stored") } }
     @Published private(set) var refused = false          // iOS doesn't let us ring
     @Published private(set) var test: Test?
     enum Test { case waiting, worked, silent, away }
@@ -30,20 +33,35 @@ import UserNotifications
     private var bag = Set<AnyCancellable>(), soon: Task<Void, Never>?, timer: Timer?
     private var ringing: (at: Date, for: Date)?          // when it went off and for which latest time, until it's stopped
     private var strapRang = Date.distantPast, calling: Task<Void, Never>?, phoneJob: Task<Void, Never>?
+    private var strap: String? { didSet { d.set(strap, forKey: "alarm.strap") } }
+    /// After a connect the strap is asked what it holds before anything is written: it can have lost it to another
+    /// app, a reset or new firmware, and a rewrite of what it already has isn't worth a message.
+    private var checked = true, asked: Date?, heard = Set<UInt8>()
+    /// Since when messages wait for a sync to end, on this link. A new link starts its own wait.
+    private var waitingSince: Date?, retryAt: Date?, retryJob: Task<Void, Never>?
 
     /// Everything up to here is over: stopped, or skipped.
     private var done: Date { get { Date(timeIntervalSince1970: d.double(forKey: "alarm.done")) } set { d.set(newValue.timeIntervalSince1970, forKey: "alarm.done") } }
     /// The latest time whose early buzz has already happened, so it happens once.
     private var early1: Date { get { Date(timeIntervalSince1970: d.double(forKey: "alarm.early")) } set { d.set(newValue.timeIntervalSince1970, forKey: "alarm.early") } }
 
-    init() { plan = d.data(forKey: "alarm.plan").flatMap { try? JSONDecoder().decode(Plan.self, from: $0) } ?? Plan() }
+    init() {
+        plan = d.data(forKey: "alarm.plan").flatMap { try? JSONDecoder().decode(Plan.self, from: $0) } ?? Plan()
+        stored = ((d.dictionary(forKey: "alarm.stored") as? [String: Int]) ?? [:]).reduce(into: [:]) { a, e in if let k = UInt8(e.key) { a[k] = e.value } }
+        strap = d.string(forKey: "alarm.strap")
+    }
 
     func attach(_ m: AppModel, _ s: DayStore) {
         model = m; store = s
         m.live.onSmartAlarmFired = { [weak self] in self?.strapFired() }
-        m.live.onAlarmStored = { [weak self] id, at in self?.stored[id] = at }
-        m.live.$connectSettled.dropFirst().sink { [weak self] _ in self?.stored = [:]; self?.later(2) }.store(in: &bag)
+        m.live.onAlarmStored = { [weak self] id, at in self?.answered(id, at) }
+        m.live.onSyncQuiet = { [weak self] in if self?.waitingSince != nil || self?.checked == false { self?.later(0.5) } }
+        m.live.$connectSettled.dropFirst().sink { [weak self] _ in self?.linked() }.store(in: &bag)
         s.$version.dropFirst().sink { [weak self] _ in self?.later(3) }.store(in: &bag)
+        // Another time zone or a changed clock: the same wake time is another moment.
+        for n in [Notification.Name.NSSystemTimeZoneDidChange, UIApplication.significantTimeChangeNotification] {
+            NotificationCenter.default.publisher(for: n).receive(on: DispatchQueue.main).sink { [weak self] _ in NSTimeZone.resetSystemTimeZone(); self?.later(1) }.store(in: &bag)
+        }
         // The heart rate wakes this app every few seconds at night, a timer alone might sleep.
         m.live.$heartRate.throttle(for: .seconds(5), scheduler: DispatchQueue.main, latest: true).sink { [weak self] _ in self?.check() }.store(in: &bag)
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in Task { @MainActor in Alarm.shared.check() } }
@@ -94,24 +112,67 @@ import UserNotifications
 
     // MARK: The strap
 
-    /// Sends what the strap doesn't have yet. A minute more or less isn't worth a message.
+    /// A new link: another strap starts from nothing, a 4.0 can't be asked and is written again, a 5.0 or MG is asked.
+    private func linked() {
+        let id = model.ble.connectedPeripheralUUID
+        if id != strap || model.live.isFour { stored = [:] }
+        strap = id; checked = model.live.isFour; asked = nil; heard = []; waitingSince = nil
+        later(2)
+    }
+    private func answered(_ id: UInt8, _ at: Int) {
+        stored[id] = at; heard.insert(id)
+        if asked != nil, heard.isSuperset(of: [1, 2]) { asked = nil }
+        // Not for the test's slot, nor a 4.0, which "answers" its own writes: that would undo "Buzz in 15 seconds".
+        if id <= 2, !model.live.isFour { later(1) }
+    }
+
+    /// Sends what the strap doesn't have yet, once no history sync is running or about to start. Waiting has limits: an
+    /// alarm that goes off soon, or a sync that has run too long, and the message goes anyway.
     private func arm(_ now: Date) {
-        let two = model.live.isFour ? nil : next.flatMap { $0 > now ? $0 : nil }
-        let one = early ?? (model.live.isFour ? next.flatMap { $0 > now ? $0 : nil } : nil)
-        for (id, at) in [(UInt8(1), one), (2, two)] {
-            if id == 2, model.live.isFour { continue }
-            let want = at.map { Int($0.timeIntervalSince1970) } ?? 0
-            // Nothing was ever set here: nothing to clear either.
-            if want == 0, !plan.on, !d.bool(forKey: "alarm.used") { continue }
-            if let has = stored[id], want == 0 ? has == 0 || has < Int(now.timeIntervalSince1970) : abs(has - want) < (id == 1 ? 60 : 1) { continue }
-            if model.ble.storeAlarm(id, at: at), want > 0 { d.set(true, forKey: "alarm.used") }
+        let four = model.live.isFour, t = Int(now.timeIntervalSince1970)
+        let one = early ?? (four ? next.flatMap { $0 > now ? $0 : nil } : nil)
+        var want: [UInt8: Int] = [1: one.map { Int($0.timeIntervalSince1970) } ?? 0]
+        if !four { want[2] = next.flatMap { $0 > now ? Int($0.timeIntervalSince1970) : nil } ?? 0 }
+        // An unanswered read: what the strap holds is unknown again, so it's written.
+        if let a = asked, now.timeIntervalSince(a) >= AlarmSendGate.answerWait {
+            for id in want.keys where !heard.contains(id) { stored[id] = nil }
+            asked = nil
         }
+        let untouched = !plan.on && !d.bool(forKey: "alarm.used")
+        let verify = !checked && !untouched
+        let change = AlarmSendGate.changes(want: want, known: verify ? [:] : stored, now: t, untouched: untouched)
+        guard verify || !change.isEmpty else { checked = true; waitingSince = nil; return }
+        // Out of reach the next link brings it, and answers still on their way are worth waiting for.
+        guard model.ble.alarmReachable, asked == nil else { return }
+        let quiet = model.ble.syncQuiet, due = AlarmSendGate.due(changes: change, held: stored, now: t)
+        if case .wait(let until) = AlarmSendGate.decide(now: now, quiet: quiet, waitingSince: waitingSince, due: due) {
+            if waitingSince == nil { waitingSince = now; NightLog.note("alarm waits for the sync") }
+            retry(at: until)
+            return
+        }
+        if !quiet { NightLog.note("alarm goes during a sync: \(due.map { $0.timeIntervalSince(now) <= AlarmSendGate.soon } == true ? "it's due soon" : "the sync ran too long")") }
+        waitingSince = nil
+        if verify && quiet {
+            asked = now; heard = []; checked = true
+            for id in want.keys.sorted() { model.ble.readAlarm(id) }
+            retry(at: now.addingTimeInterval(AlarmSendGate.answerWait + 1))
+            return
+        }
+        checked = true
+        for (id, at) in change.sorted(by: { $0.key < $1.key }) {
+            if model.ble.storeAlarm(id, at: at == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(at))), at > 0 { d.set(true, forKey: "alarm.used") }
+        }
+    }
+    /// The heart rate's `check` comes by every few seconds at night, the task is for when it doesn't.
+    private func retry(at t: Date) {
+        retryAt = t; retryJob?.cancel()
+        retryJob = Task { try? await Task.sleep(for: .seconds(max(0.5, t.timeIntervalSinceNow))); if !Task.isCancelled { retryAt = nil; later(0) } }
     }
     /// The strap has said it holds the next latest time.
     var onStrap: Bool { next.map { n in [1, 2].contains { stored[$0] == Int(n.timeIntervalSince1970) } } ?? false }
 
     private func strapFired() {
-        strapRang = Date()
+        strapRang = Date(); NightLog.note("alarm: the strap says it buzzed")
         if test == .waiting { test = .worked; return }
         guard let n = next, n.timeIntervalSinceNow < Self.window + 300 else { return }
         began(n)
@@ -119,6 +180,7 @@ import UserNotifications
     /// It's time. The strap does it by itself, and eight seconds later the app steps in if it didn't.
     private func check() {
         let now = Date()
+        if let r = retryAt, r <= now { retryAt = nil; later(0) }
         if let r = ringing, now.timeIntervalSince(max(r.at, r.for)) > 600 { over(); later(0) }
         guard plan.on, let n = next, done < n else { return }
         if ringing == nil, now.timeIntervalSince(n) > Self.phoneDelay + 5 { later(0); return }

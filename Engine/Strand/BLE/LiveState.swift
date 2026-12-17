@@ -555,6 +555,8 @@ public final class LiveState: ObservableObject {
     public var onSmartAlarmFired: (() -> Void)?
     /// Noop addition: what one of the strap's alarm slots holds, as the strap reports it. Zero seconds is an empty slot.
     public var onAlarmStored: ((UInt8, Int) -> Void)?
+    /// Noop addition: no history sync is running or about to start any more, so waiting alarm messages can go.
+    public var onSyncQuiet: (() -> Void)?
 
     /// True when the stuck-strap watchdog finds the strap has newer records than us but our frontier
     /// won't advance (likely needs a manual reboot; ~never after high-freq-sync removal). Banner-only.

@@ -578,6 +578,8 @@ public final class BLEManager: NSObject, ObservableObject {
     /// observable, so without this the UI would keep showing the old id until relaunch.
     var onSerialIdentityAdopted: ((String) -> Void)?
     private var registryStore: DeviceRegistryStore?
+    /// The store `bootstrapStore` opened, kept so `didConnect` can re-seed the battery buffer (#2887).
+    private var batterySeedStore: WhoopStore?
     /// #716: true once the seeded "WHOOP" model has been stamped to the correct family.
     private var modelStamped = false
 
@@ -910,6 +912,13 @@ public final class BLEManager: NSObject, ObservableObject {
     /// didUpdateNotificationStateFor re-fire (or any other later call into the check) can't double-bump.
     /// Reset on disconnect.
     private var connectSettledSignaled = false
+    /// Noop: syncs about to start, the connect kick in its 1.5 s wait and the auto-continue deciding whether to go on.
+    /// Alarm messages wait while any is pending (see `syncQuiet`). Emptied on disconnect.
+    private var syncKicks = Set<UUID>()
+    /// Noop: when the last alarm message went out. A sync waits a moment after it, so the strap's answer isn't caught
+    /// up in the offload.
+    private var lastAlarmCommandAt: Date?
+    static let alarmSettleSeconds: TimeInterval = 4
     /// #613: set for one restored session when CoreBluetooth hands back an ALREADY-connected peripheral
     /// via `willRestoreState`. The inherited notify subscriptions come back reported-active but no longer
     /// deliver, and the subscribe loops skip anything already `isNotifying` — so nothing re-arms and no live
@@ -980,6 +989,8 @@ public final class BLEManager: NSObject, ObservableObject {
     /// Multi-WHOOP Add-a-WHOOP wizard surface: straps seen while `isPresentingScan` is true, WITHOUT
     /// auto-connecting. Cleared at the start of each `scanForWhoops()`. Empty/unused on the default path.
     @Published public private(set) var discoveredWhoops: [(uuid: String, name: String, rssi: Int)] = []
+    /// Noop: `willRestoreState` started service discovery itself, so the poweredOn that follows must not repeat it.
+    private var restoreDiscoveryRequested = false
     /// Peripheral captured during `willRestoreState`; cleared in `didConnect`.
     /// Non-nil signals that `centralManagerDidUpdateState` should reconnect this
     /// specific peripheral rather than starting a fresh scan.
@@ -1266,6 +1277,8 @@ public final class BLEManager: NSObject, ObservableObject {
     private var bondLoopPausedAt: Date?
     /// NotificationCenter token for the app-foreground salvage probe (installForegroundSalvageProbe).
     private var foregroundSalvageObserver: NSObjectProtocol?
+    /// NotificationCenter token for the leave-the-screen scan handoff (installBackgroundScanHandoff, upstream #2946).
+    private var backgroundScanHandoffObserver: NSObjectProtocol?
     /// Multi-WHOOP stale-pin recovery (#52). Consecutive "Encryption/Authentication is insufficient" bond
     /// refusals on the CURRENTLY PINNED peripheral. A stale registry pin (pointing at a strap that bonds to
     /// the official app / isn't really here) makes `connect()` drop the strap that DOES bond and loop
@@ -1282,7 +1295,7 @@ public final class BLEManager: NSObject, ObservableObject {
     /// The strap family the user chose to pair. Drives which service we scan for
     /// and which service we discover after connecting. Hydrated from the persisted
     /// pick so restoration/reconnect after a relaunch target the right strap.
-    private var selectedModel: WhoopModel = .persisted
+    private var selectedModel: WhoopModel = .persisted { didSet { applyBatteryRatedLife() } }
     private var lastStandardHRLogAt: Date?
     /// Counts unreadable standard heart-rate samples in a row, so a run of them clears the shown heart rate.
     private var heartRateReadability = LiveHeartRateReadability()
@@ -1371,6 +1384,7 @@ public final class BLEManager: NSObject, ObservableObject {
         // before any BLE data arrives.
         self.collector = nil
         super.init()
+        applyBatteryRatedLife()   // #2887: didSet does not run for the initial .persisted value
         // Deliberately NOT seeded from the global key here. It belongs to whichever strap synced last,
         // which on a two-strap install is not the one the screens are scoped to — the misattribution this
         // whole change removes. `seedLastSyncFromActiveStrap` fills it from the ACTIVE strap once the
@@ -1391,6 +1405,7 @@ public final class BLEManager: NSObject, ObservableObject {
         router.onStrapSerial = { [weak self] serial in self?.noteHarvardSerial(serial) }   // #1193
         // #78 hole-4: a paused-for-bond-loop strap gets one bounded salvage attempt per app-foreground.
         installForegroundSalvageProbe()
+        installBackgroundScanHandoff()
     }
 
     /// Build the WhoopStore + Collector + Backfiller asynchronously. Safe to call multiple
@@ -1566,6 +1581,13 @@ public final class BLEManager: NSObject, ObservableObject {
         // already banked from live events this session, so a seed that races the first live reading is safe.
         // nil-SoC rows are dropped here (the buffer is non-optional %); a read failure is non-fatal, the
         // estimate just cold-starts as before.
+        batterySeedStore = store
+        await seedBatteryHistory(from: store)
+    }
+
+    /// The 14-day SoC seed above, also re-run on every connect (#2887): `clearBiometrics` empties the buffer
+    /// on each disconnect, so without it a reconnect sat on the rated fallback. Idempotent (de-dupes by ts).
+    func seedBatteryHistory(from store: WhoopStore) async {
         let seedNow = Int(Date().timeIntervalSince1970)
         let fourteenDays = 14 * 24 * 3600
         if let rows = try? await store.batterySamples(
@@ -1578,6 +1600,14 @@ public final class BLEManager: NSObject, ObservableObject {
         }
     }
 
+    /// Battery "~X days left" fallback (#713): a 5/MG runs far longer than a 4.0, so the estimator's rated
+    /// life follows the selected family. Driven by `selectedModel` (#2887) so the restore path, which never
+    /// runs `connectCore`, gets the 5/MG figure too.
+    private func applyBatteryRatedLife() {
+        state.batteryRatedHours = selectedModel.deviceFamily == .whoop5
+            ? BatteryEstimator.ratedLifeHoursWhoop5 : BatteryEstimator.ratedLifeHoursWhoop4
+    }
+
     /// Designated initializer for testing and preview use: accepts a pre-built Collector.
     init(state: LiveState, deviceId: String = "my-whoop", collector: Collector?) {
         self.state = state
@@ -1585,6 +1615,7 @@ public final class BLEManager: NSObject, ObservableObject {
         self.router = FrameRouter(state: state)
         self.collector = collector
         super.init()
+        applyBatteryRatedLife()   // #2887: didSet does not run for the initial .persisted value
         // Deliberately NOT seeded from the global key here. It belongs to whichever strap synced last,
         // which on a two-strap install is not the one the screens are scoped to — the misattribution this
         // whole change removes. `seedLastSyncFromActiveStrap` fills it from the ACTIVE strap once the
@@ -1603,6 +1634,7 @@ public final class BLEManager: NSObject, ObservableObject {
         router.onStrapSerial = { [weak self] serial in self?.noteHarvardSerial(serial) }   // #1193
         // #78 hole-4: a paused-for-bond-loop strap gets one bounded salvage attempt per app-foreground.
         installForegroundSalvageProbe()
+        installBackgroundScanHandoff()
     }
 
     // MARK: Public API
@@ -1664,11 +1696,6 @@ public final class BLEManager: NSObject, ObservableObject {
         // latency. A plain Date() assignment, no behaviour change; only read behind the .connection gate.
         connectAttemptStartedAt = Date()
         selectedModel = model
-        // Battery "~X days left" fallback (#713): a 5/MG runs far longer than a 4.0, so point the estimator's
-        // rated-life fallback at the connected family. The Today badge reads state.batteryEstimate (which uses
-        // state.batteryRatedHours); without this it always assumed WHOOP 4.0 (108h).
-        state.batteryRatedHours = model.deviceFamily == .whoop5
-            ? BatteryEstimator.ratedLifeHoursWhoop5 : BatteryEstimator.ratedLifeHoursWhoop4
         // Frame the inbound stream for the chosen family (WHOOP 4.0 CRC8 vs WHOOP 5.0 CRC16/puffin)
         // and tell the router which decoder to use. Fresh per connection so no stale bytes carry over.
         reassembler = Reassembler(family: model.deviceFamily)
@@ -1992,6 +2019,45 @@ public final class BLEManager: NSObject, ObservableObject {
             Task { @MainActor in self?.salvageProbeIfBondLoopPaused() }
         }
         #endif
+    }
+
+    /// Whether a scan still running as the app leaves the screen should become a targeted connect (upstream #2946).
+    ///
+    /// `connectCore` already reconnects by identifier when it STARTS off-screen, because iOS throttles background
+    /// scanning until it finds nothing. A scan that started on screen kept scanning after the app left, and its
+    /// family-rotation timer stops while the app is suspended (one field log: 84 minutes scanning for a 4.0 with
+    /// the paired 5.0 in range). Only with a strap to target, never after the user's own Disconnect, never while
+    /// connected. Pure so the policy is tested without CoreBluetooth.
+    nonisolated static func shouldHandOffScanOnBackground(isScanning: Bool, connected: Bool,
+                                                          intentionalDisconnect: Bool, hasKnownStrap: Bool) -> Bool {
+        isScanning && !connected && !intentionalDisconnect && hasKnownStrap
+    }
+
+    /// Observe the app leaving the screen and hand a still-running scan to the targeted connect.
+    private func installBackgroundScanHandoff() {
+        #if os(iOS)
+        backgroundScanHandoffObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handOffScanOnBackground() }
+        }
+        #endif
+    }
+
+    /// Stop the on-screen scan and re-enter `connectCore` (behind the same gate as `connectFromSystem`), which then
+    /// takes its off-screen branch: the pinned strap, else the last connected one, by identifier. That connect has
+    /// no timeout and iOS completes it when the strap advertises, with the app suspended.
+    private func handOffScanOnBackground() {
+        let hasKnownStrap = preferredPeripheralUUID != nil || Self.lastConnectedPeripheralUUID != nil
+        guard Self.shouldHandOffScanOnBackground(isScanning: central.isScanning, connected: state.connected,
+                                                 intentionalDisconnect: intentionalDisconnect,
+                                                 hasKnownStrap: hasKnownStrap) else { return }
+        // The system-connect gate BEFORE touching the scan, so a refusal leaves the running scan alone.
+        guard whoopConnectAllowed("background-scan-handoff") else { return }
+        log("Left the screen while still scanning - switching to a direct reconnect to the known strap (a background scan rarely finds it)")
+        cancelScanFallback()
+        central.stopScan()
+        connectCore(model: .persisted)
     }
 
     // MARK: Multi-WHOOP (additive — inert on the single-WHOOP path)
@@ -2757,6 +2823,7 @@ public final class BLEManager: NSObject, ObservableObject {
         log("Backfill: session ended — reason=\(reason)"
             + BLEManager.sessionEndedOutcome(reason: reason,
                                              bankedRows: (backfiller?.sessionRowsPersisted ?? 0) > 0))
+        NightLog.note("sync end (\(reason)), \(backfiller?.sessionRowsPersisted ?? 0) rows, \(state.syncChunksThisSession) chunks")
         // Inactivity reminder (#419): read-only hook on the natural offload completion (no cadence
         // change). Only on a true HISTORY_COMPLETE — a timeout/disconnect didn't bring a fresh window.
         if reason == "HISTORY_COMPLETE" { maybeBuzzInactivity() }
@@ -3044,6 +3111,7 @@ public final class BLEManager: NSObject, ObservableObject {
             maybeAutoContinueBackfill(trimAdvanced: trimAdvanced,
                                       persistedSensorRows: persistedSensorRows)
         }
+        signalQuietIfIdle()   // Noop: waiting alarm messages go now, unless a follow-up sync is being decided
     }
 
     /// #364 / #25: evaluate (and, if warranted, fire) an immediate back-to-back backfill after a 60s
@@ -3063,7 +3131,9 @@ public final class BLEManager: NSObject, ObservableObject {
         guard state.connected, state.bonded else { return }
         let newest = strapNewestTs
         let count = consecutiveAutoContinues
+        let kick = beginSyncKick()   // Noop: a follow-up sync may come; alarm messages wait for the answer
         Task { @MainActor in
+            defer { endSyncKick(kick) }
             let frontier = await collector?.latestHRSampleTs() ?? nil
             let wallNow = Int(Date().timeIntervalSince1970)   // #928: real wall clock, at decision time
             // #1164: publish whether the strap has banked records newer than our local frontier, so the
@@ -5040,10 +5110,29 @@ public final class BLEManager: NSObject, ObservableObject {
             log("Backfill: \(trigger) skipped (rate-limited; last \(last.map { Int(now - $0) } ?? -1)s ago)")
             return
         }
+        // Noop: right after an alarm message, wait until its answer is in. Checked again when the wait is over.
+        if let at = lastAlarmCommandAt, case let wait = Self.alarmSettleSeconds - Date().timeIntervalSince(at), wait > 0 {
+            log("Backfill: \(trigger) waits \(String(format: "%.1f", wait))s for an alarm message to settle")
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.05) { [weak self] in self?.requestSync(trigger) }
+            return
+        }
         if beginBackfill() {
             UserDefaults.standard.set(now, forKey: BLEManager.backfillLastAtKey)
+            NightLog.note("sync start (\(trigger))")
         }
     }
+
+    // MARK: Noop: alarm messages wait for a quiet link
+
+    /// No history sync running or about to start, on a link whose connect handshake is done: the moment for alarm
+    /// messages. Sent in the middle of a sync they seem to leave it empty.
+    public var syncQuiet: Bool { connectSettledSignaled && !backfilling && syncKicks.isEmpty }
+    /// The strap can be sent something right now.
+    public var alarmReachable: Bool { commandChannelReady }
+
+    private func beginSyncKick() -> UUID { let k = UUID(); syncKicks.insert(k); return k }
+    private func endSyncKick(_ k: UUID) { if syncKicks.remove(k) != nil { signalQuietIfIdle() } }
+    private func signalQuietIfIdle() { if syncQuiet { state.onSyncQuiet?() } }
 
     /// Periodic-timer callback: routes through the rate-limited requestSync entry point.
     private func triggerPeriodicBackfill() {
@@ -5614,6 +5703,8 @@ public final class BLEManager: NSObject, ObservableObject {
     @discardableResult
     func storeAlarm(_ id: UInt8, at date: Date?) -> Bool {
         guard commandChannelReady else { return false }
+        lastAlarmCommandAt = Date()
+        NightLog.note("alarm slot \(id): send \(NightLog.clock(date.map { Int($0.timeIntervalSince1970) } ?? 0))\(backfilling ? " during a sync" : "")")
         guard selectedModel.deviceFamily == .whoop5 else {
             guard id == 1 else { return true }
             if let date {
@@ -5630,6 +5721,17 @@ public final class BLEManager: NSObject, ObservableObject {
         }
         send(.getAlarmTime, payload: [0x04, id], writeType: .withResponse)
         log("Alarm: slot \(id) \(date.map { "set to \(Int($0.timeIntervalSince1970))" } ?? "cleared")")
+        return true
+    }
+
+    /// Noop addition: asks a 5.0/MG what one alarm slot holds, without changing it. The answer arrives at
+    /// `LiveState.onAlarmStored`. Returns whether the strap was in reach.
+    @discardableResult
+    func readAlarm(_ id: UInt8) -> Bool {
+        guard commandChannelReady, selectedModel.deviceFamily == .whoop5 else { return false }
+        lastAlarmCommandAt = Date()
+        NightLog.note("alarm slot \(id): read\(backfilling ? " during a sync" : "")")
+        send(.getAlarmTime, payload: [0x04, id], writeType: .withResponse)
         return true
     }
 
@@ -5960,7 +6062,11 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             if p !== peripheral { preparePeripheral(p) }
             log("poweredOn with restored peripheral — reconnecting \(p.identifier)")
             if p.state != .connected || !state.connected {
+                restoreDiscoveryRequested = false
                 connectRestored(p, reason: "poweredOn")
+            } else if restoreDiscoveryRequested {
+                restoreDiscoveryRequested = false   // willRestoreState already asked; a second ask repeats the handshake
+                log("Restore: services already being discovered — not asking twice")
             } else {
                 discoverPrimaryServices(on: p)
             }
@@ -6063,6 +6169,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        NightLog.note("connect")
         cancelScanFallback()
         cancelPendingConnectProbe()   // #730: the connect resolved; no pending-connect log needed
         failedConnectAttempts = 0   // a successful connect clears the reconnect backoff (#414)
@@ -6079,6 +6186,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         linkUpSince = DispatchTime.now()
         standingConnectAt = nil     // #1413: a live link means no standing connect is outstanding
         restoredPeripheral = nil
+        if let store = batterySeedStore { Task { await seedBatteryHistory(from: store) } }   // #2887
         preparePeripheral(peripheral)
         // #1881: BEFORE anything persists. The Collector and Backfiller read `deviceId` at flush and at
         // finishChunk, so re-pointing here is what keeps this link's rows off another device's id.
@@ -6439,6 +6547,9 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         state.historyReady = false
         cmdNotifyConfirmedActive = false   // #34: a fresh connection needs its own notify-confirm + settle
         connectSettledSignaled = false
+        syncKicks.removeAll()              // Noop: a kick still waiting belongs to the link that just went
+        if backfilling { NightLog.note("sync end (link lost), \(backfiller?.sessionRowsPersisted ?? 0) rows, \(state.syncChunksThisSession) chunks") }
+        NightLog.note("disconnect\(error.map { " (\(($0 as NSError).code))" } ?? "")")
         restoreNeedsResubscribe = false    // #613: a real reconnect isn't a restore — never force-toggle here
         realtimeArmedAt = nil   // cleared after the marginal-radio detector above read it (#80)
         // Reset backfill state so the next connect starts a fresh offload (incl. the syncing pill —
@@ -6623,6 +6734,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         self.restoredPeripheral = p
         p.delegate = self
         resetCharacteristics()
+        NightLog.note("restore (strap \(p.state == .connected ? "still connected" : "not connected"))")
         // Re-derive the inbound-decode family from the persisted model. connect()/startScan() set the
         // reassembler + router family, but NEITHER runs on the restore path — so without this a restored
         // WHOOP 5/MG would decode its puffin notify frames with the default .whoop4 framing (different
@@ -6665,8 +6777,15 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             // `didUpdateNotificationStateFor` fires → `cmdNotifyConfirmedActive` → `connectSettled` → the
             // alarm re-arm. Cleared when `connectSettled` bumps.
             restoreNeedsResubscribe = true
-            log("Restored CONNECTED peripheral \(p.identifier) — re-discovering services")
-            discoverPrimaryServices(on: p)
+            // Noop: discover once. poweredOn below also discovers a restored connected strap, so doing it here
+            // as well sent the opening handshake twice. Here only if the radio is already on, else poweredOn does it.
+            if central.state == .poweredOn {
+                restoreDiscoveryRequested = true
+                log("Restored CONNECTED peripheral \(p.identifier) — re-discovering services")
+                discoverPrimaryServices(on: p)
+            } else {
+                log("Restored CONNECTED peripheral \(p.identifier) — services are discovered on poweredOn")
+            }
         } else {
             state.connected = false
             log("Restored DISCONNECTED peripheral \(p.identifier) — reconnect on poweredOn")
@@ -7110,7 +7229,8 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                 // Deferred ~1.5s so the puffin notify subscriptions settle before SEND_HISTORICAL_DATA,
                 // mirroring the WHOOP4 kick. requestSync → beginBackfill is itself gated on
                 // connectHandshakeDone, so a racing foreground/restore trigger can't fire it early.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.requestConnectSync() }
+                let kick = beginSyncKick()      // Noop: alarm messages wait for this sync
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.requestConnectSync(); self?.endSyncKick(kick) }
                 startBackfillTimer()            // re-offload the type-47 store every backfillIntervalSeconds
                 // #34: signal settled directly (skip the cmd-notify gate `maybeSignalConnectSettled()`
                 // uses) — armStrapAlarm's 5/MG branch never sends GET_ALARM_TIME (log-only readback is
@@ -7119,6 +7239,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                 // for 5/MG the way it did before `connectSettled` replaced raw `bonded`.
                 if !connectSettledSignaled {
                     connectSettledSignaled = true
+                    NightLog.note("link ready")
                     state.connectSettled &+= 1
                     restoreNeedsResubscribe = false   // #613: forced re-subscribe pass is done (5/MG path)
                 }
@@ -7192,7 +7313,8 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         // throttled by BackfillPolicy). Deferred ~1.5s so SET_CLOCK/GET_DATA_RANGE round-trip first and
         // SEND_HISTORICAL runs on a settled link, like the paced Mac prototype. beginBackfill is itself
         // gated on connectHandshakeDone so a racing foreground/restore trigger can't fire it early.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.requestConnectSync() }
+        let kick = beginSyncKick()   // Noop: alarm messages wait for this sync
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.requestConnectSync(); self?.endSyncKick(kick) }
         startBackfillTimer()   // re-offload the type-47 store every backfillIntervalSeconds
         startKeepAlive()       // always-ping: re-arm realtime, poll battery, watchdog the link
         // WHOOP 4's broadcast mode is link/runtime state, so restore an opted-in mode after reconnect.
@@ -7237,6 +7359,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
     private func maybeSignalConnectSettled() {
         guard connectHandshakeDone, cmdNotifyConfirmedActive, !connectSettledSignaled else { return }
         connectSettledSignaled = true
+        NightLog.note("link ready")
         state.connectSettled &+= 1
         restoreNeedsResubscribe = false   // #613: forced re-subscribe pass is done — keep-alive resumes normal
         log("Connect settled: handshake done + cmd-notify confirmed — alarm re-arm (if due) can fire now")

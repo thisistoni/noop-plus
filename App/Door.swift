@@ -11,8 +11,13 @@ import UIKit
     func go(_ u: URL) { if u.scheme == "noopplus", let p = u.host().flatMap(Place.init) { go(p) } }
 }
 
-/// Only here because iOS still hands the icon's menu to a scene delegate.
+/// Only here because iOS still hands the icon's menu to a scene delegate, and says why the app was started.
 final class Delegate: NSObject, UIApplicationDelegate {
+    func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let why = o?[.bluetoothCentrals] != nil ? " by Bluetooth" : o?[.location] != nil ? " by location" : ""
+        NightLog.note("app launch\(a.applicationState == .background ? " in the background" : "")\(why)")
+        return true
+    }
     func application(_ a: UIApplication, configurationForConnecting s: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if let i = options.shortcutItem { Task { @MainActor in SceneDelegate.open(i) } }
         let c = UISceneConfiguration(name: nil, sessionRole: s.role); c.delegateClass = SceneDelegate.self

@@ -49,6 +49,8 @@ struct SettingsView: View {
             Section2("About")
             Row("Version", "Built on Noop by ryanbr, for non-commercial use",
                 value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", first: true)
+                // Held down: the last week of connects, syncs and alarm messages, for when a night went wrong.
+                .contextMenu { ShareLink(item: NightLog.url, preview: SharePreview("Noop+ night log")) { Label("Share the night log", systemImage: "moon.zzz") } }
         }
         .disabled(busy != nil)
         .alert("Replace what’s here?", isPresented: $confirmImport) {

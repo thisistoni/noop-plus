@@ -28,3 +28,11 @@ Changed here:
 - `IntelligenceEngine`: sleep the strap found is left out where it overlaps a night someone has corrected or removed, so nothing counts twice.
 - `CycleForecast`: the cycle day and the next period, from logged starts and the rise in skin temperature. Used instead of `CyclePhaseEngine`, whose window comes about two weeks late.
 - `HealthKitBridge.notBefore`: nothing in Apple Health from before a chosen day is read, also not by the background wake-ups or the one-time 90 days of hourly steps.
+- `BLEManager.syncQuiet`, `LiveState.onSyncQuiet`: whether a history sync is running or about to start (the connect kick's 1.5 s, an auto-continue being decided), and a call when that's over. The app's alarm messages wait for it.
+- `BLEManager.requestSync`: a sync starts no sooner than 4 s after an alarm message, so the strap's answer isn't caught in the offload. `readAlarm` asks a 5.0/MG what a slot holds without changing it.
+- `WhoopProtocol/AlarmSendGate`: what to send to the alarm slots and when; waits for a quiet link, but never within 15 min of the alarm or longer than 5 min.
+- `NightLog`: a week of one-line entries for connects, restores, syncs (rows, reason it ended), alarm messages and answers, and background launches. No readings.
+- `BLEManager.willRestoreState`: a restored connected strap has its services discovered once, not twice (the handshake went out twice).
+- `BLEManager`: a restored 5.0/MG estimates battery against the 5.0/MG rated life, and each connect re-seeds the battery history (upstream #2912).
+- `BLEManager`: a scan still running when the app leaves the screen becomes a direct connect to the known strap (upstream #2946, the scan part only).
+- `WhoopStore.Reads`: a re-score reads the store with less CPU, same results (upstream #2949).

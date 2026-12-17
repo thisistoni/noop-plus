@@ -211,7 +211,12 @@ public final class FrameRouter {
             if family == .whoop5, frame.count > 10, frame[10] == WhoopCommand.getAlarmTime.rawValue || frame[10] == WhoopCommand.setAlarmTime.rawValue {
                 let body = Self.commandResponsePayload(in: frame, family: family) ?? []
                 state.append(log: "Alarm: strap answered \(frame[10] == WhoopCommand.setAlarmTime.rawValue ? "set" : "read") result=\(Self.commandResultByte(in: frame, family: family).map(String.init) ?? "none") [\(body.map { String(format: "%02x", $0) }.joined(separator: " "))]")
-                if frame[10] == WhoopCommand.getAlarmTime.rawValue, let (id, at) = Self.storedAlarm(body) { state.onAlarmStored?(id, at) }
+                if frame[10] == WhoopCommand.getAlarmTime.rawValue, let (id, at) = Self.storedAlarm(body) {
+                    NightLog.note("alarm slot \(id): strap holds \(NightLog.clock(at))")
+                    state.onAlarmStored?(id, at)
+                } else if frame[10] == WhoopCommand.setAlarmTime.rawValue {
+                    NightLog.note("alarm: strap answered the write, result \(Self.commandResultByte(in: frame, family: family).map(String.init) ?? "none")")
+                }
             }
             // Noop addition: GET_ADVERTISING_NAME (141) on a 5/MG. Matched on the raw command byte (inner
             // offset 8 + 2) because the schema has no name for it.
