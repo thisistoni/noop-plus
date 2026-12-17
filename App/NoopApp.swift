@@ -98,7 +98,8 @@ struct RootView: View {
     @ObservedObject private var door = Door.shared
 
     var body: some View {
-        content
+        content.slidesUnderAsk()
+            .overlay { SlideOver { AskView(path: .constant([]), ghost: true) } }
             .overlay { Opening() }
         #if DEBUG
             .overlay { if CommandLine.arguments.contains("--faces") { Faces() } }
@@ -113,7 +114,10 @@ struct RootView: View {
         .sheet(isPresented: $session.choosing, onDismiss: { if model.activeWorkout != nil { session.live = true } }) { Sheet { StartSheet() } }
         .fullScreenCover(isPresented: $session.live, onDismiss: finished) { LiveView() }
         .sheet(item: $session.draft) { d in Sheet { DraftSheet(d: d) { w in if d.kind != .edit { withAnimation(.snappy(duration: 0.35)) { tab = .training }; training = [.workout(w)] } } } }
-        .onChange(of: tab) { old, _ in if old != .ask { before = old } }
+        .onChange(of: tab) { old, new in
+            if old != .ask { before = old }
+            if old == .ask || new == .ask { Slide.shared.run(opening: new == .ask) }
+        }
         .onOpenURL { door.go($0) }
         // A sign-in from an AI app, noticed when Noop+ comes to the front.
         .sheet(item: Binding(get: { server.watching ? nil : server.knock }, set: { if $0 == nil { server.knock = nil } })) { a in
@@ -134,7 +138,10 @@ struct RootView: View {
                 for t in [Tab.sleep, .training, .body, .today] { withAnimation(.snappy(duration: 0.35)) { tab = t }; try? await Task.sleep(for: .seconds(1.9)) }
             }
             if CommandLine.arguments.contains("--edit-check") { await Debug.editCheck(store) }
-            if CommandLine.arguments.contains("--film-ask") { tab = .ask; try? await Task.sleep(for: .seconds(2.5)); NotificationCenter.default.post(name: Debug.film, object: -1) }
+            // `--film-ask` opens Ask and leaves it again; with `--film-quick` it leaves while Ask is still coming in.
+            if CommandLine.arguments.contains("--film-ask") { tab = .ask; try? await Task.sleep(for: .seconds(CommandLine.arguments.contains("--film-quick") ? 0.45 : 2.5)); NotificationCenter.default.post(name: Debug.film, object: -1)
+                // `--film-again`: and a second time, as the first opening builds the page.
+                if CommandLine.arguments.contains("--film-again") { try? await Task.sleep(for: .seconds(1.5)); tab = .ask; try? await Task.sleep(for: .seconds(2)); NotificationCenter.default.post(name: Debug.film, object: -1) } }
             if CommandLine.arguments.contains("--server-actions") { await Debug.actions(server) }
             if let l = Debug.link { await server.link(l.0, code: l.1) }
             // `--spell ill|shift`: starts an ill spell or a night shift, if none is on.
@@ -228,7 +235,7 @@ struct RootView: View {
         NavigationStack(path: $bodyPath) { BodyView(path: $bodyPath).navigationDestination(for: Route.self) { go($0, $bodyPath) } }
     }
     private var askPage: some View {
-        NavigationStack(path: $askPath) { AskView(path: $askPath, active: tab == .ask, close: { withAnimation(.snappy(duration: 0.35)) { tab = before } }).navigationDestination(for: Route.self) { go($0, $askPath).toolbar(.hidden, for: .tabBar) } }
+        NavigationStack(path: $askPath) { AskView(path: $askPath, active: tab == .ask, close: { tab = before }).navigationDestination(for: Route.self) { go($0, $askPath).toolbar(.hidden, for: .tabBar) } }
     }
 
     @ViewBuilder private func go(_ r: Route, _ path: Binding<[Route]>) -> some View {
