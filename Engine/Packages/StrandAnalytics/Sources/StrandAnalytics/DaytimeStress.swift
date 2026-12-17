@@ -337,6 +337,7 @@ public enum DaytimeStress {
     ///     opt-in: existing callers that don't pass `mode` keep the exact prior behaviour.
     ///
     /// Returns `.empty` when there isn't a single hour with enough HR to score.
+    ///   - anyHour: score every hour it is given, for a caller that already left out the hours asleep.
     ///   - includeTimeline: also compute `Result.timeline`, the sliding read is OPT-IN because half the callers do not want it.
 
     ///     The Stress screen reads `hours` and draws its own interactive timeline; making it pay for a
@@ -346,7 +347,8 @@ public enum DaytimeStress {
                                gravity: [GravitySample] = [],
                                tzOffsetSeconds: Int = 0,
                                mode: ScoringMode = .dayRelative,
-                               includeTimeline: Bool = false) -> Result {
+                               includeTimeline: Bool = false,
+                               anyHour: Bool = false) -> Result {
         // v7.0.2 perf (#707): buckets the day's full HR + R-R streams into per-hour aggregates and runs an
         // RMSSD per hour — invoked from the Stress view, so a `body` re-evaluation re-buckets the whole day.
         // Memoize on the streams' fingerprint + tz offset + scoring mode; result is a small `Result`, raw
@@ -372,16 +374,16 @@ public enum DaytimeStress {
             // The flag is part of the KEY, not just the call. Without it a screen read (false)
             // would seed the cache with a hourly-only result and the next widget read (true) would be
             // handed it, silently losing the sliding series with nothing to show why.
-            tz: tzOffsetSeconds, mode: modeKey, includeTimeline: includeTimeline)
+            tz: tzOffsetSeconds, mode: modeKey, includeTimeline: includeTimeline, anyHour: anyHour)
         return analyzeCache.value(key) {
             analyzeUncached(hr: hr, rr: rr, gravity: gravity, tzOffsetSeconds: tzOffsetSeconds,
-                            mode: mode, includeTimeline: includeTimeline)
+                            mode: mode, includeTimeline: includeTimeline, anyHour: anyHour)
         }
     }
 
     private struct StressKey: Hashable {
         let hr: StreamFingerprint; let rr: StreamFingerprint; let gravity: StreamFingerprint
-        let tz: Int; let mode: ModeKey; let includeTimeline: Bool
+        let tz: Int; let mode: ModeKey; let includeTimeline: Bool; let anyHour: Bool
     }
 
     /// Hashable fingerprint of `ScoringMode` for the memo cache — `BaselineState` itself isn't
@@ -397,7 +399,8 @@ public enum DaytimeStress {
     private static func analyzeUncached(hr: [HRSample], rr: [RRInterval],
                                         gravity: [GravitySample],
                                         tzOffsetSeconds: Int, mode: ScoringMode,
-                                        includeTimeline: Bool) -> Result {
+                                        includeTimeline: Bool, anyHour: Bool) -> Result {
+        func isWakingHour(_ b: Int) -> Bool { anyHour || Self.isWakingHour(b) }
         guard !hr.isEmpty else { return .empty }
 
         // 1) Bucket HR + R-R into LOCAL hour-of-day buckets, keyed by the bucket start

@@ -7,41 +7,40 @@ struct StressView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var store: DayStore
     @Environment(\.scenePhase) private var phase
-    @State private var r: DaytimeStress.Result?
+    @State private var a: Awake?
     @State private var at: Int?
-    @State private var past = false          // early in the day there's nothing yet, so it shows yesterday
+    private var past: Bool { a?.past == true }          // just up, there's nothing yet, so it shows the day before
 
     var body: some View {
         Page { BackHeader("Back") } content: {
-            if let r, let now = r.timeline.last(where: { $0.level != nil })?.level {
-                PageTitle(title(r, now), line(r))
-                chart(r).padding(.top, 26)
+            if let a, let last = a.r.timeline.last(where: \.hasData)?.level {
+                let r = a.r, now = a.now
+                PageTitle(title(r, now ?? last), line(r))
+                chart(a).padding(.top, 26)
                 Section2(past ? "Yesterday" : "Today")
-                if !past { Row("Right now", value: word(now), first: true) }
-                Row("Time tense", value: r.highStressMinutes == 0 ? "None" : Fmt.hours(Double(r.highStressMinutes)), first: past)
+                if let now { Row("Right now", value: word(now), first: true) }
+                Row("Time tense", value: r.highStressMinutes == 0 ? "None" : Fmt.hours(Double(r.highStressMinutes)), first: now == nil)
                 if let p = r.peak, let l = p.level, l >= 1.5 { Row("Most tense at", value: Fmt.clock(p.startTs)) }
                 Row("Breathe", "A few slow minutes to calm down") { path.append(.breathe) }
                 Text("Your heart beats faster than normal while you hardly move. Coffee, excitement and illness count too. Exercise doesn’t.")
                     .font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
-            } else if r != nil { PageTitle("Nothing yet today.", "Wear your strap for an hour or two while you’re awake.") }
+            } else if a != nil { PageTitle("Nothing yet today.", "Wear your strap for an hour or two while you’re awake.") }
         }
         .task(id: "\(store.version)\(phase)") {
             guard phase == .active else { return }
-            let x = await StressDayCurve.today(repo: model.repo, personalBaseline: true)?.result
-            if let x, !x.scored.isEmpty { r = x; past = false; return }
-            let end = Calendar.current.startOfDay(for: Date()).addingTimeInterval(-1)
-            let y = await StressDayCurve.today(repo: model.repo, now: end, personalBaseline: true)?.result
-            past = y?.scored.isEmpty == false; r = y ?? .empty
+            let x = await store.awake()
+            if let x, !x.r.scored.isEmpty { a = x; return }
+            a = await store.awake(1) ?? x ?? Awake(from: 0, to: 0, naps: [], past: false)
         }
     }
     private func word(_ l: Double) -> String { l < 1 ? "Low" : l < 2 ? "Medium" : "High" }
     private func title(_ r: DaytimeStress.Result, _ now: Double) -> String { past ? (r.highStressMinutes >= 120 ? "Yesterday was tense." : "Yesterday was calm.") : r.sustainedHigh ? "Tense for hours now." : now >= 2 ? "Tense right now." : r.highStressMinutes >= 120 ? "A tense day." : "A calm day so far." }
     private func line(_ r: DaytimeStress.Result) -> String { past ? "Today’s stress shows after an hour or two awake." : r.sustainedHigh || r.highStressMinutes >= 60 ? "A few slow breaths can help." : "Your heart is doing what it should at rest." }
 
-    private func chart(_ r: DaytimeStress.Result) -> some View {
-        let p = r.timeline, rows = 14, sel = at.flatMap { p.indices.contains($0) ? p[$0] : nil }
+    private func chart(_ a: Awake) -> some View {
+        let r = a.r, p = a.points, rows = 14, sel = at.flatMap { p.indices.contains($0) ? p[$0] : nil }
         return VStack(alignment: .leading, spacing: 14) {
-            Text(sel.map { "\(Fmt.clock($0.startTs)): " + ($0.level.map { word($0) } ?? ($0.maskedForActivity ? "you were moving" : "no data")) } ?? "Since \(p.first.map { Fmt.clock($0.startTs) } ?? "this morning")")
+            Text(sel.map { "\(Fmt.clock($0.startTs)): " + ($0.level.map { word($0) } ?? ($0.maskedForActivity ? "you were moving" : a.napping($0.startTs) ? "you were asleep" : "no data")) } ?? "Since \(p.first.map { Fmt.clock($0.startTs) } ?? "this morning")")
                 .font(.g(15)).monospacedDigit().foregroundStyle(sel == nil ? C.grey : .white)
             GeometryReader { g in
                 Dots(p.map { Int(($0.level ?? -1) * 10) }) { s in

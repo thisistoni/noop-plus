@@ -61,7 +61,7 @@ struct Ecg: Codable, Identifiable, Hashable {
                 if heard { UserDefaults.standard.set(want, forKey: key) }
                 if !heard, Date().timeIntervalSince(began) > 9 { if tried { fail("Your strap didn’t send anything. Make sure it’s a WHOOP MG and close the WHOOP app.") } else { await unlock() }; return }
                 if !m.live.connected { fail("The strap lost its connection."); return }
-                if heard, samples.isEmpty, Date().timeIntervalSince(began) > 30 { fail("Nothing to read yet. Touch both sides of the clasp and keep your fingers there."); return }
+                if heard, samples.isEmpty, Date().timeIntervalSince(began) > 30 { fail("Nothing to read yet. Hold both metal sides of the clasp and keep your fingers there."); return }
                 if heard, Date().timeIntervalSince(last) > 8 { samples.count >= 2500 ? finish(nil) : fail("The recording stopped. Try again and keep your fingers still."); return }
                 if Date().timeIntervalSince(began) > 80 { samples.count >= 2500 ? finish(nil) : fail("There wasn’t enough contact. Press a little firmer."); return }
             }
@@ -134,7 +134,7 @@ struct EcgView: View {
     var body: some View {
         Page { BackHeader("Body") } content: {
             PageTitle("ECG", "The electrical signal of your heart, in 40 seconds.").padding(.bottom, 16)
-            if let e = all.first { Strip(samples: Array(e.samples.dropFirst(300).prefix(500))).frame(height: 110) } else { VStack(spacing: 6) { Hands(); Text("Touch both sides of the clasp with your other hand").font(.g(15)).foregroundStyle(C.grey).multilineTextAlignment(.center) }.frame(maxWidth: .infinity).padding(.vertical, 10) }
+            if let e = all.first { Strip(samples: Array(e.samples.dropFirst(300).prefix(500))).frame(height: 110) } else { VStack(spacing: 16) { Hands(); Text("Hold both metal sides with your other hand").font(.g(15)).foregroundStyle(C.grey).multilineTextAlignment(.center) }.frame(maxWidth: .infinity).padding(.vertical, 10) }
             Button("Record") { Haptic.tick(); recording = true }.buttonStyle(Big()).padding(.top, 18).disabled(!ready).opacity(ready ? 1 : 0.4)
             if !ready { Text(live.connected ? "This needs a WHOOP MG. The 5.0 and 4.0 have no electrodes." : "Connect your strap first.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 10) }
             if !all.isEmpty {
@@ -143,7 +143,6 @@ struct EcgView: View {
                     Row(Fmt.string(e.at, "EEE d MMM, HH:mm"), e.clear, value: e.bpm.map { "\($0) bpm" } ?? "", first: i == 0) { path.append(.ecgOne(e)) }
                 }
             }
-            Text("Not a medical device.").font(.g(13)).foregroundStyle(C.faint).padding(.top, 22)
         }
         .onAppear { all = Ecg.all() }
         .fullScreenCover(isPresented: $recording, onDismiss: { all = Ecg.all() }) { EcgRecording { e in recording = false; if let e { path.append(.ecgOne(e)) } } }
@@ -160,20 +159,28 @@ struct EcgView: View {
 }
 
 /// The strap with the two places to touch.
+/// The strap, with a light where thumb and index finger go. Our own render, see scripts/band.
 private struct Hands: View {
-    @State private var on = false
+    var height: CGFloat = 286
     @Environment(\.accessibilityReduceMotion) private var calm
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 22).stroke(C.faint, lineWidth: 2).frame(width: 190, height: 64)
-            RoundedRectangle(cornerRadius: 9).fill(C.card).frame(width: 96, height: 44)
-            HStack(spacing: 96) { finger; finger }
+        Image("Band").resizable().scaledToFit().overlay {
+            GeometryReader { g in
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: calm)) { t in
+                    let p = calm ? 0.35 : (t.date.timeIntervalSinceReferenceDate / 1.8).truncatingRemainder(dividingBy: 1)
+                    ForEach([CGPoint(x: 0.655, y: 0.428), CGPoint(x: 0.07, y: 0.29)], id: \.x) { spot($0, g.size, p) }
+                }
+            }
         }
-        .frame(height: 120).onAppear { if !calm { withAnimation(.easeInOut(duration: 1.3).repeatForever()) { on = true } } }
-        .accessibilityLabel("Touch both sides of the clasp")
+        .frame(height: height).accessibilityElement().accessibilityLabel("The strap. Hold both metal sides of the clasp")
     }
-    private var finger: some View {
-        ZStack { Circle().fill(.white.opacity(0.12)).frame(width: 46, height: 46).scaleEffect(on ? 1.25 : 0.8); Circle().fill(.white).frame(width: 20, height: 20) }
+    private func spot(_ at: CGPoint, _ s: CGSize, _ p: Double) -> some View {
+        let h = s.height / 286
+        return ZStack {
+            Circle().stroke(C.blue, lineWidth: 2).frame(width: 20 * h, height: 20 * h).scaleEffect(1 + 1.5 * p).opacity(1 - p)
+            Circle().fill(C.blue).frame(width: 16 * h, height: 16 * h).shadow(color: C.blue.opacity(0.9), radius: 9)
+        }
+        .position(x: s.width * at.x, y: s.height * at.y)
     }
 }
 
@@ -197,17 +204,17 @@ private struct EcgRecording: View {
         .onDisappear { r.stop() }
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         #if DEBUG
-        .onAppear { if CommandLine.arguments.contains("--ecg") { r.pretend(CommandLine.arguments.contains("--ecg-done") ? 0.2 : 1) } }
+        .onAppear { if CommandLine.arguments.contains("--ecg"), !CommandLine.arguments.contains("--ecg-intro") { r.pretend(CommandLine.arguments.contains("--ecg-done") ? 0.2 : 1) } }
         #endif
     }
     private var intro: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitle("Sit down and relax.", "It takes about 40 seconds.")
             Spacer(minLength: 0)
-            Hands().scaleEffect(1.25).frame(maxWidth: .infinity)
+            Hands().frame(maxWidth: .infinity)
             Spacer(minLength: 0)
             Row("1. Rest both arms on a table", first: true)
-            Row("2. Touch both sides of the clasp", "With thumb and index finger of your other hand")
+            Row("2. Hold both metal sides of the clasp", "With thumb and index finger of your other hand")
             Row("3. Keep still and don’t talk")
             Row(title: "The strap is on my") { Picker("Wrist", selection: $left) { Text("left wrist").tag(true); Text("right wrist").tag(false) }.tint(.white) }
             Button("Start") { Haptic.tick(); r.start(model, left: left) }.buttonStyle(Big()).padding(.top, 14).padding(.bottom, 12)
@@ -216,9 +223,9 @@ private struct EcgRecording: View {
     private var running: some View {
         VStack(alignment: .leading, spacing: 0) {
             let wait = r.step == .starting
-            PageTitle(wait ? "Touch the clasp." : !r.touching ? "Keep touching." : r.progress >= 1 ? "Done." : "Hold still.", wait ? "Waiting for the signal." : r.touching ? "\(max(0, Int((1 - r.progress) * 38))) seconds left" : "The contact was lost for a moment.").monospacedDigit()
+            PageTitle(wait ? "Hold the clasp." : !r.touching ? "Keep touching." : r.progress >= 1 ? "Done." : "Hold still.", wait ? "Waiting for the signal." : r.touching ? "\(max(0, Int((1 - r.progress) * 38))) seconds left" : "The contact was lost for a moment.").monospacedDigit()
             Spacer(minLength: 0)
-            if wait { Hands().scaleEffect(1.25).frame(maxWidth: .infinity) } else { LiveStrip(r: r).frame(height: 230).padding(.horizontal, -24) }
+            if wait { Hands().frame(maxWidth: .infinity) } else { LiveStrip(r: r).frame(height: 230).padding(.horizontal, -24) }
             Spacer(minLength: 0)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(tight: r.bpm.map(String.init) ?? "–", -4).font(.fixed(84)).monospacedDigit().contentTransition(.numericText()); Text("bpm").font(.g(20)).foregroundStyle(C.grey)
@@ -325,7 +332,7 @@ enum EcgPaper {
             func words() {
                 text("ECG, single lead", left, 10 * mm, 17, .semibold)
                 text("\(Fmt.string(e.at, "d MMMM yyyy, HH:mm"))   Average heart rate \(e.bpm.map { "\($0) bpm" } ?? "not available")   \(e.left ? "Left" : "Right") wrist to the other hand   Signal: \(e.clear.lowercased())", left, 18 * mm, 10)
-                text("25 mm per second. The height is not calibrated in millivolts. Recorded with a WHOOP MG and Noop+, which is not a medical device.", left, 191 * mm, 9, .regular, .darkGray)
+                text("25 mm per second. The height is not calibrated in millivolts. Recorded with a WHOOP MG and Noop+.", left, 191 * mm, 9, .regular, .darkGray)
             }
             let (lo, hi) = reach(e.samples[...])
             for at in 0..<max(4, Int((e.seconds / 10).rounded(.up))) {
