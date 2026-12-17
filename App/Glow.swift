@@ -91,13 +91,19 @@ struct Glow: View {
                 c.drawLayer { k in
                     k.drawLayer { b in b.opacity = 0.55; b.addFilter(.blur(radius: big ? 16 : 8)); b.stroke(line, with: shade(.deep, s.height, pad), style: .init(lineWidth: big ? 12 : 7, lineCap: .round, lineJoin: .round)) }
                     k.drawLayer { b in b.opacity = 0.6; b.addFilter(.blur(radius: big ? 5 : 2.5)); b.stroke(line, with: shade(.blue, s.height, pad), style: .init(lineWidth: big ? 4.5 : 3, lineCap: .round, lineJoin: .round)) }
-                    k.stroke(line, with: shade(.pure, s.height, pad), style: .init(lineWidth: big ? 2.5 : 2, lineCap: .round, lineJoin: .round))
+                    // Blue in the past, and white towards now. Never grey.
+                    k.stroke(line, with: shade(.blue, s.height, pad), style: .init(lineWidth: big ? 2.5 : 2, lineCap: .round, lineJoin: .round))
+                    k.drawLayer { b in
+                        b.stroke(line, with: shade(.pure, s.height, pad), style: .init(lineWidth: big ? 2.5 : 2, lineCap: .round, lineJoin: .round))
+                        b.blendMode = .destinationIn
+                        b.fill(Path(CGRect(x: -pad, y: -pad, width: full.width, height: full.height)), with: .linearGradient(Gradient(colors: [.white.opacity(0), .white]), startPoint: CGPoint(x: s.width * 0.1, y: 0), endPoint: CGPoint(x: s.width * 0.9, y: 0)))
+                    }
                     for (i, tint) in marks where l.p.indices.contains(i) {
                         let q = l.p[i], r: CGFloat = big ? 4 : 2.6
                         k.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: 2 * r, height: 2 * r)), with: .color(Self.mix(tint, tint, 0)))
                     }
                     k.blendMode = .destinationIn
-                    k.fill(Path(CGRect(x: -pad, y: -pad, width: full.width, height: full.height)), with: .linearGradient(Gradient(colors: [.white.opacity(0.4), .white]), startPoint: .zero, endPoint: CGPoint(x: s.width * 0.8, y: 0)))
+                    k.fill(Path(CGRect(x: -pad, y: -pad, width: full.width, height: full.height)), with: .linearGradient(Gradient(colors: [.white.opacity(0.7), .white]), startPoint: .zero, endPoint: CGPoint(x: s.width * 0.8, y: 0)))
                 }
             }
             .padding(-pad)
