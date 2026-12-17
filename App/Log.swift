@@ -36,8 +36,9 @@ extension Moments {
     }
 }
 
-/// "Log" on Today: one tap when it happens.
+/// "Log" on Today: one tap when it happens. On an earlier day a tap asks for the time on that day.
 struct LogChips: View {
+    let d: Day
     @Binding var path: [Route]
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var tags = Tags.shared
@@ -46,28 +47,28 @@ struct LogChips: View {
     @State private var adding: AddLog.Start?
 
     var body: some View {
-        let today = notes.entries(model).filter { Calendar.current.isDateInToday($0.at) }
+        let today = notes.entries(model).filter { Calendar.current.isDate($0.at, inSameDayAs: d.date) }
         Section2("Log")
         // One line that's always there, so nothing below moves when it changes.
         HStack(spacing: 10) {
             if let l = last, model.moments.contains(l) {
-                Text("\(notes.note(l)) at \(Fmt.string(l, "HH:mm"))").foregroundStyle(C.sub)
+                Text("\(notes.note(l)) \(Calendar.current.isDateInToday(l) ? "at" : Fmt.string(l, "EEE d MMM") + ",") \(Fmt.string(l, "HH:mm"))").foregroundStyle(C.sub)
                 Button("Undo") { Haptic.tick(); withAnimation(.snappy(duration: 0.2)) { notes.delete(l, model); last = nil } }.foregroundStyle(.white).buttonStyle(Press())
             } else {
-                Text("Tap it when it happens. Over time you’ll see what it does.").foregroundStyle(C.grey)
+                Text(d.offset == 0 ? "Tap it when it happens. Over time you’ll see what it does." : "Forgot something? Tap it to add it to \(d.offset == 1 ? "yesterday" : d.name).").foregroundStyle(C.grey)
             }
         }
         .font(.g(15)).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
         Wrap(spacing: 8) {
             ForEach(tags.list, id: \.self) { t in
                 let n = today.filter { $0.tag == t }.count
-                chip(n == 0 ? t : n == 1 ? "\(t) ✓" : "\(t) \(n)×", on: n > 0) { log(t) }
+                chip(n == 0 ? t : n == 1 ? "\(t) ✓" : "\(t) \(n)×", on: n > 0) { if d.offset == 0 { log(t) } else { adding = .init(tag: t, day: d.date) } }
                     .contextMenu {
-                        Button("Earlier today or yesterday", systemImage: "clock") { adding = .init(tag: t) }
+                        if d.offset == 0 { Button("Earlier today or yesterday", systemImage: "clock") { adding = .init(tag: t) } }
                         if let e = today.last(where: { $0.tag == t }) { Button("Remove the one at \(Fmt.string(e.at, "HH:mm"))", systemImage: "minus.circle", role: .destructive) { notes.delete(e.at, model) } }
                     }
             }
-            chip("+", on: false) { adding = .init(tag: "") }.accessibilityLabel("Log something else")
+            chip("+", on: false) { adding = .init(tag: "", day: d.offset == 0 ? nil : d.date) }.accessibilityLabel("Log something else")
         }
         .padding(.top, 12)
         Row("What it does", "To your heart, your sleep and your recovery") { path.append(.journal) }.padding(.top, 16)
@@ -88,7 +89,10 @@ struct LogChips: View {
 
 /// Something new, or something from earlier.
 struct AddLog: View {
-    struct Start: Identifiable { let tag: String; var id: String { tag } }
+    struct Start: Identifiable {
+        let tag: String; var day: Date? = nil       // an earlier day: the time starts at this time of day on it
+        var id: String { tag + (day.map { "\($0.timeIntervalSince1970)" } ?? "") }
+    }
     let start: Start
     let done: (Date) -> Void
     @EnvironmentObject private var model: AppModel
@@ -100,19 +104,25 @@ struct AddLog: View {
 
     var body: some View {
         Text(start.tag.isEmpty ? "Log something" : start.tag).font(.g(20, .medium)).tracking(-0.2).accessibilityAddTraits(.isHeader)
-        Text(start.tag.isEmpty ? "It stays in your list for next time." : "When was it?").font(.g(15)).foregroundStyle(C.sub).padding(.top, 4)
+        Text(start.tag.isEmpty ? "It stays in your list for next time." : start.day.map { "When was it on \(Fmt.string($0, "EEEE d MMMM"))?" } ?? "When was it?").font(.g(15)).foregroundStyle(C.sub).padding(.top, 4)
         if start.tag.isEmpty {
             TextField("Coffee, nap, argument, late screen", text: $text).font(.g(17)).focused($focus).submitLabel(.done).onSubmit(save)
                 .padding(.horizontal, 18).frame(height: 56).background(Color(hex: 0x0B0D11), in: RoundedRectangle(cornerRadius: 18)).padding(.top, 14)
         }
-        Row(title: "When", first: true) { DatePicker("", selection: $at, in: Date().addingTimeInterval(-7 * 86_400)...Date()).labelsHidden().tint(C.blue) }.padding(.top, 6)
+        Row(title: "When", first: true) { DatePicker("", selection: $at, in: Date().addingTimeInterval(-31 * 86_400)...Date()).labelsHidden().tint(C.blue) }.padding(.top, 6)
         Button("Save", action: save).buttonStyle(Big()).padding(.top, 14).disabled(start.tag.isEmpty && Tags.clean(text).isEmpty)
-            .onAppear { text = start.tag; focus = start.tag.isEmpty; if !start.tag.isEmpty { at = Date().addingTimeInterval(-3600) } }
+            .onAppear {
+                text = start.tag; focus = start.tag.isEmpty
+                if let day = start.day {
+                    let c = Calendar.current, now = c.dateComponents([.hour, .minute], from: Date())
+                    at = c.date(bySettingHour: now.hour ?? 12, minute: (now.minute ?? 0) / 5 * 5, second: 0, of: day) ?? day
+                } else if !start.tag.isEmpty { at = Date().addingTimeInterval(-3600) }
+            }
     }
     private func save() {
         guard let t = tags.add(text) else { return }
         Haptic.tick(); Moments.shared.log(t, at: at, model)
-        if abs(at.timeIntervalSinceNow) < 120 { done(model.moments.last { Moments.shared.note($0) == t } ?? at) }
+        done(model.moments.filter { Moments.shared.note($0) == t }.min { abs($0.timeIntervalSince(at)) < abs($1.timeIntervalSince(at)) } ?? at)
         dismiss()
     }
 }

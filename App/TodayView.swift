@@ -152,7 +152,7 @@ private struct DayContent: View {
         if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
-        if d.offset == 0, store.oldest > 0 { LogChips(path: $path) }
+        if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
     }
 
     // MARK: The three scores
