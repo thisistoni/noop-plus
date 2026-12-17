@@ -36,3 +36,4 @@ Changed here:
 - `RecoveryScorer.skinTempDevForScore`, `CycleForecast.secondHalf`: in the warm second half of a logged cycle, up to 0.3 °C of extra warmth no longer lowers recovery.
 - `IntelligenceEngine.sleepWearRescoreFlagKey` v2: the full-history rescore runs once more, so stored past scores follow these rules.
 - `SleepRegularity`: the Sleep Regularity Index from each night's bed and wake times over the last week, used for the sleep score's regular-hours part (app and `IntelligenceEngine`) in place of 1 minus the variation in night length; recovery keeps reading the night on its own.
+- `SleepStager.mergePeriods` (upstream #2849): a short run is no longer absorbed into a neighbour across a data gap longer than `maxGapMin`, so a few still minutes before hours on the charger can't drag the night into the gap and get it dropped as off-wrist.
