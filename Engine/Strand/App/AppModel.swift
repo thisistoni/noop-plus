@@ -340,19 +340,8 @@ final class AppModel: ObservableObject {
             BatteryNotifier.onCriticalBattery(pct: Int(pct.rounded()),
                                               charging: self.live.charging,
                                               enabled: self.behavior.batteryAlerts)
-            // 2. Bedtime night-guard: near the LEARNED habitual bedtime, does the strap actually clear
-            //    tonight? Uses the cutoff-aware runtime (the raw estimate is time-to-0%, and the strap
-            //    dies ~10% above that — ~6 h of phantom runway at this user's drain). Cold-start (no
-            //    learned midsleep / too few nights) → the policy returns silent, no fabricated bedtime.
-            //    Rides the predictive toggle: it IS a prediction.
-            BatteryNotifier.onBedtimeRunway(
-                nowSecOfDay: Self.localSecOfDayNow(),
-                habitualMidsleepSec: self.habitualMidsleepCache,
-                typicalSleepHours: BatteryEstimator.typicalSleepHours(
-                    nightlyHours: self.repo.days.compactMap { $0.totalSleepMin.map { $0 / 60.0 } }),
-                usableRemainingHours: self.live.batteryEstimate.map(BatteryEstimator.usableRemainingHours),
-                charging: self.live.charging,
-                enabled: self.behavior.batteryAlerts && self.behavior.batteryPredictiveAlerts)
+            // 2. Noop+: the bedtime night-guard is the app's evening warning (`Alerts.charge`), which also works before
+            //    a bedtime is learned, so it isn't run here as well: one notice an evening.
         }
         // HR-zone haptic coaching watches the smoothed bpm.
         $bpm.sink { [weak self] hr in self?.coachZone(hr) }.store(in: &hrCancellables)

@@ -5,7 +5,8 @@ import WhoopStore
 /// every page, the alarm, the notifications, the server and the stored scores read the same numbers.
 ///
 /// **Need.** Starts at the age's target (8 h for adults, 9 h under 18) and learns from nights that say something
-/// about need: the person woke without the Noop+ alarm (none set, or up at least 20 minutes before it) and the
+/// about need: the person woke without the Noop+ alarm (none set, or up at least 20 minutes before the earliest
+/// time it held that night: a smart alarm's early time only once one was on the strap) and the
 /// night before wasn't short. Naps since the night before count with it. After 7 such nights within six weeks
 /// it moves toward their median, fully at 21 nights, by at most 15 minutes a week, and stays within 7:00 to 9:30
 /// (6:30 with 20 nights and no sign of sleep pressure). People who restrict sleep sleep long when they can,
@@ -78,6 +79,17 @@ public enum SleepBook {
             if let a = first[day] { return end <= a - Int(SleepBook.wokeBeforeAlarmMin * 60) ? .own : .alarm }
             if let since, day >= since { return .own }
             return used ? .unknown : .own
+        }
+        /// Brings `first` up to date at `now`. A moment still ahead follows the plan's latest time and is set again
+        /// each time; one that has passed stays. `held`: times the strap held or was sent. One that came while it was
+        /// held may have buzzed, even if it was moved or cleared later, so it counts on its own day; one moved before
+        /// it came never could. Only the last two days of them, so a stale time on the strap can't mark old mornings.
+        public static func note(_ old: [String: Int], latest: Int?, held: [Int], now: Int, day: (Int) -> String) -> [String: Int] {
+            var m = old.filter { $0.value <= now && $0.value > now - 400 * 86_400 }
+            func could(_ at: Int) { let k = day(at); m[k] = min(m[k] ?? .max, at) }
+            if let l = latest, l > now { could(l) }
+            for at in held where at > now - 2 * 86_400 && at <= now { could(at) }
+            return m
         }
     }
 

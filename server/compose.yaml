@@ -7,5 +7,7 @@ services:
     # environment:
     #   PUBLIC_URL: https://noop.example.com   # only if the address isn't recognised on its own
     #   TRUST_PROXY: 1                         # behind Caddy, Traefik or Nginx. Behind a Cloudflare tunnel: cloudflare-tunnel
+    #   WEBHOOK_URL: https://ha.example.com/api/webhook/noop   # tell another service when a day is ready
+    #   WEBHOOK_SECRET: whsec_...                              # echo whsec_$(openssl rand -base64 32)
 volumes:
   noop-plus:

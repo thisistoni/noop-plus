@@ -53,6 +53,7 @@ enum Alert: String, CaseIterable, Identifiable {
         center.setNotificationCategories([UNNotificationCategory(identifier: "workout", actions: [save, no], intentIdentifiers: [])])
         s.$version.dropFirst().debounce(for: .seconds(4), scheduler: DispatchQueue.main).sink { [weak self] _ in Task { await self?.changed() } }.store(in: &bag)
         s.$details.dropFirst().debounce(for: .seconds(3), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.glance() }.store(in: &bag)
+        m.live.$batteryPct.combineLatest(m.live.$charging).dropFirst().debounce(for: .seconds(5), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.charge() }.store(in: &bag)
         Task { await refresh() }
     }
     func refresh() async {
@@ -68,7 +69,7 @@ enum Alert: String, CaseIterable, Identifiable {
 
     private func changed() async {
         guard store.loaded else { return }
-        glance(); await look(); bedtime()
+        glance(); await look(); bedtime(); charge()
         guard let t = store.today else { return }
         let now = Date(), hour = Calendar.current.component(.hour, from: now)
         // The first version of a night can still grow, so it has to be over for a while.
@@ -115,6 +116,30 @@ enum Alert: String, CaseIterable, Identifiable {
         let c = UNMutableNotificationContent(); c.title = "Bed by \(Fmt.clock(minutes: b))"; c.sound = .default
         c.body = "That gives you \(Fmt.hours(Double(w - b - 10))) before \(store.wakePhrase) at \(Fmt.clock(minutes: w))."
         center.add(UNNotificationRequest(identifier: "bedtime", content: c, trigger: UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at), repeats: false)))
+    }
+
+    /// "Charge it this evening", once a day: from 18:00, or right away if that has begun, when the strap would stop before
+    /// the coming night ends, with a reserve. Before its use is measured it goes by the model's rated life.
+    private func charge() {
+        let id = "battery-evening", l = model.live, cal = Calendar.current, now = Date()
+        guard on(.battery), allowed == true, let pct = l.batteryPct ?? store.savedBattery, l.charging != true else { return center.removePendingNotificationRequests(withIdentifiers: [id]) }
+        // This evening until bedtime has passed (23:00 when unknown, midnight for a bedtime after it), then tomorrow's.
+        let b = store.bedtime.map { ($0 % 1440 + 1440) % 1440 }, late = b.map { $0 >= 18 * 60 ? $0 : $0 < 12 * 60 ? 1439 : 23 * 60 } ?? 23 * 60
+        let day = cal.startOfDay(for: now), today = now < day.addingTimeInterval(Double(late) * 60)
+        guard let eve = cal.date(byAdding: .day, value: today ? 0 : 1, to: day).map({ $0.addingTimeInterval(18 * 3600) }) else { return }
+        // The night ends at the alarm or the usual time, at 9:00 while neither is known.
+        let w = store.wake ?? 9 * 60, start = cal.startOfDay(for: eve)
+        guard let end = [0, 1, 2].map({ start.addingTimeInterval(Double($0 * 1440 + w) * 60) }).first(where: { $0 > eve }) else { return }
+        let usable = BatteryEstimator.usableHours(soc: pct, estimate: l.batteryEstimate, ratedHours: l.batteryRatedHours)
+        guard let at = BatteryEstimator.eveningWarning(now: Int(now.timeIntervalSince1970), evening: Int(eve.timeIntervalSince1970), nightEnd: Int(end.timeIntervalSince1970),
+                                                       soc: pct, usableHours: usable, charging: l.charging) else { return center.removePendingNotificationRequests(withIdentifiers: [id]) }
+        let key = Repository.localDayKey(eve)
+        guard d.string(forKey: "alert.done." + id) != key else { return }
+        d.set(key, forKey: "alert.done." + id)
+        let c = UNMutableNotificationContent(); c.title = "Charge your strap this evening"; c.sound = .default
+        c.body = "At \(Int(pct.rounded()))% it would stop before you get up at \(Fmt.clock(minutes: w))."
+        let t = Date(timeIntervalSince1970: TimeInterval(at))
+        center.add(UNNotificationRequest(identifier: id, content: c, trigger: t.timeIntervalSince(now) < 5 ? nil : UNCalendarNotificationTrigger(dateMatching: cal.dateComponents([.year, .month, .day, .hour, .minute], from: t), repeats: false)))
     }
 
     // MARK: Widgets

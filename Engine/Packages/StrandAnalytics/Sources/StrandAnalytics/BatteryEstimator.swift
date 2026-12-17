@@ -469,6 +469,32 @@ public enum BatteryEstimator {
     /// midsleep to wake. The ONE place that rounding lives, so every reader of the learned night
     /// (`bedtimeSec`, `NightStandDown.band`) derives the same edges. Callers guard `sleepHours > 0`;
     /// the Kotlin twin is `BatteryEstimator.halfNightSec`.
+    // MARK: - Noop+: the evening warning
+
+    /// Hours the strap should still have above the cutoff when the coming night ends.
+    public static let nightReserveHours: Double = 3
+    /// At this charge or more there's never a warning: a fit from a few readings mustn't alarm at a comfortable level.
+    public static let comfortableSocPct: Double = 50
+
+    /// The hours above the cutoff to count on: the measured use once it's known, before that the model's rated life.
+    public static func usableHours(soc: Double, estimate: Estimate?, ratedHours: Double) -> Double {
+        // The measured rate, applied to `soc`: the charge shown can be newer than the estimate's last reading.
+        let perPct = estimate.flatMap { $0.source == .measured && $0.currentSoc > 0 ? $0.remainingHours / $0.currentSoc : nil } ?? ratedHours / 100
+        return usableRemainingHours(remainingHours: max(0, soc) * perPct, currentSoc: soc)
+    }
+
+    /// Whether the strap stops before `hours` from now are over, with the reserve.
+    public static func short(usableHours: Double, hours: Double, soc: Double) -> Bool {
+        soc < comfortableSocPct && usableHours < hours + nightReserveHours
+    }
+
+    /// When to say the strap won't last until the end of the coming night: at `evening`, or right away if that has
+    /// begun. Nil while charging, or when it lasts.
+    public static func eveningWarning(now: Int, evening: Int, nightEnd: Int, soc: Double, usableHours: Double, charging: Bool?) -> Int? {
+        guard charging != true, nightEnd > now, short(usableHours: usableHours, hours: Double(nightEnd - now) / 3600, soc: soc) else { return nil }
+        return max(now, evening)
+    }
+
     public static func halfNightSec(sleepHours: Double) -> Int {
         Int((sleepHours * 1800).rounded())
     }

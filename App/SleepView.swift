@@ -29,6 +29,7 @@ struct SleepView: View {
         .background(Color.black.ignoresSafeArea())
         .formulaSheet($sheet)
         .sheet(item: $draft) { d in Sheet { SleepSheet(d: d) } }
+        .task(id: "\(offset) \(store.version)") { if let d = store.day(offset) { await store.lookWhy(d) } }
         #if DEBUG
         .task {
             // `--sleep 1:night` goes back a day and opens its times. `nap` and `add` work too.
@@ -95,7 +96,7 @@ struct SleepView: View {
         let aim = d.book?.aim ?? SleepBook.prior(age: nil), short = aim.rounded() - min.rounded()          // from the minutes on screen, so 7:04 h less 6:49 h is 15 min
         Headline(value: d.sleepScore.map { String(Int($0.rounded())) } ?? "–", name: "Sleep score",
                  line: store.rescoring ? "Working out your scores again." : d.night.map { "Asleep from \(Fmt.clock($0.start)) to \(Fmt.clock($0.end))" } ?? "Asleep for \(Fmt.span(min))",
-                 info: d.sleepScore == nil ? nil : { sheet = .sleep(d) })
+                 info: { sheet = .sleep(d) })
         if let n = d.night, !n.stages.isEmpty { DepthChart(n: n, change: store.canEdit(n, d) ? { draft = SleepDraft(n, nap: false) } : nil) }
         // Minutes with no readings at all count as neither, so they're said once, quietly, when there are some.
         if let u = d.night?.unrecordedMin, u >= 1 {
@@ -174,9 +175,10 @@ struct SleepView: View {
 
     private func empty(_ d: Day) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(d.offset == 0 ? (store.oldest == 0 ? "Your first night shows up here." : "Last night isn’t in yet.") : "No sleep recorded that night.")
+            let why = store.oldest == 0 ? .unknown : store.noScore(.sleep, d), known = why != .unknown && why != .syncing
+            Text(d.offset == 0 ? (store.oldest == 0 ? "Your first night shows up here." : known ? "No sleep recorded last night." : "Last night isn’t in yet.") : "No sleep recorded that night.")
                 .font(.g(30, .medium)).tracking(-0.45)
-            Text(d.offset > 0 ? "The strap was off, or its battery was empty." : "It appears once your strap has synced.").font(.g(17)).foregroundStyle(C.sub)
+            Text(known || d.offset > 0 ? why.line(.sleep, d) : "It appears once your strap has synced.").font(.g(17)).foregroundStyle(C.sub)
         }
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 270, alignment: .leading).padding(.top, 64).frame(minHeight: 190, alignment: .top)
     }
@@ -225,8 +227,9 @@ struct SleepView: View {
         guard live.charging != true, let pct = live.batteryPct ?? store.savedBattery else { return false }
         let day = Calendar.current.startOfDay(for: Date()), now = Date()
         guard let b = [bed, bed + 1440].map({ day.addingTimeInterval(Double($0) * 60) }).first(where: { $0 > now }) else { return false }
-        let up = b.addingTimeInterval(Double((wake - bed + 1440) % 1440) * 60), left = live.batteryEstimate?.remainingHours ?? pct / 100 * live.batteryRatedHours
-        return left < up.timeIntervalSince(now) / 3600 + 1
+        let up = b.addingTimeInterval(Double((wake - bed + 1440) % 1440) * 60)
+        // Until the strap stops near 10%, with a reserve, the same as the evening notification.
+        return BatteryEstimator.short(usableHours: BatteryEstimator.usableHours(soc: pct, estimate: live.batteryEstimate, ratedHours: live.batteryRatedHours), hours: up.timeIntervalSince(now) / 3600, soc: pct)
     }
     private func end(_ i: Glyph, _ c: Color, _ t: String, _ n: String) -> some View {
         VStack(spacing: 3) {

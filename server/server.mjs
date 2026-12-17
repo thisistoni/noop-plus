@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
+import { webhook } from './hook.mjs'
 import { handle } from './mcp.mjs'
 import { fetchJson, peer, TUNNEL, trustOk, tunnelUnset } from './net.mjs'
 import * as pages from './pages.mjs'
@@ -39,7 +40,7 @@ const WORDS = ('amber apple arrow bamboo beach berry birch cactus canyon cedar c
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const isLocal = h => /^([\w-]+|[\w.-]+\.local|127(\.\d+){3}|10(\.\d+){3}|192\.168(\.\d+){2}|169\.254(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|\[[\da-f:]+\])(:\d+)?$/i.test(h)
 
-export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustProxy = process.env.TRUST_PROXY?.trim(), slow = 1000, fetchClient = fetchJson } = {}) {
+export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustProxy = process.env.TRUST_PROXY?.trim(), slow = 1000, fetchClient = fetchJson, hook = webhook(store) } = {}) {
   /** This server's address as seen from outside. Proxies often hide that they speak https, so only local addresses count as http. */
   const base = q => {
     if (publicUrl) return publicUrl.replace(/\/+$/, '')
@@ -115,8 +116,11 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
       const { put = [], drop = [] } = await readJson(q)
       const ok = x => x && KINDS.includes(x.kind) && typeof x.id === 'string' && x.id.length > 0 && x.id.length <= 120
       if (!Array.isArray(put) || !Array.isArray(drop) || !put.every(x => ok(x) && x.data && typeof x.data === 'object' && !Array.isArray(x.data)) || !drop.every(ok)) throw new Stop(400, 'Those records aren’t right')
+      const empty = !store.last('day')
       store.tx(() => { for (const x of put) store.put(x.kind, x.id, x.data); for (const x of drop) store.drop(x.kind, x.id); store.setMeta('synced', new Date().toISOString()) })
       json(r, 200, { epoch: store.meta('epoch'), stored: put.length, dropped: drop.length })
+      // After the answer, so a webhook never slows a sync down or breaks it. A first sync into an empty server only notes what's there.
+      try { hook.days(put.filter(x => x.kind === 'day').map(x => ({ date: x.id, ...x.data })), empty) } catch (e) { console.error(new Date().toISOString(), 'webhook', e.message) }
     },
     // Backups arrive in pieces, because proxies such as Cloudflare refuse large requests.
     'PUT /api/backup': async (q, r, url) => {
@@ -162,7 +166,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
     'POST /api/code': (q, r) => json(r, 200, { code: store.linkCode(true) }),
     'DELETE /api/link': (q, r) => { store.run('DELETE FROM token WHERE hash = ?', hash(bearer(q))); if (!store.linked()) announce(store); json(r, 200, {}) },
     'DELETE /api/data': (q, r) => {
-      store.tx(() => { store.run('DELETE FROM record'); store.setMeta('synced', null); store.setMeta('fields', null) })
+      store.tx(() => { store.run('DELETE FROM record'); store.run('DELETE FROM hook'); for (const k of ['synced', 'fields', 'hook-days']) store.setMeta(k, null) })
       for (const f of backups()) rmSync(join(folder, f), { force: true })
       json(r, 200, {})
     }
@@ -353,7 +357,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
     }
   }
 
-  return createServer(async (q, r) => {
+  const server = createServer(async (q, r) => {
     try {
       hint(q)
       const url = new URL(q.url, 'http://x'), key = `${q.method} ${url.pathname.replace(/(.)\/$/, '$1')}`
@@ -382,6 +386,8 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
       q.resume()
     }
   })
+  server.on('close', () => hook.stop())
+  return server
 }
 
 function announce(store) {

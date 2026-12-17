@@ -30,6 +30,9 @@ struct StressView: View {
             let x = await store.awake()
             if let x, !x.r.scored.isEmpty { a = x } else { a = await store.awake(1) ?? x ?? Awake(from: 0, to: 0, naps: [], past: false) }
             earlier = await store.stressDays()
+            #if DEBUG
+            if CommandLine.arguments.contains("--stress-new") { earlier = [] }     // as in the first days
+            #endif
         }
         #if DEBUG
         .onAppear { if let p = Debug.arg("--pick").flatMap(Int.init) { at = p } }
@@ -86,7 +89,8 @@ struct StressView: View {
                     let pw = s.width / 48, ph = s.height / CGFloat(rows)
                     return (0..<48).flatMap { i -> [Dot] in
                         let t = a.day + i * 1800, sp = h.span(t, 1800), p = a.level(t), later = !past && t > now
-                        let n = p?.level.map { max(1, Int(($0 / 3 * Double(rows)).rounded())) } ?? 0, dark = at.map { i > $0 } ?? false
+                        // Up to a third of the rows below 1, two thirds below 2, so the red top third starts exactly where the words say high.
+                        let n = p?.level.map { min(rows, Int($0 / 3 * Double(rows)) + 1) } ?? 0, dark = at.map { i > $0 } ?? false
                         return (0..<rows).map { k in
                             var c = RGB.dim, r: CGFloat = 0
                             if let sp, !later || sp.kind != .workout {
@@ -157,12 +161,14 @@ struct StressView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(["Low", "Medium", "High"][k]).font(.g(15)).foregroundStyle(C.grey)
                     Text(tight: b[k] < 60 ? "\(b[k]) min" : Fmt.hours(Double(b[k])), -0.7).font(.g(28, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
-                    Text(d.map { abs($0) < 10 ? "as usual" : "\(Self.length(abs($0))) \($0 > 0 ? "more" : "less")" } ?? (earlier == nil ? " " : "usual after 3 days"))
+                    Text(d.map { abs($0) < 10 ? "as usual" : "\(Self.length(abs($0))) \($0 > 0 ? "more" : "less")" } ?? " ")
                         .font(.g(15)).foregroundStyle(k == 2 && (d ?? 0) >= 10 ? C.runDownText : C.grey).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
             }
         }
+        // Said once across the three, in the line the differences take later, so nothing moves when they come.
+        .overlay(alignment: .bottomLeading) { if u == nil, earlier != nil { Text("Your usual shows after 3 days").font(.g(15)).foregroundStyle(C.grey).lineLimit(1) } }
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
     private static func length(_ m: Int) -> String { m < 60 ? "\(m) min" : m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min" }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
+import { hookConfig, sign, webhook } from './hook.mjs'
 import { fetchJson, isPublic, peer, TUNNEL, trustOk, tunnelUnset } from './net.mjs'
 import { makeServer } from './server.mjs'
 import { openStore } from './store.mjs'
@@ -409,4 +411,93 @@ test('only real home addresses count as local', async () => {
   const at = async host => { const r = await call('GET', '/.well-known/oauth-protected-resource/mcp', { headers: { 'x-forwarded-host': host } }); return JSON.stringify(r.j ?? r.t) }
   for (const h of ['noop.local', '192.168.1.5:8080', 'localhost:8080', '10.0.0.2']) assert.ok((await at(h)).includes('http://' + h), h)
   for (const h of ['10.evil.com', 'a.local.evil.com', '127.0.0.1.evil.com', 'noop.example.com']) assert.ok((await at(h)).includes('https://' + h), h)
+})
+
+// MARK: Webhooks
+
+const SECRET = 'whsec_' + Buffer.alloc(32, 7).toString('base64'), KEY = Buffer.alloc(32, 7)
+const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 10)) }
+const vienna = (n = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(Date.now() + n * 864e5)
+/** Something like Home Assistant: keeps what arrives, and answers with the status `answer` gives for the nth request. */
+async function receiver(answer = () => 200) {
+  const got = [], s = createServer((q, r) => { let b = ''; q.on('data', x => b += x); q.on('end', () => { got.push({ h: q.headers, body: b }); r.writeHead(answer(got.length)).end() }) })
+  await new Promise(r => s.listen(0, '127.0.0.1', r))
+  return { got, url: `http://127.0.0.1:${s.address().port}/hook`, close: () => { s.closeAllConnections(); s.close() } }
+}
+/** A server with its own data folder and a linked phone. Give `at` to start again on the same folder. */
+async function hooked(o = {}, at = mkdtempSync(join(tmpdir(), 'noop-hook-'))) {
+  const st = openStore(at), sv = makeServer(st, { slow: 0, ...o.hook !== undefined ? { hook: o.hook(st) } : {} })
+  await new Promise(r => sv.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${sv.address().port}`, token = st.issue('phone')
+  const sync = put => call('POST', '/api/sync', { base, token, body: { put } })
+  return { st, at, sync, close: (keep = false) => { sv.closeAllConnections(); sv.close(); st.close(); if (!keep) rmSync(at, { recursive: true }) } }
+}
+const dayOf = (date, x = {}) => ({ kind: 'day', id: date, data: { date, strain: 30, hrv_ms: 55, ...x } })
+const TZ = { kind: 'profile', id: 'me', data: { tz: 'Europe/Vienna' } }, FIRST = [TZ, dayOf('2021-03-01', { recovery: 50 })]     // a first sync, which is silent
+
+test('the webhook signature matches the Standard Webhooks example', () => {
+  const key = Buffer.from('MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw', 'base64')
+  assert.equal(sign(key, 'msg_p5jXN8AQM9LWM0D4loKWxJek', 1614265330, '{"test": 2432232314}'), 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=')
+})
+
+test('webhooks are off by default, and plain http to a public address or a short secret turns them off with a line in the log', async () => {
+  const lines = [], warn = l => lines.push(l)
+  assert.equal(hookConfig(undefined, SECRET, warn), null); assert.equal(lines.length, 0, 'unset is silent')
+  for (const [u, s, why] of [['https://ha.example/x', undefined, /WEBHOOK_SECRET isn’t/], ['https://ha.example/x', 'short', /too short/], ['https://ha.example/x', 'whsec_' + 'x'.repeat(20), /too short/],
+    ['http://8.8.8.8/hook', SECRET, /Use https/], ['http://[2606:4700::1]/hook', SECRET, /Use https/], ['ftp://ha.example/x', SECRET, /http or https/], ['nonsense', SECRET, /isn’t an address/]]) {
+    assert.equal(hookConfig(u, s, warn), null, u); assert.match(lines.at(-1), why)
+  }
+  assert.ok(!lines.join().includes(SECRET.slice(6)), 'the secret never shows')
+  for (const u of ['https://ha.example/api/webhook/x', 'http://192.168.1.5:8123/api/webhook/x', 'http://homeassistant.local:8123/x', 'http://n8n:5678/webhook/x']) assert.ok(hookConfig(u, SECRET, warn), u)
+  const x = await hooked()     // no option: from the environment, which the tests leave unset
+  await x.sync(FIRST); await x.sync([dayOf(vienna(), { recovery: 70, sleep_score: 80 })])
+  assert.deepEqual(x.st.all('SELECT * FROM hook'), []); assert.equal(x.st.meta('hook-days'), undefined)
+  x.close()
+})
+
+test('a webhook says a day is ready once, signed, and later only when a score really changed', async () => {
+  const rx = await receiver(), x = await hooked({ hook: st => webhook(st, { url: rx.url, secret: SECRET, settle: 0 }) }), today = vienna()
+  await x.sync([TZ, dayOf('2021-03-01', { recovery: 50, sleep_score: 60 }), dayOf(today)])
+  await x.sync([dayOf('2021-03-02', { recovery: 50, sleep_score: 60 }), dayOf(today)])
+  await new Promise(r => setTimeout(r, 100)); assert.equal(rx.got.length, 0, 'no scores yet, and old days never count')
+  await x.sync([dayOf(today, { recovery: 70, sleep_score: 80 })]); await until(() => rx.got.length)
+  const { h, body } = rx.got[0], b = JSON.parse(body)
+  assert.deepEqual(Object.keys(b), ['event', 'id', 'time', 'date', 'recovery', 'sleep_score']); assert.deepEqual([b.event, b.date, b.recovery, b.sleep_score], ['day.ready', today, 70, 80])
+  assert.equal(h['webhook-id'], b.id); assert.match(b.id, /^msg_/); assert.ok(Math.abs(Number(h['webhook-timestamp']) - Date.now() / 1000) < 5)
+  assert.equal(h['webhook-signature'], sign(KEY, b.id, h['webhook-timestamp'], body)); assert.equal(h['content-type'], 'application/json')
+  for (let i = 0; i < 3; i++) await x.sync([dayOf(today, { recovery: 70, sleep_score: 80, strain: 40 + i, hrv_ms: 60 + i })])
+  await new Promise(r => setTimeout(r, 100)); assert.equal(rx.got.length, 1, 'sent once: strain and other readings don’t count')
+  await x.sync([dayOf(today, { recovery: 72, sleep_score: 80 })]); await until(() => rx.got.length > 1)
+  assert.deepEqual(JSON.parse(rx.got[1].body).event, 'day.changed'); assert.notEqual(rx.got[1].h['webhook-id'], b.id)
+  x.close(); rx.close()
+})
+
+test('a first sync is silent, and many syncs in a row send one webhook', async () => {
+  const rx = await receiver(), x = await hooked({ hook: st => webhook(st, { url: rx.url, secret: SECRET, settle: 150 }) })
+  await x.sync([TZ, dayOf(vienna(-1), { recovery: 60, sleep_score: 70 }), dayOf(vienna(), { recovery: 70, sleep_score: 80 })])
+  await x.sync([dayOf(vienna(), { recovery: 70, sleep_score: 80 })])
+  await new Promise(r => setTimeout(r, 300)); assert.equal(rx.got.length, 0, 'a first sync or a restore only notes what’s there')
+  for (const r of [71, 72, 73]) await x.sync([dayOf(vienna(), { recovery: r, sleep_score: 80 })])
+  await new Promise(r => setTimeout(r, 400))
+  assert.equal(rx.got.length, 1); assert.deepEqual([JSON.parse(rx.got[0].body).event, JSON.parse(rx.got[0].body).recovery], ['day.changed', 73])
+  x.close(); rx.close()
+})
+
+test('a failed webhook is tried again after a restart with the same id, and gives up with one line', async () => {
+  let down = true
+  const rx = await receiver(() => down ? 500 : 204), make = st => webhook(st, { url: rx.url, secret: SECRET, settle: 0, pauses: [200] })
+  const a = await hooked({ hook: make })
+  await a.sync(FIRST); await a.sync([dayOf(vienna(), { recovery: 70, sleep_score: 80 })]); await until(() => rx.got.length)
+  await until(() => a.st.get('SELECT tries FROM hook')?.tries === 1)
+  a.close(true); down = false
+  const b = await hooked({ hook: make }, a.at)
+  await until(() => rx.got.length > 1)
+  assert.equal(rx.got[1].h['webhook-id'], rx.got[0].h['webhook-id'], 'the receiver can tell it’s the same event'); assert.equal(rx.got[1].body, rx.got[0].body)
+  await until(() => !b.st.get('SELECT * FROM hook')); assert.equal(b.st.get('SELECT * FROM hook'), undefined)
+  b.close(); down = true
+  const lines = [], c = await hooked({ hook: st => webhook(st, { url: rx.url, secret: SECRET, settle: 0, pauses: [20, 20], warn: l => lines.push(l) }) })
+  await c.sync(FIRST); await c.sync([dayOf(vienna(), { recovery: 70, sleep_score: 80 })])
+  await until(() => lines.length); await new Promise(r => setTimeout(r, 100))
+  assert.equal(rx.got.length, 5); assert.equal(lines.length, 1); assert.match(lines[0], /^Webhook to 127\.0\.0\.1:\d+ gave up on day\.ready for \d{4}-\d{2}-\d{2} after 3 tries: it answered 500\.$/)
+  c.close(); rx.close()
 })

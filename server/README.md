@@ -30,6 +30,7 @@ To reach it from anywhere, put it behind something that adds https: Caddy, Traef
 | `TRUST_PROXY` | What stands in front of the server, see below |
 | `PORT` | 8080 unless you change it |
 | `DATA` | Where everything is stored, `/data` in the container |
+| `WEBHOOK_URL`, `WEBHOOK_SECRET` | Tell another service when a day is ready, see below |
 
 The server limits wrong codes per visitor. Behind a proxy or a tunnel it needs `TRUST_PROXY` to tell visitors apart:
 
@@ -73,6 +74,27 @@ Then ask things like *"How did my sleep change since October?"*, *"What does cof
 | `list_options` | The names of readings (with units), sports and habits |
 
 All of them only read. Every answer tells the AI how many days ago the phone last synced, the time zone, and what the phone hasn’t sent yet. Each connected app is listed in Noop+ with where it returns to, when it was added and when it last read; connecting the same app again replaces the older entry. Switching AI access off ends every connection.
+
+## Tell another service when a day is ready
+
+For Home Assistant, n8n or a script of yours that should react in the morning. Set two variables, and only there: nothing in the app or from an AI app can make the server call an address.
+
+```sh
+WEBHOOK_URL=http://homeassistant.local:8123/api/webhook/noop-morning
+WEBHOOK_SECRET=whsec_...      # make one with: echo whsec_$(openssl rand -base64 32)
+```
+
+Plain http works only for addresses in your own network; anything else needs https. Without a secret, or with a short one, the log says so and nothing is sent.
+
+When a synced day first has a recovery or sleep score, and it's today or yesterday, the server sends `day.ready`. When one of those two scores changes later, it sends `day.changed`. A first sync and a restored history send nothing, and syncs in quick succession are merged into one.
+
+```json
+{ "event": "day.ready", "id": "msg_…", "time": "2026-12-17T06:42:10.512Z", "date": "2026-12-17", "recovery": 71, "sleep_score": 84 }
+```
+
+Only the two scores travel, with the names the AI tools use: enough to set a light or send a message, while the night's details stay on your server. Strain isn't in it, because in the morning the day has only begun.
+
+It's signed like [Standard Webhooks](https://www.standardwebhooks.com): the headers `webhook-id`, `webhook-timestamp` and `webhook-signature`, so their libraries can check it with the same secret. The server sends it after it has answered the phone, waits ten seconds at most, follows no redirects, and tries again after 1, 5 and 30 minutes, then 2 and 6 hours, even after a restart. Then it gives up with one line in the log, which names only the host.
 
 ## Good to know
 

@@ -27,6 +27,7 @@ export function openStore(dir) {
     CREATE TABLE IF NOT EXISTS app (id TEXT PRIMARY KEY, name TEXT, redirects TEXT, created INTEGER, used INTEGER, approved INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS token (hash TEXT PRIMARY KEY, kind TEXT, app TEXT REFERENCES app(id) ON DELETE CASCADE, name TEXT, created INTEGER, expires INTEGER, extra TEXT);
     CREATE TABLE IF NOT EXISTS ask (id TEXT PRIMARY KEY, key TEXT UNIQUE, app TEXT REFERENCES app(id) ON DELETE CASCADE, word TEXT, params TEXT, who TEXT, created INTEGER, expires INTEGER, answer INTEGER);
+    CREATE TABLE IF NOT EXISTS hook (id TEXT PRIMARY KEY, event TEXT, date TEXT, body TEXT, tries INTEGER, next INTEGER);
   `)
   // Data folders from before: apps learn where they came from (a client ID URL) and where they return to.
   const cols = db.prepare('PRAGMA table_info(app)').all().map(c => c.name)

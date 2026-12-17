@@ -169,19 +169,21 @@ private struct DayContent: View {
             tile(d.recovery, d.recovery.map(RGB.recovery) ?? .slate, "Recovery", recoveryNote, learning: learning, order: 0) {
                 if d.recovery != nil { path.append(.recovery(d.offset)) } else { sheet = .first(store.nightsLearned) }
             }
-            tile(d.sleepScore.map { Int($0.rounded()) }, .blue, "Sleep", d.sleepMin.map { Fmt.hours($0) + " asleep" } ?? "no night yet", order: 1) {
+            tile(d.sleepScore.map { Int($0.rounded()) }, .blue, "Sleep", d.sleepMin.map { Fmt.hours($0) + " asleep" } ?? store.noScore(.sleep, d).few ?? (d.offset == 0 ? "no night yet" : "no night"), order: 1) {
                 if d.sleepMin != nil || d.offset > 0 { path.append(.sleep(d.offset)) } else { openSleep() }
             }
             tile(strain.map { Int($0.rounded()) }, .amber, "Strain", strainNote, aim: today && d.recovery != nil ? target : nil, order: 2) { if strain != nil { sheet = .strain(d) } }
         }
         .padding(.top, 12).dynamicTypeSize(...DynamicTypeSize.large)
+        .task(id: "\(d.key) \(store.version)") { await store.lookWhy(d) }
     }
     private var recoveryNote: String {
         if d.recovery != nil { return store.average(d.offset).map { "average is \($0)" } ?? "learning you" }
-        return store.nightsLearned < 4 ? "\(store.nightsLearned) of 4 nights" : "no night yet"
+        if store.nightsLearned < 4 { return "\(store.nightsLearned) of 4 nights" }
+        return store.noScore(.recovery, d).few ?? (d.night != nil ? "no score" : d.offset == 0 ? "no night yet" : "no night")
     }
     private var strainNote: String {
-        guard let s = strain else { return "nothing yet" }
+        guard let s = strain else { let w = store.noScore(.strain, d); return w == .off ? "no heart rate" : w.few ?? "nothing yet" }
         if d.offset > 0 { return Say.load(s) }
         guard let t = target else { return "so far today" }
         if d.recovery! < 34 { return s > Double(t.upperBound) ? "enough for today" : "stay under \(t.upperBound)" }
@@ -221,9 +223,9 @@ private struct DayContent: View {
             if store.nightsLearned < 4 {
                 return ("Learning your normal.", "\(store.nightsLearned) of 4 nights so far. Recovery starts after the fourth.", { sheet = .first(store.nightsLearned) })
             }
-            return d.offset == 0
-                ? ("Last night isn’t in yet.", "It appears once your strap has synced.", { path.append(.strap) })
-                : ("No recovery that day.", d.sleepMin == nil ? "The strap recorded no sleep that night." : "The night had too few readings to score.", {})
+            let why = store.noScore(.recovery, d), known = why != .unknown && why != .syncing
+            if d.offset == 0 { return known ? ("No recovery today.", why.line(.recovery, d), { path.append(.recovery(0)) }) : ("Last night isn’t in yet.", "It appears once your strap has synced.", { path.append(.strap) }) }
+            return ("No recovery that day.", known ? why.line(.recovery, d) : d.sleepMin == nil ? "The strap recorded no sleep that night." : "No score for this day.", { path.append(.recovery(d.offset)) })
         }
         let open = { path.append(.recovery(d.offset)) }
         if d.offset == 0, r < 34, let t = target, let s = strain, s > Double(t.upperBound) {

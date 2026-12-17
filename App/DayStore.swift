@@ -67,6 +67,39 @@ struct Day: Identifiable {
     var short: String { offset < 2 ? name : Fmt.string(date, "EEE d") }
 }
 
+extension NoScore.Why {
+    /// A sentence for the score's own page, and Today's line under the scores.
+    func line(_ s: NoScore.Score, _ d: Day) -> String {
+        let that = d.offset == 0 ? "last night" : "that night"
+        switch self {
+        case .syncing: return "It appears once your strap has synced."
+        case .charging: return "Your strap was on the charger \(that)."
+        case .battery: return "Your strap’s battery ran out \(that)."
+        case .off: return s == .strain ? "Your strap recorded no heart rate that day." : "Your strap recorded nothing \(that)."
+        case .awake: return "No sleep, but your strap was on all night."
+        case .short: return "Only \(Fmt.hours(d.sleepMin ?? 0)) asleep, too short to read HRV."
+        case .holes: return "Your strap missed \(Fmt.hours(d.night?.unrecordedMin ?? 0)) of the night."
+        case .noHRV: return "The night gave no usable HRV."
+        case .learning(let n): return "Learning your normal: \(n) of 4 nights."
+        case .unknown: return "No score for this day."
+        }
+    }
+    /// A few words under a ring on Today, or nil to keep what it says.
+    var few: String? {
+        switch self {
+        case .syncing, .unknown: nil
+        case .charging: "on the charger"
+        case .battery: "battery ran out"
+        case .off: "strap was off"
+        case .awake: "no sleep"
+        case .short: "short night"
+        case .holes: "gaps in the night"
+        case .noHRV: "no HRV"
+        case .learning(let n): "\(n) of 4 nights"
+        }
+    }
+}
+
 enum Fmt {
     private static var cache: [String: DateFormatter] = [:]
     static func string(_ d: Date, _ f: String) -> String {
@@ -288,6 +321,12 @@ final class DayStore: ObservableObject {
             return Day(key: key, offset: o, date: date, metric: m, night: night, naps: naps,
                        recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: [])
         }
+        #if DEBUG
+        // `--demo-gap 0:off,2:charging,4:battery` takes those days' nights away, as if the strap had seen none.
+        for (o, _) in Self.demoGaps where built.indices.contains(o) {
+            let d = built[o]; built[o] = Day(key: d.key, offset: o, date: d.date, metric: nil, night: nil, naps: [], recovery: nil, hrvNormal: nil, hrvMorning: nil, terms: [])
+        }
+        #endif
         days = built
         workOutBook()
         let seen = Set(details.keys).union([todayKey])
@@ -368,6 +407,42 @@ final class DayStore: ObservableObject {
             }
         }
     }
+    /// Heart rate and battery around days without a score, read when one is looked at (`NoScore`).
+    @Published private(set) var gaps: [String: NoScore.Facts] = [:]
+    /// Why a day has no score, as far as the readings show it.
+    func noScore(_ s: NoScore.Score, _ d: Day) -> NoScore.Why {
+        var f = gaps[d.key] ?? .init()
+        f.current = d.offset > 0 || (model.live.connected && !model.live.backfilling)
+        if let n = d.night { f.night = true; f.asleepMin = d.sleepMin ?? n.asleepMin; f.spanMin = Double(n.end - n.start) / 60; f.unrecordedMin = n.unrecordedMin }
+        f.hrv = d.metric?.avgHrv != nil; f.sleepScored = d.sleepScore != nil
+        f.learned = days.dropFirst(d.offset).prefix(21).filter { $0.metric?.avgHrv != nil }.count
+        f.awake = awakeNights.contains(d.key)
+        if d.offset == 0 { f.dayWornMin = nil }          // the day isn't over
+        return NoScore.why(s, f)
+    }
+    /// The night is 22:00 to 08:00, as for an awake night. A past day is read once, today each time.
+    func lookWhy(_ d: Day) async {
+        guard d.recovery == nil || d.sleepScore == nil || d.strain == nil, d.offset == 0 || gaps[d.key] == nil else { return }
+        let day = Int(Calendar.current.startOfDay(for: d.date).timeIntervalSince1970), end = day + 8 * 3600, start = end - 10 * 3600
+        var f = NoScore.Facts()
+        f.nightWornMin = Double(await model.repo.hrBuckets(from: start, to: end - 1, bucketSeconds: 300).count * 5)
+        f.dayWornMin = Double(await model.repo.hrBuckets(from: day, to: day + 86_399, bucketSeconds: 300).count * 5)
+        if let db = await model.repo.storeHandle() {
+            let b = ((try? await db.batterySamples(deviceId: model.repo.deviceId, from: start - 12 * 3600, to: end, limit: 5000)) ?? []).compactMap { x in x.soc.map { (ts: x.ts, soc: $0) } }
+            f.lastSoc = b.last?.soc
+            var low = Double.infinity
+            for x in b where x.ts >= start { low = min(low, x.soc); f.nightRise = max(f.nightRise, x.soc - low) }
+        }
+        #if DEBUG
+        if let g = Self.demoGaps[d.offset] { f.nightWornMin = 0; f.nightRise = g == "charging" ? 40 : 0; f.lastSoc = g == "battery" ? 9 : 60 }
+        #endif
+        if gaps[d.key] != f { gaps[d.key] = f }
+    }
+    #if DEBUG
+    static let demoGaps: [Int: String] = Dictionary((Debug.arg("--demo-gap") ?? "").split(separator: ",").compactMap { x in
+        let p = x.split(separator: ":"); return Int(p[0]).map { ($0, p.count > 1 ? String(p[1]) : "off") } }, uniquingKeysWith: { a, _ in a })
+    #endif
+
     /// A night counts as awake when there's no sleep, but heart rate for at least 80 % of 22:00 to 08:00. Two weeks back, as the debt.
     private func findAwakeNights() async {
         let now = Date().timeIntervalSince1970

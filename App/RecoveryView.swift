@@ -14,9 +14,12 @@ struct RecoveryView: View {
                     Waterfall(steps: steps(d, r))
                 }
                 HRVChart(d: d)
+            } else if let d = store.day(offset) {
+                Headline(value: "–", name: "Recovery", line: store.noScore(.recovery, d).line(.recovery, d), info: { sheet = .recovery(d) })
             }
         }
         .formulaSheet($sheet)
+        .task(id: "\(offset) \(store.version)") { if let d = store.day(offset) { await store.lookWhy(d) } }
     }
     private func line(_ d: Day, _ r: Int) -> String {
         guard let a = store.average(offset) else { return "\(Say.state(r)) Your average needs four mornings." }

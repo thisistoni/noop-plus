@@ -118,28 +118,33 @@ import WhoopProtocol
 
     // MARK: Which mornings it woke someone
 
-    /// The first moment the alarm could wake someone, by the day of that morning. Mornings still ahead follow the
-    /// plan; once the moment has passed it stays. The sleep need learns only from mornings it didn't.
-    /// A smart alarm can buzz up to `window` before the latest time, and when exactly is only known if this app
-    /// hears the strap (`began`), so until then its first moment is the start of that window.
+    /// The first moment the alarm could wake someone, by the day of that morning. A moment still ahead follows the
+    /// plan's latest time; one that has passed stays. A smart alarm's early time counts once the strap held it when it
+    /// came, or the app buzzed then (`began`). Mornings kept before that counted from the start of the three hours,
+    /// and stay so. The sleep need learns only from mornings it didn't wake someone (`SleepBook.Mornings`).
     private var mornings: [String: Int] {
         get { (d.dictionary(forKey: "alarm.mornings") as? [String: Int]) ?? [:] }
         set { d.set(newValue, forKey: "alarm.mornings") }
     }
-    private func noteMorning(_ now: Date) {
-        let t = Int(now.timeIntervalSince1970), old = mornings
-        var m = old.filter { $0.value <= t && $0.value > t - 400 * 86_400 }
-        if let n = next, n > now {
-            let key = Repository.localDayKey(n), first = Int(n.timeIntervalSince1970) - (plan.smart ? Int(Self.window) : 0)
-            // A buzz heard inside the window is when it really went off, and stays.
-            if let heard = m[key], heard <= t, heard > first {} else { m[key] = first }
+    /// The times last sent to slots 1 and 2, in case the strap took one without answering.
+    private var sent: [String: Int] {
+        get { (d.dictionary(forKey: "alarm.sent") as? [String: Int]) ?? [:] }
+        set { d.set(newValue, forKey: "alarm.sent") }
+    }
+    private func noted(_ now: Date) -> [String: Int] {
+        let held = stored.filter { $0.key <= 2 }.map(\.value) + sent.values
+        return SleepBook.Mornings.note(mornings, latest: next.map { Int($0.timeIntervalSince1970) }, held: held, now: Int(now.timeIntervalSince1970)) {
+            Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval($0)))
         }
-        if m != old { mornings = m }
+    }
+    private func noteMorning(_ now: Date) {
+        let m = noted(now)
+        if m != mornings { mornings = m }
         if d.string(forKey: "alarm.mornings.since") == nil { d.set(Repository.localDayKey(now), forKey: "alarm.mornings.since") }
     }
     /// What's needed to tell for each night whether it ended without the alarm, read once (`SleepBook.Mornings.woke`).
     func wakes() -> SleepBook.Mornings {
-        .init(first: mornings, since: d.string(forKey: "alarm.mornings.since"), used: d.bool(forKey: "alarm.used"))
+        .init(first: noted(Date()), since: d.string(forKey: "alarm.mornings.since"), used: d.bool(forKey: "alarm.used"))
     }
 
     // MARK: The strap
@@ -199,7 +204,7 @@ import WhoopProtocol
         checked = true
         for (id, at) in change.sorted(by: { $0.key < $1.key }) {
             guard model.ble.storeAlarm(id, at: at == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(at))) else { continue }
-            tries.sent(id, at)
+            tries.sent(id, at); sent[String(id)] = at
             if at > 0 { d.set(true, forKey: "alarm.used") }
         }
     }
@@ -239,7 +244,7 @@ import WhoopProtocol
     }
     private func began(_ n: Date) {
         ringing = (Date(), n)
-        if n.timeIntervalSinceNow > 0 { var m = mornings; m[Repository.localDayKey(n)] = Int(Date().timeIntervalSince1970); mornings = m }
+        if n.timeIntervalSinceNow > 0 { var m = mornings; let k = Repository.localDayKey(n), t = Int(Date().timeIntervalSince1970); m[k] = min(m[k] ?? t, t); mornings = m }
         if n.timeIntervalSinceNow > 60 { early1 = n; early = nil }
         model.strapDoubleTapOverride = { [weak self] in self?.stop() }
     }

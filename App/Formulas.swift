@@ -96,7 +96,7 @@ private struct FormulaView: View {
             note("You set it yourself, so Noop+ uses that and learns nothing. Switch it off on this page to go back to what your nights say.")
             result([("Your need", Fmt.hours(n.minutes))])
         } else {
-            note("It starts at what’s usual for your age and learns from nights you woke on your own: no Noop+ alarm, or up 20 minutes before it, and the night before not short. Naps since the night before count with it.")
+            note("It starts at what’s usual for your age and learns from nights you woke on your own: no Noop+ alarm, or up 20 minutes before it could have buzzed, and the night before not short. Naps since the night before count with it.")
             result(learnRows(n))
             note("It moves 15 minutes a week at most and stays between 7:00 and 9:30 h, or 6:30 h after 20 such nights without signs of missing sleep.").padding(.bottom, 10)
             if n.rebound { note("Your longer nights are much longer than your usual ones. That’s a sign of missing sleep, so your need doesn’t go lower for now.").padding(.bottom, 10) }
@@ -159,7 +159,7 @@ private struct FormulaView: View {
         title("How recovery is calculated")
         note("Last night’s readings are compared with your own normal. The bigger the difference, the more it counts.")
         if d.terms.isEmpty {
-            note(d.recovery == nil ? "There’s no recovery for this day." : "This day’s \(d.recovery!) wasn’t worked out by Noop+ from your own normal, for example because it came with an import, so its parts can’t be shown.").padding(.top, 12)
+            note(d.recovery == nil ? store.noScore(.recovery, d).line(.recovery, d) : "This day’s \(d.recovery!) wasn’t worked out by Noop+ from your own normal, for example because it came with an import, so its parts can’t be shown.").padding(.top, 12)
         } else {
         table("Reading", "Weight", "Adds", d.terms.map { (Tint.of($0.name).color, $0.name, $0.detail, "\(Int(($0.weight * 100).rounded()))%", Fmt.signed($0.adds, 2)) })
         result([("All added up", Fmt.signed(z, 2)), ("100 ÷ (1 + e^(−1.6 × (sum + 0.2)))", "\(s)")])
@@ -184,6 +184,10 @@ private struct FormulaView: View {
             result([("Sleep score", "\(Int(score.rounded()))")])
             note("Time asleep is measured against your need as it was known that evening, not against the catch-up aim. Naps don’t change the score. Little deep sleep lowers the deep and REM part. Recovery uses this same score.")
             note("Light, deep and REM sleep are an estimate from your heart rate and movement, not measured like in a sleep lab.").padding(.top, 14)
+        } else {
+            title("How the sleep score is calculated")
+            note("Time asleep against your need, how much of the time in bed you slept, deep and REM sleep, and regular hours.")
+            note(store.noScore(.sleep, d).line(.sleep, d)).padding(.top, 12)
         }
     }
 

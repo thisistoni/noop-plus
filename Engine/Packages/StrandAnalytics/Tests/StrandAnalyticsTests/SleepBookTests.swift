@@ -221,4 +221,37 @@ final class SleepBookTests: XCTestCase {
         XCTAssertEqual(m.woke(key(2), end: t), .unknown)                  // before it was kept, and the alarm was in use
         XCTAssertEqual(SleepBook.Mornings(first: [:], since: nil, used: false).woke(key(2), end: t), .own)
     }
+
+    func testMorningsCountTheEarlyTimeOnlyOnceTheStrapHeldIt() {
+        let day0 = base + 10 * 86_400, latest = day0 + 420 * 60, k = key(10)
+        let day: (Int) -> String = { _ in k }
+        func woke(_ m: [String: Int], _ end: Int) -> SleepBook.Wake { SleepBook.Mornings(first: m, since: key(5), used: true).woke(k, end: end) }
+        // Evening: only the latest time is known, and stays once it has passed.
+        var m = SleepBook.Mornings.note([:], latest: latest, held: [], now: day0 - 3600, day: day)
+        XCTAssertEqual(m[k], latest)
+        // The early time moves several times; ones replaced before they came never count.
+        m = SleepBook.Mornings.note(m, latest: latest, held: [latest, day0 + 330 * 60], now: day0 + 60 * 60, day: day)
+        XCTAssertEqual(m[k], latest)
+        m = SleepBook.Mornings.note(m, latest: latest, held: [latest, day0 + 360 * 60], now: day0 + 300 * 60, day: day)
+        XCTAssertEqual(m[k], latest)
+        XCTAssertEqual(woke(m, day0 + 330 * 60), .own)                    // up at 5:30, before 6:00 was ever reached
+        // 6:00 came while the strap held it: it may have buzzed, even if it's cleared later.
+        m = SleepBook.Mornings.note(m, latest: latest, held: [latest, day0 + 360 * 60], now: day0 + 361 * 60, day: day)
+        XCTAssertEqual(m[k], day0 + 360 * 60)
+        m = SleepBook.Mornings.note(m, latest: nil, held: [0, 0], now: day0 + 500 * 60, day: day)
+        XCTAssertEqual(m[k], day0 + 360 * 60)
+        XCTAssertEqual(woke(m, day0 + 339 * 60), .own)                    // 21 minutes before it
+        XCTAssertEqual(woke(m, day0 + 362 * 60), .alarm)
+        // No early time on the strap that night: only the latest time, and the iPhone's three minutes after don't matter.
+        let fixed = SleepBook.Mornings.note([:], latest: latest, held: [latest], now: latest + 200, day: day)
+        XCTAssertEqual(woke(fixed, day0 + 380 * 60), .own)
+        XCTAssertEqual(woke(fixed, latest + 180), .alarm)
+        // Turned off or skipped before it came: nothing left for that morning, so the night teaches.
+        let off = SleepBook.Mornings.note(m.filter { $0.key != k }.merging([k: latest]) { $1 }, latest: nil, held: [], now: latest - 3600, day: day)
+        XCTAssertNil(off[k])
+        // A stale time the strap kept from long ago doesn't mark an old morning.
+        XCTAssertTrue(SleepBook.Mornings.note([:], latest: nil, held: [day0 - 5 * 86_400], now: day0, day: { _ in "old" }).isEmpty)
+        // An old record from the start of the three hours stays careful.
+        XCTAssertEqual(SleepBook.Mornings.note([k: latest - 3 * 3600], latest: nil, held: [], now: latest + 60, day: day)[k], latest - 3 * 3600)
+    }
 }
