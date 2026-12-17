@@ -9,6 +9,7 @@ struct Onboarding: View {
     @EnvironmentObject private var ble: BLEManager
     @EnvironmentObject private var live: LiveState
     @EnvironmentObject private var store: DayStore
+    @State private var reach = false
     @EnvironmentObject private var health: HealthKitBridge
     @State private var step: Int
     @State private var forward = true
@@ -95,13 +96,14 @@ struct Onboarding: View {
                         Task { switch await DataBackup.runImport() { case .imported: restart = true; case .failure(let m): problem = m; case .restoreTooLarge: problem = "This backup is very large. Import it later, in Settings."; default: break } }
                     }
                     Row("Apple Health", health.auth == .authorized ? "Connected" : "Steps, sleep and workouts from other apps", value: health.auth == .authorized ? "✓" : "") {
-                        Task { await HealthLink.connect(health, model) }
+                        if health.auth != .authorized { reach = true }
                     }
                     Row("Oura, Fitbit or Garmin", "Later, in Settings under Bring your history")
                 }
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
                 Button("Continue") { go(1) }.buttonStyle(Big()).padding(.vertical, 12)
             }
+            .reachSheet($reach) { r in Task { await HealthLink.connect(health, model, r) } }
         default:
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 0)

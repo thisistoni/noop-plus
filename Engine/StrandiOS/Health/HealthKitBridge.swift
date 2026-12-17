@@ -472,6 +472,14 @@ final class HealthKitBridge: ObservableObject {
 
     // MARK: - Read → store
 
+    /// Noop+: the first day someone wants read from Apple Health. Every read stays after it, also the ones
+    /// iOS wakes the app for, so "nothing from before" doesn't fill up with a month on the next opening.
+    nonisolated static let readFromKey = "health.readFrom"
+    nonisolated static func notBefore(_ d: Date) -> Date {
+        guard let t = UserDefaults.standard.object(forKey: readFromKey) as? Double else { return d }
+        return max(d, Date(timeIntervalSince1970: t))
+    }
+
     /// Pull the last `days` of Apple Health into the on-device store under the `apple-health` source,
     /// then write NOOP's own computed metrics back into Health. Safe to call repeatedly (idempotent
     /// upserts keyed by day).
@@ -500,7 +508,8 @@ final class HealthKitBridge: ObservableObject {
 
         let cal = Calendar.current
         let end = Date()
-        guard let start = cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: end)) else { return false }
+        guard let asked = cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: end)) else { return false }
+        let start = Self.notBefore(asked)
 
         var byDay: [String: DayAgg] = [:]
         func agg(_ day: String) -> DayAgg { byDay[day] ?? DayAgg() }
@@ -730,7 +739,7 @@ final class HealthKitBridge: ObservableObject {
             // permanently skipping the one-time 90-day widen.
             let hourlyStepsBackfilled = UserDefaults.standard.bool(forKey: Self.hourlyStepsBackfilledKey)
             let hourlyStepsStart: Date = hourlyStepsBackfilled ? start
-                : (cal.date(byAdding: .day, value: -90, to: cal.startOfDay(for: end)) ?? start)
+                : Self.notBefore(cal.date(byAdding: .day, value: -90, to: cal.startOfDay(for: end)) ?? start)
             let hourlySteps = try await collectHourlySteps(start: hourlyStepsStart, end: end)
             // Only mark the backfill done once hourly data actually lands. HealthKit returns EMPTY (not
             // an error) when step read-access is denied, and users grant Health scopes incrementally — so

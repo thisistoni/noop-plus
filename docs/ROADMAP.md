@@ -24,6 +24,8 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - [ ] Correct a night, and add one that was missed
 - [ ] Share the monthly report as a PDF
 - [ ] Cycle tracking with someone's real cycles. The temperature rule is only tested with made-up nights
+- [ ] Apple Health: the chosen amount of history, also "nothing from before" a day later
+- [ ] A workout tracked in Hevy: does it arrive through Apple Health, once, with strain from the strap
 - [ ] Notifications
 - [ ] Widgets, lock screen workout and Dynamic Island
 - [ ] Claude and ChatGPT connected to your own server over MCP

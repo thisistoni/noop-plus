@@ -27,3 +27,4 @@ Changed here:
 - `SmartWake`: when someone will have slept enough, from the strap's own sleep state.
 - `IntelligenceEngine`: sleep the strap found is left out where it overlaps a night someone has corrected or removed, so nothing counts twice.
 - `CycleForecast`: the cycle day and the next period, from logged starts and the rise in skin temperature. Used instead of `CyclePhaseEngine`, whose window comes about two weeks late.
+- `HealthKitBridge.notBefore`: nothing in Apple Health from before a chosen day is read, also not by the background wake-ups or the one-time 90 days of hourly steps.
