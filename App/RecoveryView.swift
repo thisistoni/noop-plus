@@ -66,7 +66,7 @@ struct Waterfall: View {
     }
 }
 
-/// One dot per morning. The dashed line is your normal.
+/// A line through every morning. The dotted one is your normal.
 struct HRVChart: View {
     let d: Day
     @EnvironmentObject private var store: DayStore
@@ -87,20 +87,13 @@ struct HRVChart: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("HRV each morning").font(.g(15, .semi))
                 Spacer()
-                Text(at.flatMap { a in p.first { $0.i == a } }.map { "\($0.d.short), \(Int($0.v.rounded())) ms" } ?? (n == nil ? "ms" : "Dashed line is your normal")).foregroundStyle(C.grey).monospacedDigit()
+                Text(at.flatMap { a in p.first { $0.i == a } }.map { "\($0.d.short), \(Int($0.v.rounded())) ms" } ?? (n == nil ? "ms" : "Dotted line is your normal")).foregroundStyle(C.grey).monospacedDigit()
             }
             .font(.g(15)).padding(.top, 28)
             GeometryReader { g in
                 let y = { (v: Double, h: CGFloat) in h - CGFloat((v - lo) / (hi - lo)) * h }
-                Dots(d.key, under: { c, s, live in
-                    if let n {
-                        var l = Path(); l.move(to: .init(x: 0, y: y(n, s.height))); l.addLine(to: .init(x: s.width - 32, y: y(n, s.height)))
-                        c.stroke(l, with: .color(Color(hex: 0x3B4049)), style: .init(lineWidth: 1, dash: [3.5, 3.5]))
-                    }
-                    var l = Path(); l.addLines(live); c.stroke(l, with: .color(C.pill), style: .init(lineWidth: 2, lineJoin: .round))
-                }) { s in
-                    p.map { Dot(x: CGFloat($0.i) * (s.width - 40) / span, y: y($0.v, s.height), r: $0.i == last.i ? 6 : 3.4, c: $0.i == last.i ? .pure : .slate, delay: Double($0.i) * 0.022) }
-                }
+                if let n { Dotted(y: y(n, g.size.height)).frame(width: g.size.width - 40) }
+                Glow(token: "\(d.key)\(p.map(\.v))", at: p.map { CGPoint(x: CGFloat($0.i) / span, y: CGFloat(($0.v - lo) / (hi - lo))) }, pick: at.flatMap { a in p.firstIndex { $0.i == a } }).frame(width: g.size.width - 40)
                 let e = y(last.v, g.size.height), m = n.map { y($0, g.size.height) }
                 if let n, let m { Text("\(Int(n.rounded()))").font(.g(13, .medium)).foregroundStyle(C.grey).position(x: g.size.width - 10, y: m) }
                 Text("\(Int(last.v.rounded()))").font(.g(15, .semi)).position(x: g.size.width - 10, y: m.map { abs(e - $0) < 17 ? $0 + (e <= $0 ? -17 : 17) : e } ?? e)

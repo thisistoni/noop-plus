@@ -91,22 +91,19 @@ struct CycleView: View {
             Text(c.rise.map { "Warmer since day \($0), so you’re likely in the second half. A higher resting heart rate, a lower heart rate variability and less recovery are normal now." } ?? "It goes up by a few tenths of a degree in the second half, and falls again with your period.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true)
             Text(at.map { i in "Day \(i + 1): " + (a.first { $0.0 == i }.map { "\(Signal.temp.text($0.1)) \(Signal.temp.unit)" } ?? "no reading") + (b.first { $0.0 == i }.map { ", \(Signal.temp.text($0.1)) the cycle before" } ?? "") } ?? "Against what’s usual for you, in \(Signal.temp.unit)")
                 .font(.g(15)).monospacedDigit().foregroundStyle(at == nil ? C.grey : .white).padding(.top, 16)
-            Canvas { g, s in
-                let x = { (i: Int) in 6 + CGFloat(i) / CGFloat(max(1, n - 1)) * (s.width - 12) }, y = { (v: Double) in s.height - 8 - CGFloat((v - lo) / (hi - lo)) * (s.height - 16) }
-                func way(_ p: [(Int, Double)]) -> Path { var l = Path(); l.addLines(p.indices.map { k in let w = p[max(0, k - 1)...min(p.count - 1, k + 1)]; return CGPoint(x: x(p[k].0), y: y(w.map(\.1).reduce(0, +) / Double(w.count))) }); return l }
-                let st = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
-                if let r = c.rise { var l = Path(); l.move(to: .init(x: x(r - 1), y: 0)); l.addLine(to: .init(x: x(r - 1), y: s.height)); g.stroke(l, with: .color(C.pill), lineWidth: 1) }
-                g.stroke(way(b), with: .color(C.pill), style: st); g.stroke(way(a), with: .color(C.amber), style: st)
+            GeometryReader { g in
+                let w = g.size.width - 6, h = g.size.height, x = { (i: Int) in CGFloat(i) / CGFloat(max(1, n - 1)) }, y = { (v: Double) in CGFloat((v - lo) / (hi - lo)) }
+                // Each night with the one before and after it, because a single night says little.
+                let way = { (p: [(Int, Double)]) in p.indices.map { k in let m = p[max(0, k - 1)...min(p.count - 1, k + 1)]; return CGPoint(x: x(p[k].0), y: y(m.map(\.1).reduce(0, +) / Double(m.count))) } }
+                Curve(way(b).map { CGPoint(x: $0.x * w, y: (1 - $0.y) * h) }).path.stroke(C.faint, style: .init(lineWidth: 2, lineCap: .round, dash: [0.01, 5]))
+                if let r = c.rise { Rectangle().fill(LinearGradient(colors: [.clear, C.faint, .clear], startPoint: .top, endPoint: .bottom)).frame(width: 1, height: h).position(x: x(r - 1) * w, y: h / 2) }
+                Glow(token: "\(c.day)\(a.count)\(b.count)", at: way(a), pick: at.flatMap { i in a.firstIndex { $0.0 == i } }).frame(width: w)
+                Scrub { f in let k = f.map { min(n - 1, max(0, Int(($0 * g.size.width / w * CGFloat(n - 1)).rounded()))) }; if k != at { if k != nil { Haptic.tick() }; at = k } }
             }
-            .frame(height: 120).overlay {
-                GeometryReader { g in
-                    if let at { Rectangle().fill(.white.opacity(0.35)).frame(width: 1).position(x: 6 + CGFloat(at) / CGFloat(max(1, n - 1)) * (g.size.width - 12), y: g.size.height / 2) }
-                    Scrub { f in let k = f.map { min(n - 1, max(0, Int(($0 * CGFloat(n - 1)).rounded()))) }; if k != at { if k != nil { Haptic.tick() }; at = k } }
-                }
-            }
-            .padding(.top, 6).accessibilityHidden(true)
-            HStack { Text("Day 1"); Spacer(); Text("\(n)") }.font(.g(13)).foregroundStyle(C.grey).padding(.top, 6)
-            HStack(spacing: 7) { Circle().fill(C.amber).frame(width: 8, height: 8); Text("This cycle"); if !b.isEmpty { Circle().fill(C.faint).frame(width: 8, height: 8).padding(.leading, 12); Text("The one before") } }.font(.g(13)).foregroundStyle(C.grey).padding(.top, 10)
+            .frame(height: 170)
+            .padding(.top, 18).accessibilityHidden(true)
+            HStack { Text("Day 1"); Spacer(); Text("\(n)") }.font(.g(13)).foregroundStyle(C.grey).padding(.top, 12)
+            HStack(spacing: 7) { Circle().fill(.white).frame(width: 8, height: 8); Text("This cycle"); if !b.isEmpty { Circle().fill(C.faint).frame(width: 8, height: 8).padding(.leading, 12); Text("The one before") } }.font(.g(13)).foregroundStyle(C.grey).padding(.top, 10)
         }
     }
     @ViewBuilder private var list: some View {

@@ -124,9 +124,9 @@ struct BodyView: View {
                 if store.oldest == 0 { Row("Bring your history", "From WHOOP, Apple Health and others", first: true) { path.append(.bring) } }
             } else {
                 PageTitle(title, line).padding(.bottom, 18)
-                HStack {
-                    Text("The last \(store.span30) days, day by day"); Spacer()
-                    RoundedRectangle(cornerRadius: 4).fill(Color(hex: 0x1B1F26)).frame(width: 20, height: 12); Text("Normal")
+                HStack(spacing: 7) {
+                    Text("The last \(store.span30) days"); Spacer()
+                    Circle().fill(C.amber).frame(width: 7, height: 7).shadow(color: C.amber, radius: 4); Text("Outside your normal")
                 }
                 .font(.g(15)).foregroundStyle(C.grey).padding(.bottom, 12).dynamicTypeSize(...DynamicTypeSize.large)
                 ForEach(shown) { s in SignalRow(s: s) { path.append(.signal(s)) } }
@@ -187,25 +187,18 @@ private struct SignalRow: View {
             .accessibilityLabel("\(s.name) \(s.text(v)) \(s.unit)\(store.unusual(s, v) ? ", unusual" : "")")
         }
     }
-    /// A joined line over the normal range. Only days outside of it get a dot of their own, and the newest.
-    private var line: some View {
-        let n = store.span30, p = (0..<n).compactMap { i -> (Int, Double)? in store.day(n - 1 - i).flatMap { store.value(s, $0) }.map { (i, $0) } }
-        let usual = store.normal(s), (lo, hi) = span(s, p.map(\.1), usual), last = p.last?.0
-        let y = { (v: Double, h: CGFloat) in h - CGFloat((v - lo) / (hi - lo)) * h }
-        return Dots(p.map { "\($0.0):\($0.1)" } + ["\(lo)\(hi)"], under: { c, z, live in
-            if let u = usual {
-                let a = max(-3, y(u.high, z.height)), b = min(z.height + 3, y(u.low, z.height))
-                c.fill(Path(roundedRect: CGRect(x: -3, y: a, width: z.width + 6, height: max(2, b - a)), cornerRadius: 6), with: .color(Color(hex: 0x1B1F26)))
-            }
-            var l = Path(); l.addLines(live); c.stroke(l, with: .color(Color(hex: 0x9EA7B5)), style: .init(lineWidth: 2, lineCap: .round, lineJoin: .round))
-        }) { z in
-            p.map { i, v in
-                let odd = store.unusual(s, v)
-                return Dot(x: 3 + CGFloat(i) * (z.width - 7) / CGFloat(n - 1), y: y(v, z.height), r: i == last ? 5 : odd ? 3.2 : 0,
-                           c: odd ? .amber : .pure, delay: Double(i) * 0.012)
-            }
+    /// The last 30 days. Only steps are an amount, so only they stand on the ground.
+    @ViewBuilder private var line: some View {
+        let n = store.span30, v = (0..<n).map { i in store.day(n - 1 - i).flatMap { store.value(s, $0) } }
+        if s == .steps {
+            let top = max(1, v.compactMap { $0 }.max() ?? 1)
+            Columns(token: v, at: v.map { $0.map { $0 / top } }, big: false).frame(height: 46).padding(.vertical, 5)
+        } else {
+            // From the first night to the newest, so it always reaches both edges.
+            let p = v.enumerated().compactMap { i, x in x.map { (i, $0) } }, a = p.first?.0 ?? 0, b = p.last?.0 ?? 0, u = store.normal(s), (lo, hi) = span(s, p.map(\.1), u), y = { (x: Double) in CGFloat((x - lo) / (hi - lo)) }
+            Glow(token: "\(p.map(\.1))\(lo)\(hi)", at: p.map { CGPoint(x: a == b ? 1 : CGFloat($0.0 - a) / CGFloat(b - a), y: y($0.1)) }, usual: u.map { y($0.low)...y($0.high) }, big: false)
+                .frame(height: 46).padding(.vertical, 5).padding(.trailing, 5)
         }
-        .frame(height: 44).padding(.vertical, 6)
     }
 }
 
@@ -247,7 +240,7 @@ struct SignalView: View {
                 }
                 .padding(.top, 34).padding(.bottom, 6)
                 if let n = store.normal(s) {
-                    Row(s == .ox ? "Usual for adults" : "Usual range", "The grey area in the chart", value: s == .temp ? "\(s.text(n.low)) to \(s.text(n.high)) \(s.unit)" : "\(s.text(n.low)) to \(s.text(n.high))", first: true)
+                    Row(s == .ox ? "Usual for adults" : "Usual range", s == .steps ? "Most of your days" : "Between the dotted lines", value: s == .temp ? "\(s.text(n.low)) to \(s.text(n.high)) \(s.unit)" : "\(s.text(n.low)) to \(s.text(n.high))", first: true)
                 } else {
                     Row("Usual range", "Needs four \(s == .steps ? "days" : "nights")", value: "–", first: true)
                 }
@@ -257,6 +250,9 @@ struct SignalView: View {
             }
         }
         .formulaSheet($sheet)
+        #if DEBUG
+        .onAppear { let a = CommandLine.arguments; if let i = a.firstIndex(of: "--range"), a.indices.contains(i + 1) { range = Int(a[i + 1]) ?? 30 } }
+        #endif
     }
     private var farthest: (Day, Double)? {
         guard let n = store.normal(s) else { return nil }
@@ -288,48 +284,59 @@ private struct SignalChart: View {
             return v.isEmpty ? nil : (w, v.reduce(0, +) / Double(v.count), ds.last!)
         }
     }
+    /// What's written under the chart: where in time a few of the places are.
+    private func ticks(_ a: Int, _ b: Int) -> [(i: Int, t: String)] {
+        let week = days == 365, f = b - a > 40 ? "MMM" : days == 7 ? "EEE" : "d MMM"
+        let name = { (i: Int) -> String in
+            let back = (count - 1 - i) * (week ? 7 : 1)
+            return back == 0 ? (week ? "Now" : "Today") : Fmt.string(Calendar.current.date(byAdding: .day, value: -back, to: Date())!, f)
+        }
+        return stride(from: b, through: a, by: -(days == 7 ? 1 : max(1, (b - a + 3) / 4))).map { ($0, name($0)) }
+    }
     var body: some View {
-        let p = points, n = store.normal(s), n1 = CGFloat(count - 1), (lo, hi) = span(s, p.map(\.v), n)
-        let sel = at.flatMap { a in p.first { $0.i == a } }
+        let p = points, n = store.normal(s), (lo, hi) = span(s, p.map(\.v), n)
+        let sel = at.flatMap { a in p.first { $0.i == a } }, amount = s == .steps, top = max(1, p.map(\.v).max() ?? 1)
+        // Nights run from the first reading to the newest, so the line always reaches both edges. Days have their fixed places.
+        let a = amount ? 0 : p.first?.i ?? 0, b = amount ? count - 1 : p.last?.i ?? 0, wide = CGFloat(max(1, b - a))
         HStack {
-            Text(days == 365 ? "Average each week" : s == .steps ? "Each day" : "Each night").font(.g(15, .semi))
+            Text(days == 365 ? "Average each week" : amount ? "Each day" : "Each night").font(.g(15, .semi))
             Spacer()
-            Text(sel.map { (days == 365 ? "Week of \(Fmt.string($0.day.date, "d MMM"))" : $0.day.short) + ", \(s.text($0.v)) \(s.unit)" } ?? (n == nil ? "" : "Grey is your normal"))
-                .font(.g(15)).foregroundStyle(sel == nil ? C.grey : .white).monospacedDigit()
+            Text(sel.map { (days == 365 ? "Week of \(Fmt.string($0.day.date, "d MMM"))" : $0.day.short) + ", \(s.text($0.v)) \(s.unit)" } ?? "")
+                .font(.g(15)).monospacedDigit()
         }
         .dynamicTypeSize(...DynamicTypeSize.large)
         GeometryReader { g in
-            let h = g.size.height, y = { (v: Double, h: CGFloat) in h - CGFloat((v - lo) / (hi - lo)) * h }
-            if let n {
-                Rectangle().fill(Color(hex: 0x14171C)).frame(height: max(2, y(n.low, h) - y(n.high, h))).offset(y: y(n.high, h)).padding(.horizontal, -24)
-            }
-            Dots("\(s.rawValue)\(days)\(store.version)", under: { c, _, live in
-                var l = Path(); l.addLines(live); c.stroke(l, with: .color(C.pill), style: .init(lineWidth: 2, lineJoin: .round))
-            }) { z in
-                p.map { q in
-                    let end = q.i == p.last?.i
-                    return Dot(x: CGFloat(q.i) * (z.width - 36) / n1, y: y(q.v, z.height), r: end ? 6 : days == 30 ? 3.2 : days == 7 ? 4.5 : 2.4,
-                               c: store.unusual(s, q.v) ? .amber : end ? .pure : .slate, delay: Double(q.i) / Double(n1) * 0.4)
+            // Steps stand in columns of equal width, everything else runs from edge to edge.
+            let w = g.size.width - (amount ? 0 : 38), h = g.size.height
+            let x = { (i: Int) in amount ? (CGFloat(i) + 0.5) * w / CGFloat(count) : a == b ? w : CGFloat(i - a) * w / wide }, y = { (v: Double) in CGFloat((v - lo) / (hi - lo)) }
+            if amount {
+                Columns(token: "\(days)\(p.map(\.v))", at: (0..<count).map { i in p.first { $0.i == i }.map { $0.v / top } }, pick: sel?.i)
+            } else {
+                if let n {
+                    let up = (1 - y(n.high)) * h, down = (1 - y(n.low)) * h
+                    Dotted(y: up).frame(width: w); Dotted(y: down).frame(width: w)
+                    // Kept apart when the range is narrow.
+                    ForEach([(up, n.high), (max(up + 17, down), n.low)], id: \.1) { Text(s.text($0.1)).font(.g(13, .medium)).foregroundStyle(C.grey).fixedSize().frame(width: 60, alignment: .trailing).position(x: g.size.width - 30, y: $0.0) }
                 }
-            }
-            if let q = sel {
-                Circle().stroke(.white, lineWidth: 2).frame(width: 18, height: 18).position(x: CGFloat(q.i) * (g.size.width - 36) / n1, y: y(q.v, h))
-            }
-            if let n {
-                // The two ends of the normal range, named at the edge. Kept apart when it's narrow.
-                let a = y(n.high, h), b = max(a + 17, y(n.low, h))
-                ForEach([(a, n.high), (b, n.low)], id: \.1) { Text(s.text($0.1)).font(.g(12, .medium)).foregroundStyle(C.grey).fixedSize().position(x: g.size.width - 6, y: $0.0) }
+                Glow(token: "\(days)\(p.map(\.v))", at: p.map { CGPoint(x: a == b ? 1 : CGFloat($0.i - a) / wide, y: y($0.v)) }, usual: n.map { y($0.low)...y($0.high) },
+                     marks: days == 7 ? Dictionary(uniqueKeysWithValues: p.enumerated().map { ($0, store.unusual(s, $1.v) ? .amber : .pure) }) : [:], pick: sel.flatMap { q in p.firstIndex { $0.i == q.i } })
+                    .frame(width: w)
             }
             Scrub { f in
-                let want = f.map { Int(($0 * g.size.width / (g.size.width - 36) * n1).rounded()) }
+                let want = f.map { amount ? Int($0 * CGFloat(count)) : a + Int(($0 * g.size.width / w * wide).rounded()) }
                 let k = want.flatMap { w in p.min { abs($0.i - w) < abs($1.i - w) }?.i }
                 if k != at { if k != nil { Haptic.tick() }; at = k }
             }
+            ForEach(ticks(a, b), id: \.i) { t in
+                let half = CGFloat(t.t.count) * 4
+                Text(t.t).font(.g(13)).foregroundStyle(t.i == b ? .white : C.grey).fixedSize().position(x: min(max(half, x(t.i)), g.size.width - (amount ? half : 0)), y: h + 30)
+            }
         }
-        .frame(height: 210).padding(.top, 20).monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large)
+        .frame(height: 220).padding(.top, 24).padding(.bottom, 42).monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large)
         .accessibilityElement().accessibilityLabel("\(s.name) over time, between \(s.text(p.map(\.v).min() ?? 0)) and \(s.text(p.map(\.v).max() ?? 0)) \(s.unit)")
-        HStack { Text(days <= 30 ? "\(count - 1) days ago" : count == 52 ? "A year ago" : "\(count) weeks ago"); Spacer(); Text("Today").padding(.trailing, 18) }
-            .font(.g(13)).foregroundStyle(C.grey).padding(.top, 12)
-            .onChange(of: days) { at = nil }
+        .onChange(of: days) { at = nil }
+        #if DEBUG
+        .onAppear { let a = CommandLine.arguments; if let i = a.firstIndex(of: "--pick"), a.indices.contains(i + 1) { at = Int(a[i + 1]) } }
+        #endif
     }
 }

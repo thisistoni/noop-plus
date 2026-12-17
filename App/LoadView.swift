@@ -50,9 +50,9 @@ struct LoadView: View {
                 LoadChart(l: l, tall: 220).padding(.top, 24)
                 Text(l.advice).font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 22)
                 Section2("How to read it")
-                Row("The dots", "How much you did in the 7 days before", first: true)
-                Row("The grey area", "What you’re used to from the last six weeks")
-                Row("Above it", "More than you’re used to. Injuries get likelier")
+                Row("The line", "Your last 7 days against the last six weeks", first: true)
+                Row("Between the dotted lines", "What you’re used to")
+                Row("Amber", "More than you’re used to. Injuries get likelier")
             } else { PageTitle("Not enough days yet.", "This needs about three weeks with your strap.") }
         }
     }
@@ -63,26 +63,22 @@ struct LoadChart: View {
     var tall: CGFloat = 96
     @State private var at: Int?
     var body: some View {
-        let s = Array(l.spots.suffix(84)), top = s.map { max($0.week, $0.usual * 1.3) }.max() ?? 1, n = CGFloat(max(1, s.count - 1))
+        // Each day as a share of what was usual then, so the usual stays in one place.
+        let s = Array(l.spots.suffix(84)), v = s.map { $0.week / max(1, $0.usual) }, n = CGFloat(max(1, s.count - 1))
+        let lo = min(0.5, v.min() ?? 0), hi = max(1.5, v.max() ?? 2), y = { (r: Double) in CGFloat((r - lo) / (hi - lo)) }, big = tall > 100
         let sel = at.flatMap { s.indices.contains($0) ? s[$0] : nil }
         VStack(alignment: .leading, spacing: 0) {
-            if tall > 100 {
-                Text(sel.map { "\($0.day.short): \(Int(($0.week / max(1, $0.usual) * 100).rounded()))% of your usual load" } ?? "Last \(s.count / 7) weeks").font(.g(15)).monospacedDigit().foregroundStyle(sel == nil ? C.grey : .white).padding(.bottom, 14)
+            if big {
+                Text(sel.map { "\($0.day.short): \(Int(($0.week / max(1, $0.usual) * 100).rounded()))% of your usual load" } ?? "Last \(s.count / 7) weeks").font(.g(15)).monospacedDigit().foregroundStyle(sel == nil ? C.grey : .white).padding(.bottom, 24)
             }
             GeometryReader { g in
-                let w = g.size.width - 8, h = g.size.height, y = { (v: Double) in h - CGFloat(v / top) * h }
-                Canvas { c, _ in
-                    var p = Path()
-                    for (i, x) in s.enumerated() { let q = CGPoint(x: CGFloat(i) / n * w, y: y(x.usual * 1.3)); i == 0 ? p.move(to: q) : p.addLine(to: q) }
-                    for (i, x) in s.enumerated().reversed() { p.addLine(to: CGPoint(x: CGFloat(i) / n * w, y: y(x.usual * 0.8))) }
-                    p.closeSubpath(); c.fill(p, with: .color(Color(hex: 0x1A1E25)))
+                let w = g.size.width - (big ? 48 : 6), h = g.size.height
+                ForEach([1.3, 0.8], id: \.self) { r in
+                    Dotted(y: (1 - y(r)) * h).frame(width: w)
+                    if big { Text("\(Int(r * 100))%").font(.g(13, .medium)).foregroundStyle(C.grey).fixedSize().frame(width: 60, alignment: .trailing).position(x: g.size.width - 30, y: (1 - y(r)) * h) }
                 }
-                Dots(s.map { Int($0.week) }) { z in
-                    s.enumerated().map { i, x in let last = i == s.count - 1
-                        return Dot(x: CGFloat(i) / n * (z.width - 8), y: z.height - CGFloat(x.week / top) * z.height, r: last ? 6 : 2.3, c: last ? .pure : x.week > x.usual * 1.3 ? .amber : .slate, delay: Double(i) * 0.005) }
-                }
-                if let a = at, s.indices.contains(a) { Circle().stroke(.white, lineWidth: 2).frame(width: 16, height: 16).position(x: CGFloat(a) / n * w, y: y(s[a].week)) }
-                if tall > 100 { Scrub { f in let k = f.map { min(s.count - 1, max(0, Int(($0 * n).rounded()))) }; if k != at { if k != nil { Haptic.tick() }; at = k } } }
+                Glow(token: v, at: v.enumerated().map { CGPoint(x: CGFloat($0) / n, y: y($1)) }, usual: -1...y(1.3), big: big, pick: at).frame(width: w)
+                if big { Scrub { f in let k = f.map { min(s.count - 1, max(0, Int(($0 * g.size.width / w * n).rounded()))) }; if k != at { if k != nil { Haptic.tick() }; at = k } } }
             }
             .frame(height: tall)
         }

@@ -50,14 +50,14 @@ struct FitnessView: View {
         let first = w.map(\.i).min()!, real = Double(p.age), lo = min(real, w.map(\.age).min()!) - 1.5, hi = max(real, w.map(\.age).max()!) + 1.5, n = CGFloat(max(1, 25 - first))
         return VStack(spacing: 10) {
             GeometryReader { g in
-                let y = g.size.height - CGFloat((real - lo) / (hi - lo)) * g.size.height
-                Rectangle().fill(C.faint).frame(height: 1).offset(y: y)
-                Text("\(p.age), your age").font(.g(13)).foregroundStyle(C.grey).position(x: 40, y: y + (y > g.size.height / 2 ? 12 : -12))
-                Dots(w.map { "\($0.i)\(Int($0.age * 10))" }, under: { c, _, l in var q = Path(); q.addLines(l); c.stroke(q, with: .color(C.pill), style: .init(lineWidth: 2, lineJoin: .round)) }) { s in
-                    w.map { x in Dot(x: CGFloat(x.i - first) / n * (s.width - 8), y: s.height - CGFloat((x.age - lo) / (hi - lo)) * s.height, r: x.i == 25 ? 6 : 3.4, c: x.i == 25 ? .pure : .slate, delay: Double(25 - x.i) * 0.015) }
-                }
+                let r = CGFloat((real - lo) / (hi - lo)), y = (1 - r) * g.size.height, p = w.sorted { $0.i < $1.i }
+                Dotted(y: y)
+                Text("\(self.p.age), your age").font(.g(13)).foregroundStyle(C.grey).fixedSize().position(x: 40, y: y + (y > g.size.height / 2 ? 14 : -14))
+                // Amber where you were older than your years.
+                Glow(token: p.map(\.age), at: p.map { CGPoint(x: CGFloat($0.i - first) / n, y: CGFloat(($0.age - lo) / (hi - lo))) }, usual: -1...r)
+                    .padding(.trailing, 6)
             }
-            .frame(height: 150)
+            .frame(height: 180).padding(.bottom, 8)
             HStack { Text("\(25 - first) weeks ago"); Spacer(); Text("Now") }.font(.g(13)).foregroundStyle(C.grey)
         }
         .accessibilityElement().accessibilityLabel("Fitness age over the last \(25 - first) weeks, from \(Int(w.last!.age)) to \(Int(w.first!.age))")

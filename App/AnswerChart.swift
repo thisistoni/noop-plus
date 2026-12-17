@@ -122,14 +122,8 @@ struct AnswerChart: View {
         let lo = known.min()!, hi = max(known.max()!, lo + 0.01), n = CGFloat(max(1, days.count - 1))
         let p = v.enumerated().compactMap { i, x in x.map { (i, $0) } }
         GeometryReader { g in
-            Dots("\(c.from)\(c.to)\(c.metric)", under: { x, _, live in
-                var l = Path(); l.addLines(live); x.stroke(l, with: .color(C.pill), style: .init(lineWidth: 2, lineJoin: .round))
-            }) { s in
-                p.map { i, x in
-                    let m = c.marks.contains(days[i].key)
-                    return Dot(x: CGFloat(i) * (s.width - 52) / n, y: s.height - CGFloat((x - lo) / (hi - lo)) * s.height, r: m ? 6 : 3.4, c: m ? (bad(x) ? .red : .amber) : .slate, delay: Double(i) * 0.02)
-                }
-            }
+            Glow(token: "\(c.from)\(c.to)\(c.metric)", at: p.map { CGPoint(x: CGFloat($0.0) / n, y: CGFloat(($0.1 - lo) / (hi - lo))) },
+                 marks: Dictionary(uniqueKeysWithValues: p.enumerated().compactMap { k, q in c.marks.contains(days[q.0].key) ? (k, bad(q.1) ? .red : .amber) : nil })).frame(width: g.size.width - 52)
             ForEach([(hi, 0.0), (lo, 1.0)], id: \.1) { Text(c.text($0.0)).font(.g(13, .medium)).foregroundStyle(C.grey).fixedSize().position(x: g.size.width - 16, y: $0.1 * g.size.height) }
         }
         .frame(height: 160).padding(.top, 20).monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large)

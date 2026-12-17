@@ -18,7 +18,7 @@ It runs on the engine of [Noop](https://github.com/ryanbr/noop), the open-source
 
 ### One look in the morning
 
-Three scores, one sentence on what they mean, and what suits today. Every chart is made of dots, and they move when the day changes.
+Three scores, one sentence on what they mean, and what suits today. The charts are made of dots and light, and they move when the day changes.
 
 - **Today**: recovery, sleep, strain, a plan, stress, and your heart rate over 24 hours or down to 10 minutes
 - **Sleep**: your night in stages, what you needed and what you got, naps included. Wrong times? Correct them, and the scores follow
