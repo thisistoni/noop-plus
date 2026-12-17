@@ -89,8 +89,9 @@ struct Dots: View {
     }
 }
 
-/// Sideways drags read the chart, up and down still scrolls the page.
+/// Sideways drags read the chart, up and down still scrolls the page. A tap reads it too, or does `tap` when given.
 struct Scrub: UIViewRepresentable {
+    var tap: (() -> Void)?
     let move: (CGFloat?) -> Void
     func makeCoordinator() -> Co { Co(move) }
     func makeUIView(context: Context) -> UIView {
@@ -100,10 +101,11 @@ struct Scrub: UIViewRepresentable {
         v.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Co.tap)))
         return v
     }
-    func updateUIView(_ v: UIView, context: Context) { context.coordinator.move = move }
+    func updateUIView(_ v: UIView, context: Context) { context.coordinator.move = move; context.coordinator.onTap = tap }
 
     final class Co: NSObject, UIGestureRecognizerDelegate {
         var move: (CGFloat?) -> Void
+        var onTap: (() -> Void)?
         init(_ m: @escaping (CGFloat?) -> Void) { move = m }
         @objc func pan(_ g: UIPanGestureRecognizer) {
             switch g.state {
@@ -111,7 +113,9 @@ struct Scrub: UIViewRepresentable {
             default: move(nil)
             }
         }
-        @objc func tap(_ g: UITapGestureRecognizer) { move(g.location(in: g.view).x / max(1, g.view?.bounds.width ?? 1)) }
+        @objc func tap(_ g: UITapGestureRecognizer) {
+            if let onTap { onTap() } else { move(g.location(in: g.view).x / max(1, g.view?.bounds.width ?? 1)) }
+        }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let p = g as? UIPanGestureRecognizer else { return true }
             let v = p.velocity(in: p.view); return abs(v.x) > abs(v.y)

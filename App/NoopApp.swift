@@ -1,3 +1,4 @@
+import StrandAnalytics
 import SwiftUI
 import UserNotifications
 import WhoopProtocol
@@ -464,24 +465,72 @@ enum Debug {
             if CommandLine.arguments.contains("--demo-found"), t > now - 10_800, t < now - 7_800 { let p = Double(t - now + 10_800); v = 88 + 60 * min(1, p / 400) + 9 * sin(p / 150) }
             hr.append(HRSample(ts: t, bpm: Int(v + 2.5 * sin(x / 37))))
         }
-        var all = Streams(hr: hr, rr: [], events: [], battery: []), n = 0
-        for t in stride(from: from, to: now, by: 60) {
-            let h = Calendar.current.component(.hour, from: Date(timeIntervalSince1970: Double(t)))
-            if h >= 7, h < 23, (t / 60) % 11 == 0 { n += 78 }
-            all.steps.append(StepSample(ts: t, counter: n % 65_536, activityClass: 1))
-        }
+        var all = Streams(hr: hr, rr: [], events: [], battery: [])
+        let per = max(model.profile.stepTicksPerStep, 0.5), walked = steps(from: from, to: now, per: per)
+        all.steps = walked.samples
         // `--demo-asleep 400`: has been asleep for that many minutes right now.
         if let m = arg("--demo-asleep").flatMap(Int.init) { all.sleepState = stride(from: now - m * 60, to: now, by: 1).map { SleepStateSample(ts: $0, state: 2) } }
         guard let db = try? await model.repo.storeHandle() else { return }
         _ = try? await db.insert(all, deviceId: model.repo.deviceId)
         let rows = (try? await db.dailyMetrics(deviceId: model.repo.deviceId, from: "2000-01-01", to: "2100-01-01")) ?? []
-        let walked = rows.enumerated().compactMap { i, d -> DailyMetric? in
+        let daily = rows.enumerated().compactMap { i, d -> DailyMetric? in
             guard let data = try? JSONEncoder().encode(d), var o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-            o["steps"] = 5_200 + (i * 1_373) % 4_100
+            // The days the made-up strap counted get its count, the older ones a total only, as from an import.
+            o["steps"] = walked.totals[d.day] ?? 5_200 + (i * 1_373) % 4_100
             return (try? JSONSerialization.data(withJSONObject: o)).flatMap { try? JSONDecoder().decode(DailyMetric.self, from: $0) }
         }
-        _ = try? await db.upsertDailyMetrics(walked, deviceId: model.repo.deviceId)
+        _ = try? await db.upsertDailyMetrics(daily, deviceId: model.repo.deviceId)
         await model.repo.refresh()
+    }
+    /// Steps like real days, one sample a minute: on weekdays a walk to the train and back, a walk at lunch, a few steps
+    /// in the office every hour, some evenings a walk; at the weekend a long walk instead. No two days alike.
+    /// `--demo-steps ahead|behind|few`: a busy morning today, a day at home today, or only the last four days counted.
+    @MainActor static func steps(from: Int, to: Int, per: Double) -> (samples: [StepSample], totals: [String: Int]) {
+        let cal = Calendar.current, mode = arg("--demo-steps")
+        var out: [StepSample] = [], totals: [String: Int] = [:], counter = 4_000
+        var day = cal.startOfDay(for: Date(timeIntervalSince1970: Double(from)))
+        while Int(day.timeIntervalSince1970) < to {
+            let m0 = Int(day.timeIntervalSince1970), n = DayStore.number(day), today = cal.isDateInToday(day)
+            var g = UInt64(truncatingIfNeeded: n &* 2_654_435_761 &+ 97)
+            func r() -> Double { g = g &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return Double(g >> 11) / Double(1 << 53) }
+            // Walks as (start minute, minutes, steps a minute).
+            var walks: [(Int, Int, Double)] = []
+            let weekday = cal.component(.weekday, from: day), weekend = weekday == 1 || weekday == 7
+            let home = today && mode == "behind"
+            if weekend {
+                walks.append((Int(530 + r() * 60), 25, 14))                                  // a slow morning at home
+                if weekday == 7 { walks.append((Int(630 + r() * 40), Int(70 + r() * 30), 84 + r() * 8)) }   // market and a long walk
+                else { walks.append((Int(900 + r() * 60), Int(40 + r() * 20), 92 + r() * 8)) }               // an afternoon walk
+                walks.append((Int(1_110 + r() * 40), 20, 30))
+            } else {
+                walks.append((Int(410 + r() * 30), 20, 16))                                  // getting ready
+                if !home {
+                    walks.append((Int(455 + r() * 15), Int(11 + r() * 4), 92 + r() * 10))       // to the train
+                    for h in 9...16 where r() > 0.25 { walks.append((h * 60 + Int(r() * 50), 2, 45 + r() * 20)) }   // the office
+                    if r() > 0.2 { walks.append((Int(730 + r() * 25), Int(14 + r() * 10), 86 + r() * 10)) }        // lunch
+                    walks.append((Int(1_040 + r() * 40), Int(11 + r() * 4), 92 + r() * 10))      // home again
+                } else {
+                    for h in 9...16 where r() > 0.5 { walks.append((h * 60 + Int(r() * 50), 2, 30)) }
+                }
+                if r() > 0.5 { walks.append((Int(1_150 + r() * 45), Int(25 + r() * 20), 98 + r() * 8)) }   // an evening walk
+                for k in 0..<6 where r() > 0.4 { walks.append((1_110 + k * 30 + Int(r() * 20), 2, 28)) }  // cooking, tidying
+            }
+            if today, mode == "ahead" { walks.append((Int(420 + r() * 10), 50, 104)) }                    // a long walk before work
+            let first = today || mode != "few" || n >= DayStore.number(Date()) - 4 ? 0 : 1_440           // `few`: older days not counted
+            var dayTicks: [StepSample] = []
+            for minute in first..<1_440 {
+                let t = m0 + minute * 60; guard t >= from, t < to else { continue }
+                let s = walks.reduce(0.0) { a, w in minute >= w.0 && minute < w.0 + w.1 ? a + w.2 * (0.85 + 0.3 * r()) : a }
+                let ticks = Int((s * per).rounded())
+                counter = (counter + ticks) & 0xFFFF
+                dayTicks.append(StepSample(ts: t, counter: counter, activityClass: ticks > 0 ? (s > 140 ? 2 : 1) : 0))
+            }
+            out += dayTicks
+            if let k = StepsCounter.stepsInWindow(dayTicks) { totals[Repository.localDayKey(day)] = StepsThroughDay.steps(k, ticksPerStep: per) }
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return (out, totals)
     }
     /// `--edit-check` changes the latest night and nap that can be changed, takes it all back, and prints the day each time.
     @MainActor static func editCheck(_ store: DayStore) async {

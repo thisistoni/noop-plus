@@ -17,7 +17,6 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 ## Ideas for next
 
 - The log: what a thing does to the rest of the day (stress, strain), and a reminder for things you log daily
-- Steps: the usual curve through the day drawn under today's, as Apple Health does
 - Say which reading is missing when a day has no score
 - Period dates from Apple Health
 - Opening Ask: the tab bar and its Ask button melt together and become the text field. Build it as a test first and compare it with the simple fade. iOS draws the tab bar itself and doesn't let it turn into something else, so this needs our own glass bar
@@ -41,6 +40,7 @@ New on 17 Dec:
 - [ ] "Ill" and "Night shift" in the log: no strain target, another bedtime
 - [ ] Approve or refuse an AI app's sign-in in Noop+
 - [ ] Nights of an Apple Watch next to the strap's, whole from the evening on
+- [ ] Steps through the day against usual, with real strap data
 
 From before:
 
@@ -65,7 +65,6 @@ From before:
 - [ ] Ask with each AI provider
 - [ ] Your phone syncing real data to your server (linked on 17 Dec), and an agent reading it over MCP
 - [ ] The log: coffee and the rest logged when it happens, and "What it does" once there are five mornings with it
-- [ ] Steps "usually … by now" with real strap data
 - [ ] A night awake with the strap on: tomorrow's sleep need goes up (17 Dec)
 - [ ] The log on an earlier day
 

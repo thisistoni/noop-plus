@@ -68,8 +68,9 @@ struct LogChips: View {
                         if let e = today.last(where: { $0.tag == t }) { Button("Remove the one at \(Fmt.string(e.at, "HH:mm"))", systemImage: "minus.circle", role: .destructive) { notes.delete(e.at, model) } }
                     }
             }
-            chip("+", on: false) { adding = .init(tag: "", day: d.offset == 0 ? nil : d.date) }.accessibilityLabel("Log something else")
             if d.offset == 0 { SpellChips() }
+            Button { Haptic.tick(); withAnimation(.snappy(duration: 0.2)) { adding = .init(tag: "", day: d.offset == 0 ? nil : d.date) } } label: { AddPlace() }
+                .buttonStyle(Press()).accessibilityLabel("Log something else")
         }
         .padding(.top, 12)
         Row("What it does", "To your heart, your sleep and your recovery") { path.append(.journal) }.padding(.top, 16)
@@ -85,6 +86,26 @@ struct LogChips: View {
                 .background(on ? .white : C.card, in: Capsule()).foregroundStyle(on ? .black : .white).contentTransition(.numericText())
         }
         .buttonStyle(Press())
+    }
+}
+
+/// The last place in the log: a ring of small dots waiting to be filled, with a thin plus in it.
+struct AddPlace: View {
+    var body: some View {
+        Canvas { c, size in
+            let m = CGPoint(x: size.width / 2, y: size.height / 2), r = min(size.width, size.height) / 2 - 1.5, n = 28
+            var ring = Path()
+            for i in 0..<n {
+                let a = Double(i) / Double(n) * 2 * .pi
+                ring.addEllipse(in: CGRect(x: m.x + cos(a) * r - 1.1, y: m.y + sin(a) * r - 1.1, width: 2.2, height: 2.2))
+            }
+            c.fill(ring, with: .color(RGB.mid.color(0.8)))
+            var plus = Path(), k: CGFloat = 7
+            plus.move(to: CGPoint(x: m.x - k, y: m.y)); plus.addLine(to: CGPoint(x: m.x + k, y: m.y))
+            plus.move(to: CGPoint(x: m.x, y: m.y - k)); plus.addLine(to: CGPoint(x: m.x, y: m.y + k))
+            c.stroke(plus, with: .color(.white), style: .init(lineWidth: 1.6, lineCap: .round))
+        }
+        .frame(width: 44, height: 44).contentShape(Circle())
     }
 }
 

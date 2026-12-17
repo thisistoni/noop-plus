@@ -1,3 +1,4 @@
+import StrandAnalytics
 import SwiftUI
 import WhoopStore
 
@@ -298,34 +299,181 @@ private struct RightNow: View {
     }
 }
 
-/// The day's steps. A full line of dots is as many as on a usual day.
+/// The day's steps as they added up from midnight, a line of light, over a quiet line of dots for a usual day.
+/// Days the strap didn't count through (Apple Health, imported totals) keep a line of dots: full is a usual day.
 private struct StepsRow: View {
     let d: Day, open: () -> Void
     @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var model: AppModel
+    @State private var at: Int?                  // the quarter hour under the finger
+    @State private var drawn: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var calm
+    private static let axis: CGFloat = 34, high: CGFloat = 84
+
+    /// Everything in steps. x from 0 at midnight to 1 at the next one.
+    private struct Plan {
+        var line: [CGPoint] = []                 // the day so far, y in steps
+        var usual: [Double]?                     // at every quarter hour
+        var now: Double?                         // where today is now
+        var days = 0
+        var top = 1.0
+        var usualThen: Double? { usual.map { u in StepsThroughDay.value(u, at: now ?? 1) } }
+    }
+    private func plan(_ v: Double?) -> Plan {
+        var p = Plan()
+        let per = max(model.profile.stepTicksPerStep, 0.5), x = store.stepsThrough[d.key]
+        p.usual = x?.usual.map { $0.map { $0 / per } }; p.days = x?.days ?? 0
+        if d.offset == 0, let det = store.details[d.key] {
+            let c = Calendar.current, until = det.stepsUntil
+            p.now = c.isDate(Date(timeIntervalSince1970: TimeInterval(until)), inSameDayAs: d.date) ? StepsThroughDay.fraction(until, calendar: c) : 1
+            if let l = det.stepLine {
+                p.line = l.ticks.enumerated().map { CGPoint(x: CGFloat($0) / 96, y: CGFloat(Double($1) / per)) }
+                // It ends at now, on the number above it.
+                let end = v ?? Double(l.total) / per
+                if let q = p.line.last, CGFloat(p.now ?? 1) > q.x + 0.001 { p.line.append(CGPoint(x: CGFloat(p.now ?? 1), y: CGFloat(end))) } else if !p.line.isEmpty { p.line[p.line.count - 1].y = CGFloat(end) }
+            }
+        } else if let l = x?.line {
+            p.line = l.ticks.enumerated().map { CGPoint(x: CGFloat($0) / 96, y: CGFloat(Double($1) / per)) }
+        }
+        p.top = max(100, p.line.map { Double($0.y) }.max() ?? 0, p.usual?.last ?? 0) * 1.08
+        return p
+    }
+    private static func nice(_ v: Double) -> Double { v < 1_000 ? (v / 50).rounded() * 50 : (v / 100).rounded() * 100 }
+
     var body: some View {
-        let v = store.value(.steps, d), usual = store.normal(.steps).map { max(100, ($0.middle / 100).rounded() * 100) }, part = usual.map { (v ?? 0) / max(1, $0) } ?? 0
-        // Today: where you usually are at this time, as Apple Health shows it. Rounded, so it doesn't twitch.
-        let byNow = d.offset == 0 && !store.usesPhone(d) ? store.stepsByNow.map { Double(Int((Double($0) / 50).rounded()) * 50) } : nil
-        let mark = usual.flatMap { u in byNow.map { min(39, Int($0 / max(1, u) * 40)) } }
-        Button { Haptic.tick(); open() } label: {
-            VStack(alignment: .leading, spacing: 0) {
+        let v = store.value(.steps, d), chart = !store.usesPhone(d) && store.hasStepLine(d), p = plan(v)
+        VStack(alignment: .leading, spacing: 0) {
+            Button { Haptic.tick(); open() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(tight: v.map(Signal.steps.text) ?? "–", -0.6).font(.g(26, .medium)).monospacedDigit().contentTransition(.numericText())
                     Text("steps").font(.g(17)).foregroundStyle(C.grey)
                     Spacer(minLength: 8)
-                    if let byNow { Text("usually \(Signal.steps.text(byNow)) by now").font(.g(15)).monospacedDigit().foregroundStyle(C.grey) }
-                    else if let usual { Text("usually \(Signal.steps.text(usual))").font(.g(15)).monospacedDigit().foregroundStyle(C.grey) }
+                    Text(side(v, p, chart)).font(.g(15)).monospacedDigit().foregroundStyle(C.grey).lineLimit(1).minimumScaleFactor(0.8)
                 }
-                if usual != nil {
-                    Dots(Int(part * 40)) { s in (0..<40).map { i in let on = Double(i) < part * 40; return Dot(x: (CGFloat(i) + 0.5) * s.width / 40, y: s.height / 2, r: on ? 3.4 : i == mark ? 2.6 : 1.4, c: on ? .white : i == mark ? .slate : .mid, delay: Double(i) * 0.01) } }
-                        .frame(height: 12).padding(.top, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(Press())
+            if chart { graph(p) } else { dots(v) }
+        }
+        .padding(.top, 30).dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityElement(children: .ignore).accessibilityLabel(say(v, p, chart)).accessibilityAddTraits(.isButton)
+        .accessibilityAction { open() }
+        .task(id: "\(d.key) \(store.version)") { if !store.usesPhone(d) { await store.loadSteps(d) } }
+        .onChange(of: d.key) { at = nil }
+        #if DEBUG
+        .task { if let q = Debug.arg("--steps-at").flatMap(Int.init) { try? await Task.sleep(for: .seconds(4)); at = q } }
+        #endif
+    }
+
+    // MARK: Words
+
+    /// Right of the number: the usual by now, or under the finger the time, the steps until then and the usual ones.
+    private func side(_ v: Double?, _ p: Plan, _ chart: Bool) -> AttributedString {
+        if let at, chart {
+            let f = Double(at) / 96, t = Fmt.clock(minutes: at * 15)
+            var a = AttributedString(t); a.foregroundColor = .white; a.font = .g(15, .medium)
+            let mine = p.line.last.map { f <= Double($0.x) + 0.0001 } ?? false ? Curve(p.line).y(CGFloat(f)).map { Double($0) } : nil
+            let usual = p.usual.map { StepsThroughDay.value($0, at: f) }
+            var rest: [String] = []
+            if let mine { rest.append(Signal.steps.text(Self.nice(mine))) }
+            if let usual { rest.append("usually \(Signal.steps.text(Self.nice(usual)))") }
+            return a + AttributedString("  " + rest.joined(separator: ", "))
+        }
+        if chart {
+            if let u = p.usualThen { return AttributedString("usually \(Signal.steps.text(Self.nice(u)))\(d.offset == 0 && (p.now ?? 1) < 1 ? " by now" : "")") }
+            if store.stepsThrough[d.key] != nil, !p.line.isEmpty {
+                let n = max(1, 7 - p.days); return AttributedString("usual after \(n) more day\(n == 1 ? "" : "s")")
+            }
+            return AttributedString(" ")
+        }
+        return AttributedString(usualDay.map { "usually \(Signal.steps.text($0))" } ?? "")
+    }
+    private var usualDay: Double? { store.normal(.steps).map { max(100, ($0.middle / 100).rounded() * 100) } }
+
+    private func say(_ v: Double?, _ p: Plan, _ chart: Bool) -> String {
+        let n = v.map(Signal.steps.text) ?? "No", so = d.offset == 0 ? " so far" : ""
+        guard chart, let u = p.usualThen else { return "\(n) steps\(so)\(usualDay.map { ", usually \(Signal.steps.text($0))" } ?? "")" }
+        let usual = "Usually \(Signal.steps.text(Self.nice(u)))\(d.offset == 0 && (p.now ?? 1) < 1 ? " by now" : " in a day")"
+        guard let v else { return "No steps\(so). \(usual)." }
+        let diff = Self.nice(abs(v - u))
+        let how = diff < 100 ? "about as many as usual" : "\(Signal.steps.text(diff)) \(v > u ? "more" : "fewer") than usual"
+        return "\(n) steps\(so). \(usual), \(how)."
+    }
+
+    // MARK: Drawing
+
+    private func graph(_ p: Plan) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GeometryReader { g in
+                let w = g.size.width - Self.axis, h = g.size.height
+                let pt = { (x: Double, v: Double) in CGPoint(x: CGFloat(x) * w, y: h - CGFloat(v / p.top) * h) }
+                let usual = p.usual.map { u in u.enumerated().map { pt(Double($0) / 96, $1) } }
+                if !p.line.isEmpty {
+                    Glow(token: "\(d.key) \(p.line.count) \(Int(p.top))", at: p.line.map { CGPoint(x: $0.x, y: $0.y / CGFloat(p.top)) }, tint: Signal.steps.tint, big: true)
+                        .frame(width: w)
+                }
+                if let usual {
+                    UsualLine(p: usual).trim(from: 0, to: drawn).stroke(RGB.mid.color(0.75), style: .init(lineWidth: 2, lineCap: .round, dash: [0.01, 5]))
+                        .frame(width: w)
+                    if let u = p.usualThen, let n = p.now, n < 1 {
+                        Circle().fill(RGB.slate.color).frame(width: 5.4, height: 5.4).position(pt(n, u)).opacity(drawn)
+                    }
+                    if let e = p.usual?.last, e > 0, (p.now ?? 1) < 1 {     // a past day says it above
+                        Text(Signal.steps.text(Self.nice(e))).font(.g(13)).monospacedDigit().foregroundStyle(C.grey).fixedSize()
+                            .frame(width: 80, alignment: .trailing).position(x: g.size.width - 40, y: pt(1, e).y - 13)
+                            .opacity(drawn)
+                    }
+                }
+                if let at {
+                    let f = Double(at) / 96, x = CGFloat(f) * w
+                    Rectangle().fill(LinearGradient(colors: [.white.opacity(0), .white.opacity(0.7), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
+                        .frame(width: 1, height: h + 16).position(x: x, y: h / 2)
+                    if let u = p.usual { Circle().fill(RGB.slate.color).frame(width: 6, height: 6).position(pt(f, StepsThroughDay.value(u, at: f))) }
+                    if let last = p.line.last, CGFloat(f) <= last.x + 0.0001, let y = Curve(p.line).y(CGFloat(f)) {
+                        Circle().fill(.white).frame(width: 9, height: 9).shadow(color: Signal.steps.tint.color.opacity(0.8), radius: 4).position(pt(f, Double(y)))
+                    }
+                }
+                Scrub(tap: { Haptic.tick(); open() }) { f in
+                    let q = f.map { min(96, max(0, Int(($0 * 96).rounded()))) }
+                    if q != at {
+                        if let q, q / 4 != (at ?? -4) / 4 || at == nil { Haptic.tick() }
+                        at = q
+                    }
+                }
+                .frame(width: w)
+            }
+            .frame(height: Self.high).padding(.top, 14)
+            GeometryReader { g in
+                ForEach([0, 6, 12, 18], id: \.self) { hr in
+                    Text(Fmt.clock(minutes: hr * 60)).font(.g(13)).monospacedDigit().foregroundStyle(C.grey).offset(x: CGFloat(hr) / 24 * (g.size.width - Self.axis))
                 }
             }
-            .contentShape(Rectangle())
+            .frame(height: 18).padding(.top, 10).accessibilityHidden(true)
         }
-        .buttonStyle(Press()).padding(.top, 30).dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .accessibilityElement(children: .ignore).accessibilityLabel("\(v.map(Signal.steps.text) ?? "No") steps\(byNow.map { ", usually \(Signal.steps.text($0)) by now" } ?? usual.map { ", usually \(Signal.steps.text($0))" } ?? "")").accessibilityAddTraits(.isButton)
+        .dynamicTypeSize(...DynamicTypeSize.large)
+        .onAppear(perform: draw)
+        .onChange(of: d.key) { drawn = 0; draw() }
     }
+    private func draw() {
+        if calm { drawn = 1; return }
+        withAnimation(.easeInOut(duration: 1.1)) { drawn = 1 }
+    }
+
+    private func dots(_ v: Double?) -> some View {
+        let part = usualDay.map { (v ?? 0) / max(1, $0) } ?? 0, tint = Signal.steps.tint.base
+        return Group {
+            if usualDay != nil {
+                Dots("\(Int(part * 40))") { s in (0..<40).map { i in let on = Double(i) < part * 40; return Dot(x: (CGFloat(i) + 0.5) * s.width / 40, y: s.height / 2, r: on ? 3.4 : 1.4, c: on ? tint : .mid, delay: Double(i) * 0.01) } }
+                    .frame(height: 12).padding(.top, 10)
+            }
+        }
+    }
+}
+
+/// A line through every point, for the usual day's dots.
+private struct UsualLine: Shape {
+    let p: [CGPoint]
+    func path(in rect: CGRect) -> Path { Curve(p).path }
 }
 
 /// Heart rate in columns: bright up to the average, faint up to the highest reading.

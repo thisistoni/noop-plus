@@ -764,6 +764,27 @@ extension WhoopStore {
         }
     }
 
+    /// How many step samples each window `[from, to)` holds, with the first and last time, in one read. Rows are only
+    /// ever added, so a day's tally changes exactly when a later sync brought more of it: the app keeps each finished
+    /// day's steps curve until then. iOS only, no Kotlin twin.
+    public func stepSampleTallies(deviceId: String, windows: [(from: Int, to: Int)]) async throws -> [String] {
+        try syncRead { db in
+            try windows.map { w in
+                let row = try Row.fetchOne(db, sql: """
+                    SELECT COUNT(*) AS n, COALESCE(MIN(ts), 0) AS a, COALESCE(MAX(ts), 0) AS b FROM stepSample
+                    WHERE deviceId = ? AND ts >= ? AND ts < ?
+                    """, arguments: [deviceId, w.from, w.to])
+                let n: Int = row?["n"] ?? 0, a: Int = row?["a"] ?? 0, b: Int = row?["b"] ?? 0
+                return "\(n):\(a):\(b)"
+            }
+        }
+    }
+
+    /// When this device's step samples begin, nil without any. iOS only, no Kotlin twin.
+    public func firstStepSample(deviceId: String) async throws -> Int? {
+        try syncRead { db in try Int.fetchOne(db, sql: "SELECT MIN(ts) FROM stepSample WHERE deviceId = ?", arguments: [deviceId]) }
+    }
+
     /// Kotlin twin: `WhoopRepository.stepTimestampCoverage`.
     public func stepTimestampCoverage(deviceId: String, from: Int, to: Int) async throws
         -> (first: Int?, last: Int?) {

@@ -121,6 +121,15 @@ struct DayDetail {
     var resting = 60.0, highest = 190.0
     var stress: Double?
     var steps: Int?                          // counted fresh for today, the saved number can be an hour old
+    var stepLine: StepsThroughDay.Curve?     // today's steps through the day, from the same samples as `steps`
+    var stepsUntil = 0                       // when that count was taken
+}
+
+/// A day's steps through the day against the usual day of the four weeks before it, in raw ticks.
+struct StepsThrough: Equatable {
+    var line: StepsThroughDay.Curve?         // the day itself: today from `DayDetail`, a past day from here
+    var usual: [Double]?                     // the middle of the days before at each quarter hour; nil under seven days
+    var days = 0                             // days with steps among the 28 before
 }
 
 @MainActor
@@ -132,8 +141,15 @@ final class DayStore: ObservableObject {
     @Published private(set) var savedBattery: Double?
     @Published private(set) var workouts: [Workout] = []   // newest first
     @Published private(set) var weekZones: [Double]?       // minutes in each zone over the last seven days
-    @Published private(set) var stepsByNow: Int?           // what the strap usually counted by this time of day
-    private var stepsByNowAt = Date.distantPast
+    @Published private(set) var stepsThrough: [String: StepsThrough] = [:]   // by day key
+    private var stepsAt: [String: Date] = [:]
+    /// Finished days' step curves by strap and midnight, kept between launches with what they were read from.
+    private var stepCache: [String: StepCacheEntry]?
+    /// The strap counted steps through the day lately. Until a day's curves are read this says what the steps row
+    /// will be (a chart or a line of dots), so it doesn't change size when they arrive.
+    @Published private(set) var stepsFromStrap = UserDefaults.standard.bool(forKey: "steps.through")
+    /// The first moment the strap counted steps. Days before it, from an import, only have totals.
+    private var stepsSince = UserDefaults.standard.integer(forKey: "steps.since")
     private var thenCache: [String: (Int, ChargeBaselines.Resolved)] = [:]
     /// The normal each recent day's recovery was scored against, and whether it fell in the warm half of a cycle.
     private var scoredWith: [String: (ChargeBaselines.Resolved, Bool)] = [:]
@@ -281,7 +297,7 @@ final class DayStore: ObservableObject {
         Task {
             savedBattery = await repo.latestBattery()?.soc
             await loadDetail(0, join: true)
-            await loadStepsByNow()
+            if let t = day(0) { await loadSteps(t) }
             await findAwakeNights()
             await loadSettle()
             await loadWorkouts()
@@ -430,24 +446,66 @@ final class DayStore: ObservableObject {
         100 / (1 + exp(-RecoveryScorer.logisticK * (z - RecoveryScorer.logisticZ0)))
     }
 
-    /// The middle of the last four weeks, each counted from midnight to the same time as now. Needs seven days with steps.
-    func loadStepsByNow() async {
-        guard Date().timeIntervalSince(stepsByNowAt) > 600 else { return }
-        stepsByNowAt = Date()
-        let repo = model.repo, per = max(model.profile.stepTicksPerStep, 0.5), cal = Calendar.current, now = Date()
-        let midnight = cal.startOfDay(for: now), into = Int(now.timeIntervalSince(midnight))
-        let starts = (1...28).compactMap { cal.date(byAdding: .day, value: -$0, to: midnight).map { Int($0.timeIntervalSince1970) } }
-        guard let s = await repo.storeHandle(), let from = starts.last,
-              let t = try? await s.stepSamples(deviceId: repo.deviceId, from: from, to: Int(midnight.timeIntervalSince1970), limit: 400_000) else { return }
-        let n = await Task.detached(priority: .utility) { () -> Int? in
-            let v = starts.compactMap { a -> Int? in
-                let day = t.filter { $0.ts >= a && $0.ts < a + 86_400 }
-                guard (StepsCounter.stepsInWindow(day) ?? 0) > 0 else { return nil }    // the strap wasn't worn that day
-                return Int((Double(StepsCounter.stepsInWindow(day.filter { $0.ts <= a + into }) ?? 0) / per).rounded())
-            }.sorted()
-            return v.count < 7 ? nil : v[v.count / 2]
-        }.value
-        if n != stepsByNow { stepsByNow = n }
+    /// The day's steps through the day and the usual day of the 28 before it, the middle at each quarter hour from the
+    /// days with steps (seven at least). A finished day's curve is kept until a sync brings more of its samples, so in
+    /// general only today is counted again. Today's own line comes with its count in `readDetail`.
+    func loadSteps(_ d: Day) async {
+        let key = d.key
+        if let a = stepsAt[key], Date().timeIntervalSince(a) < 30 { return }
+        stepsAt[key] = Date()
+        let repo = model.repo, device = repo.deviceId, cal = Calendar.current, start = cal.startOfDay(for: d.date)
+        guard let s = await repo.storeHandle() else { return }
+        if stepCache == nil { stepCache = await Task.detached(priority: .utility) { Self.readStepCache() }.value }
+        // The day itself when it's over, and the 28 before it. Their quarter hours on the local clock, daylight saving included.
+        let dates = (d.offset == 0 ? [] : [start]) + (1...28).compactMap { cal.date(byAdding: .day, value: -$0, to: start) }
+        let marks = await Task.detached(priority: .utility) { dates.map { StepsThroughDay.marks(day: $0, calendar: cal) } }.value
+        guard let tallies = try? await s.stepSampleTallies(deviceId: device, windows: marks.map { ($0[0], $0[96]) }) else { return }
+        var curves: [StepsThroughDay.Curve?] = [], changed = false
+        for (m, tally) in zip(marks, tallies) {
+            let k = "\(device) \(m[0])"
+            if let e = stepCache?[k], e.tally == tally { curves.append(e.curve); continue }
+            var c: StepsThroughDay.Curve?
+            // At most 86,400 samples on a day (one a second), 90,000 when the clock goes back: read one day at a time,
+            // so no day is ever cut off.
+            if !tally.hasPrefix("0:"), let t = try? await s.stepSamples(deviceId: device, from: m[0], to: m[96] - 1, limit: 100_000) {
+                c = await Task.detached(priority: .utility) { StepsThroughDay.curve(t, marks: m) }.value
+            }
+            stepCache?[k] = StepCacheEntry(tally: tally, curve: c); changed = true
+            curves.append(c)
+        }
+        if changed, let all = stepCache {
+            let keep = Int(Date().timeIntervalSince1970) - 120 * 86_400
+            let kept = all.filter { (Int($0.key.split(separator: " ").last ?? "") ?? 0) > keep }
+            stepCache = kept
+            Task.detached(priority: .utility) { Self.writeStepCache(kept) }
+        }
+        let before = d.offset == 0 ? curves : Array(curves.dropFirst())
+        let v = StepsThrough(line: d.offset == 0 ? nil : curves.first ?? nil, usual: StepsThroughDay.usual(before.compactMap { $0 }),
+                             days: before.filter { ($0?.total ?? 0) > 0 }.count)
+        if stepsThrough[key] != v { stepsThrough[key] = v }
+        if d.offset == 0 {
+            let on = v.days > 0 || details[key]?.stepLine != nil
+            if on != stepsFromStrap { stepsFromStrap = on; UserDefaults.standard.set(on, forKey: "steps.through") }
+            if let t = try? await s.firstStepSample(deviceId: device), t != stepsSince { stepsSince = t; UserDefaults.standard.set(t, forKey: "steps.since") }
+        }
+    }
+    /// Whether the strap counted that day through the day, as far as it's known before its curves are read.
+    func hasStepLine(_ d: Day) -> Bool {
+        if d.offset == 0, let x = details[d.key] { return x.stepLine != nil || stepsThrough[d.key]?.usual != nil || stepsFromStrap }
+        if let v = stepsThrough[d.key] { return d.offset == 0 ? v.usual != nil || stepsFromStrap : v.line != nil }
+        let k = "\(model.repo.deviceId) \(Int(Calendar.current.startOfDay(for: d.date).timeIntervalSince1970))"
+        if let e = stepCache?[k] { return e.curve != nil }
+        return stepsFromStrap && d.date.addingTimeInterval(86_400).timeIntervalSince1970 > Double(stepsSince)
+    }
+    struct StepCacheEntry: Codable { var tally: String; var curve: StepsThroughDay.Curve? }
+    private nonisolated static var stepCacheURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("steps-through-day.json")
+    }
+    private nonisolated static func readStepCache() -> [String: StepCacheEntry] {
+        (try? Data(contentsOf: stepCacheURL)).flatMap { try? JSONDecoder().decode([String: StepCacheEntry].self, from: $0) } ?? [:]
+    }
+    private nonisolated static func writeStepCache(_ c: [String: StepCacheEntry]) {
+        try? JSONEncoder().encode(c).write(to: stepCacheURL, options: .atomic)
     }
 
     // MARK: One day, up close
@@ -490,8 +548,9 @@ final class DayStore: ObservableObject {
         x.liveStrain = r.0; x.zones = r.1
         if o == 0 { x.stress = details[d.key].map(\.stress) ?? Self.lastStress }
         if o == 0, let s = await repo.storeHandle(), let t = try? await s.stepSamples(deviceId: repo.deviceId, from: a, to: b, limit: 120_000) {
-            let per = max(profile.stepTicksPerStep, 0.5)
-            x.steps = await Task.detached(priority: .userInitiated) { StepsCounter.stepsInWindow(t).map { Int((Double($0) / per).rounded()) } }.value
+            let per = max(profile.stepTicksPerStep, 0.5), m = StepsThroughDay.marks(day: d.date, calendar: .current)
+            let r = await Task.detached(priority: .userInitiated) { (StepsCounter.stepsInWindow(t).map { Int((Double($0) / per).rounded()) }, StepsThroughDay.curve(t, marks: m, until: b)) }.value
+            x.steps = r.0; x.stepLine = r.1; x.stepsUntil = b
         }
         details[d.key] = x
         // Takes by far the longest, so the rest doesn't wait for it.
