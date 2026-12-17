@@ -199,7 +199,7 @@ test('apps that name themselves with a client ID document', async () => {
   const n = await form('/token', { grant_type: 'refresh_token', refresh_token: t.j.refresh_token, client_id: id }); assert.equal(n.status, 200)
   access = n.j.access_token
   const apps = (await call('GET', '/api/state', { token: phone })).j.apps.filter(a => a.name === 'Claude Code')
-  assert.equal(apps.length, 1, 'it replaced the registered Claude Code from before'); assert.match(apps[0].id, /^[\w-]+$/, 'the phone can revoke it by id')
+  assert.equal(apps.length, 2, 'Claude Code on a second computer leaves the first one signed in'); assert.ok(apps.every(a => /^[\w-]+$/.test(a.id)), 'the phone can revoke it by id')
   docs['https://evil.example/doc'] = { client_id: 'https://evil.example/other', client_name: 'X', redirect_uris: [to] }
   assert.equal((await call('GET', '/authorize?' + new URLSearchParams(params('https://evil.example/doc', to)))).status, 400, 'the document must name itself')
   docs['https://evil.example/doc2'] = { client_id: 'https://evil.example/doc2', client_name: 'X', redirect_uris: ['javascript:alert(1)'] }
