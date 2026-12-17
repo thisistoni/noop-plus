@@ -83,7 +83,7 @@ struct ServerView: View {
             Toggle("Let other AI apps read my data", isOn: Binding(get: { server.remote?.mcp.on ?? false }, set: { v in Haptic.tick(); Task { await server.setAccess(v) } }))
                 .labelsHidden().tint(C.blue).disabled(server.remote == nil)
         }
-        ForEach(server.remote?.asks ?? []) { a in AskCard(a: a).padding(.top, 10).transition(.opacity) }
+        ForEach(server.remote?.asks ?? []) { a in AskCard(a: a).padding(.top, 10).padding(.bottom, 8).transition(.opacity) }
         if let m = server.remote?.mcp, m.on {
             HStack(spacing: 10) {
                 Text(m.url).font(.system(size: 14, design: .monospaced)).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.75).textSelection(.enabled)
@@ -170,22 +170,23 @@ private struct Clouds: View {
 struct AskCard: View {
     @EnvironmentObject private var server: ServerLink
     let a: ServerLink.Remote.Ask
+    var sheet = false                           // on a sheet of its own, without the outline
     var done: () -> Void = {}
     @State private var busy = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("\(a.name) wants to read your data").font(.g(17, .medium)).fixedSize(horizontal: false, vertical: true)
+            Text("\(a.name) wants to read your data").font(.g(sheet ? 20 : 17, .medium)).fixedSize(horizontal: false, vertical: true)
             Text(goesBack).font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
             Text(a.word).font(.system(size: 30, weight: .medium, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.6)
                 .frame(maxWidth: .infinity).frame(height: 76).background(Color(hex: 0x0B0D11), in: RoundedRectangle(cornerRadius: 14)).padding(.top, 14)
             Text("Approve only if your browser shows this same word.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
             HStack(spacing: 10) {
-                Button("Refuse") { act(false) }.buttonStyle(Big(quiet: true))
+                Button("Refuse") { act(false) }.buttonStyle(Big(quiet: true, fill: sheet ? C.pill : C.card))
                 Button("Approve") { act(true) }.buttonStyle(Big())
             }
             .disabled(busy).padding(.top, 14)
         }
-        .padding(18).overlay(RoundedRectangle(cornerRadius: 18).stroke(C.blue.opacity(0.55), lineWidth: 1)).shadow(color: C.blue.opacity(0.25), radius: 10)
+        .padding(sheet ? 0 : 18).overlay { if !sheet { RoundedRectangle(cornerRadius: 18).stroke(C.blue.opacity(0.55), lineWidth: 1) } }
     }
     private var goesBack: String {
         switch a.kind {

@@ -79,11 +79,11 @@ struct SleepView: View {
             var c = RGB(0); c.r = 170 * f; c.g = 190 * f; c.b = 255 * f
             out.append(Dot(x: x, y: y, r: 0.5 + b * b * 1.1, c: c, delay: Double(r()) * 0.3))
         }
-        let age = (date.timeIntervalSince1970 / 86_400 - 10962.76).truncatingRemainder(dividingBy: 29.530588) / 29.530588 * 2 * .pi
+        let moon = Moon(date)
         for a in -6...6 { for b in -6...6 {
             let u = Double(a) / 6.2, v = Double(b) / 6.2
             if u * u + v * v > 1 { continue }
-            let e = sqrt(1 - v * v), lit = age < .pi ? u > e * cos(age) : u < -e * cos(age)
+            let lit = moon.lit(u, v)
             out.append(Dot(x: mx + CGFloat(u) * mr, y: my + CGFloat(v) * mr, r: lit ? 2.7 : 1.1, c: lit ? RGB(0xFFF6DE) : RGB(0x465696), delay: 0.12 + Double(a + 6) * 0.018))
         } }
         return out

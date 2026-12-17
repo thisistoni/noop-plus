@@ -52,14 +52,17 @@ import WhoopStore
 /// The two chips after the things to log: one tap starts it, another ends it.
 struct SpellChips: View {
     @ObservedObject private var spells = SpellStore.shared
+    @ObservedObject private var tags = Tags.shared
     var body: some View {
-        ForEach([(Spells.Kind.ill, "Ill"), (.shift, "Night shift")], id: \.1) { k, name in
+        // One that's on stays here, also when it was taken off the list, so it can be ended.
+        ForEach([(Spells.Kind.ill, "Ill"), (.shift, "Night shift")].filter { !tags.noSpells.contains($0.1) || spells.current($0.0) != nil }, id: \.1) { k, name in
             let s = spells.current(k)
             Button { Haptic.tick(); withAnimation(.snappy(duration: 0.2)) { spells.toggle(k) } } label: {
                 Text(s.map { "\(name) since \(since($0.start))" } ?? name).font(.g(15, .medium)).lineLimit(1).padding(.horizontal, 16).frame(minWidth: 44).frame(height: 44)
                     .background(s != nil ? .white : C.card, in: Capsule()).foregroundStyle(s != nil ? .black : .white).contentTransition(.opacity)
             }
             .buttonStyle(Press())
+            .contextMenu { if s == nil { Button("Take \(name) off the list", systemImage: "trash", role: .destructive) { Haptic.tick(); withAnimation(.snappy) { tags.remove(name) } } } }
             .accessibilityLabel(s == nil ? name : "\(name), since \(since(s!.start))").accessibilityHint(s == nil ? "Starts it now" : "Ends it now")
         }
     }

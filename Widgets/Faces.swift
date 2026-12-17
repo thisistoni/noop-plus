@@ -92,7 +92,7 @@ struct ScoresFace: View {
 
 // MARK: Last night
 
-/// The night sky of the Sleep page: a few stars, the moon filled by the score, and the night in stages as dots.
+/// The night sky of the Sleep page: a few stars, the moon as it stands today, and the night in stages as dots.
 struct SleepFace: View {
     let g: Glance, f: WidgetFamily, now: Date
     @Environment(\.widgetRenderingMode) private var mode
@@ -182,17 +182,16 @@ struct SleepFace: View {
             }
         }
     }
-    /// A disc of dots, lit from the right as far as the score.
+    /// The moon of today, the same as on the Sleep page.
     private func moon(_ c: GraphicsContext, _ at: CGPoint, _ mr: CGFloat, _ n: Int, _ rl: CGFloat, _ ru: CGFloat) {
-        var cells: [(u: Double, v: Double)] = []
-        for a in -n...n { for b in -n...n { let u = Double(a) / (Double(n) + 0.2), v = Double(b) / (Double(n) + 0.2); if u * u + v * v <= 1 { cells.append((u, v)) } } }
-        cells.sort { $0.u != $1.u ? $0.u > $1.u : $0.v < $1.v }
-        let on = old ? 0 : Int((Double(self.n?.score ?? 0) / 100 * Double(cells.count)).rounded()), full = f == .systemSmall || f == .systemMedium
-        for (i, q) in cells.enumerated() {
-            let lit = i < on, d = lit ? rl : ru
+        let today = Moon(now), full = f == .systemSmall || f == .systemMedium
+        for a in -n...n { for b in -n...n {
+            let u = Double(a) / (Double(n) + 0.2), v = Double(b) / (Double(n) + 0.2)
+            if u * u + v * v > 1 { continue }
+            let lit = today.lit(u, v), d = lit ? rl : ru
             let col: Color = full && color ? (lit ? W.hex(0xFFF6DE) : W.hex(0x465696)) : .white.opacity(lit ? 1 : 0.4)
-            c.fill(Path(ellipseIn: CGRect(x: at.x + CGFloat(q.u) * mr - d, y: at.y + CGFloat(q.v) * mr - d, width: 2 * d, height: 2 * d)), with: .color(col))
-        }
+            c.fill(Path(ellipseIn: CGRect(x: at.x + CGFloat(u) * mr - d, y: at.y + CGFloat(v) * mr - d, width: 2 * d, height: 2 * d)), with: .color(col))
+        } }
     }
 }
 

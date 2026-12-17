@@ -33,7 +33,7 @@ New on 17 Dec:
 - [ ] Holes in the data left out of the night
 - [ ] Breathing rate in fine steps, recovery that no longer changes afterwards
 - [ ] The rings and Body moving smoothly on a real iPhone
-- [ ] The sleep widget, small, medium and on the lock screen
+- [ ] The sleep widget, small, medium and on the lock screen, with the moon as it stands that day
 - [ ] What happened when, above the stress and heart rate charts
 - [ ] The cycle page with an ended period and expected days
 - [ ] Fitness age from the pulse awake, and the strain target from your own days

@@ -117,7 +117,7 @@ struct RootView: View {
         .onOpenURL { door.go($0) }
         // A sign-in from an AI app, noticed when Noop+ comes to the front.
         .sheet(item: Binding(get: { server.watching ? nil : server.knock }, set: { if $0 == nil { server.knock = nil } })) { a in
-            Sheet { AskCard(a: a) { server.knock = nil } }
+            Sheet { AskCard(a: a, sheet: true) { server.knock = nil } }
         }
         .onChange(of: door.open, initial: true) { if let p = door.open { door.open = nil; enter(p) } }
         .alert("Not saved", isPresented: Binding(get: { session.note != nil }, set: { if !$0 { session.note = nil } })) { Button("OK") {} } message: { Text(session.note ?? "") }
@@ -150,6 +150,9 @@ struct RootView: View {
             if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
             if let b = Debug.arg("--demo-battery").flatMap(Double.init) { model.live.batteryPct = b; model.live.charging = false }
             if CommandLine.arguments.contains("--demo-log") { Debug.log(model) }
+            // `--take-off "Sauna,Night shift"` and `--put-back …`: the list of things to log, without tapping.
+            for t in (Debug.arg("--take-off") ?? "").split(separator: ",") { Tags.shared.remove(String(t)) }
+            for t in (Debug.arg("--put-back") ?? "").split(separator: ",") { Tags.shared.back(String(t)) }
             if let p = Debug.place { door.go(p) }
             if let k = Debug.draft { session.draft = k }
             if CommandLine.arguments.contains("--from-server") {

@@ -185,10 +185,10 @@ extension Row where Trail == Text {
 }
 
 struct Big: ButtonStyle {
-    var quiet = false
+    var quiet = false, fill = C.card           // the fill of a quiet one, lighter on a sheet
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.g(17, .semi)).frame(maxWidth: .infinity).frame(height: 56)
-            .background(quiet ? C.card : .white, in: Capsule()).foregroundStyle(quiet ? .white : .black)
+            .background(quiet ? fill : .white, in: Capsule()).foregroundStyle(quiet ? .white : .black)
             .scaleEffect(configuration.isPressed ? 0.97 : 1).animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }

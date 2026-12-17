@@ -7,7 +7,13 @@ import SwiftUI
     static let shared = Tags()
     static let start = ["Coffee", "Alcohol", "Big meal", "Sauna", "Cold shower", "Stress"]
     @Published private(set) var list: [String] = UserDefaults.standard.stringArray(forKey: "log.tags") ?? Tags.start
-    private func keep() { UserDefaults.standard.set(list, forKey: "log.tags") }
+    /// The ones that stay on until they're tapped again. They come after the others, and can be taken off too.
+    static let spells = ["Ill", "Night shift"]
+    @Published private(set) var noSpells: [String] = UserDefaults.standard.stringArray(forKey: "log.spells.off") ?? []
+    private func keep() { UserDefaults.standard.set(list, forKey: "log.tags"); UserDefaults.standard.set(noSpells, forKey: "log.spells.off") }
+    /// What came with Noop+ and was taken off, to put it back.
+    var off: [String] { Self.start.filter { s in !list.contains { $0.lowercased() == s.lowercased() } } + noSpells }
+    func back(_ t: String) { if Self.spells.contains(t) { noSpells.removeAll { $0 == t }; keep() } else { add(t) } }
     static func clean(_ t: String) -> String { String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(30)) }
     /// Returns the name as it's kept, also when it was there already in other letters.
     @discardableResult func add(_ t: String) -> String? {
@@ -15,7 +21,7 @@ import SwiftUI
         if let e = list.first(where: { $0.lowercased() == t.lowercased() }) { return e }
         list.append(t); keep(); return t
     }
-    func remove(_ t: String) { list.removeAll { $0 == t }; keep() }
+    func remove(_ t: String) { if Self.spells.contains(t) { noSpells.append(t) } else { list.removeAll { $0 == t } }; keep() }
     func move(_ from: IndexSet, _ to: Int) { list.move(fromOffsets: from, toOffset: to); keep() }
     /// "coffee" and "Coffee" are one thing.
     func tag(_ note: String) -> String { list.first { $0.lowercased() == note.lowercased() } ?? note }
@@ -66,6 +72,8 @@ struct LogChips: View {
                     .contextMenu {
                         if d.offset == 0 { Button("Earlier today or yesterday", systemImage: "clock") { adding = .init(tag: t) } }
                         if let e = today.last(where: { $0.tag == t }) { Button("Remove the one at \(Fmt.string(e.at, "HH:mm"))", systemImage: "minus.circle", role: .destructive) { notes.delete(e.at, model) } }
+                        Button("Change the list", systemImage: "list.bullet") { path.append(.habits) }
+                        Button("Take \(t) off the list", systemImage: "trash", role: .destructive) { Haptic.tick(); withAnimation(.snappy) { tags.remove(t) } }
                     }
             }
             if d.offset == 0 { SpellChips() }
@@ -74,7 +82,10 @@ struct LogChips: View {
         }
         .padding(.top, 12)
         Row("What it does", "To your heart, your sleep and your recovery") { path.append(.journal) }.padding(.top, 16)
-            .sheet(item: $adding) { s in Sheet { AddLog(start: s) { last = $0 } } }
+            .sheet(item: $adding) { s in Sheet { AddLog(start: s, edit: { adding = nil; path.append(.habits) }) { last = $0 } } }
+            #if DEBUG
+            .onAppear { if d.offset == 0, CommandLine.arguments.contains("--log-more") { adding = .init(tag: "") } }
+            #endif
     }
     private func log(_ t: String) {
         let now = Date(); notes.log(t, at: now, model)
@@ -116,6 +127,7 @@ struct AddLog: View {
         var id: String { tag + (day.map { "\($0.timeIntervalSince1970)" } ?? "") }
     }
     let start: Start
+    var edit: (() -> Void)?                     // to the list of things, from the plus
     let done: (Date) -> Void
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var tags = Tags.shared
@@ -140,6 +152,7 @@ struct AddLog: View {
                     at = c.date(bySettingHour: now.hour ?? 12, minute: (now.minute ?? 0) / 5 * 5, second: 0, of: day) ?? day
                 } else if !start.tag.isEmpty { at = Date().addingTimeInterval(-3600) }
             }
+        if start.tag.isEmpty, let edit { Row("Change the list", "Put it in order, or take things off", first: true) { edit() }.padding(.top, 6) }
     }
     private func save() {
         guard let t = tags.add(text) else { return }
@@ -312,7 +325,7 @@ struct TagsView: View {
     @State private var text = ""
     var body: some View {
         Page { BackHeader("Back") } content: {
-            PageTitle("Things to log", "They’re on Today, in this order. Hold one to remove it. What you logged stays.").padding(.bottom, 14)
+            PageTitle("Things to log", "They’re on Today, in this order. Take one off and what you logged stays.").padding(.bottom, 14)
             HStack(spacing: 10) {
                 TextField("Add something", text: $text).font(.g(17)).submitLabel(.done).onSubmit(add).padding(.horizontal, 18).frame(height: 56).background(C.card, in: RoundedRectangle(cornerRadius: 18))
                 if !text.isEmpty { Button("Add", action: add).font(.g(17, .semi)).frame(height: 56).padding(.horizontal, 8).buttonStyle(Press()) }
@@ -323,12 +336,32 @@ struct TagsView: View {
                     HStack(spacing: 18) {
                         Button { Haptic.tick(); withAnimation(.snappy) { tags.move(IndexSet(integer: i), max(0, i - 1)) } } label: { Image(systemName: "chevron.up") }.disabled(i == 0).opacity(i == 0 ? 0.25 : 1)
                         Button { Haptic.tick(); withAnimation(.snappy) { tags.move(IndexSet(integer: i), min(tags.list.count, i + 2)) } } label: { Image(systemName: "chevron.down") }.disabled(i == tags.list.count - 1).opacity(i == tags.list.count - 1 ? 0.25 : 1)
+                        takeOff(t)
                     }
                     .foregroundStyle(C.sub).buttonStyle(Press())
                 }
-                .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { withAnimation(.snappy) { tags.remove(t) } } }
+            }
+            ForEach(Tags.spells.filter { !tags.noSpells.contains($0) }, id: \.self) { t in
+                Row(title: t, sub: "Stays on until you tap it again") { takeOff(t).foregroundStyle(C.sub).buttonStyle(Press()) }
+            }
+            if !tags.off.isEmpty {
+                Section2("Not on Today")
+                ForEach(Array(tags.off.enumerated()), id: \.element) { i, t in
+                    Row(title: t, first: i == 0) {
+                        Button { Haptic.tick(); withAnimation(.snappy) { tags.back(t) } } label: { Image(systemName: "plus").frame(width: 32, height: 44).contentShape(Rectangle()) }
+                            .padding(.trailing, -8).accessibilityLabel("Put \(t) back").foregroundStyle(C.sub).buttonStyle(Press())
+                    }
+                }
             }
         }
     }
-    private func add() { Haptic.tick(); withAnimation(.snappy) { tags.add(text); text = "" } }
+    private func takeOff(_ t: String) -> some View {
+        Button { Haptic.tick(); withAnimation(.snappy) { tags.remove(t) } } label: { Image(systemName: "xmark").frame(width: 32, height: 44).contentShape(Rectangle()) }
+            .padding(.trailing, -8).accessibilityLabel("Take \(t) off the list")
+    }
+    private func add() {
+        Haptic.tick()
+        let t = Tags.clean(text), s = Tags.spells.first { $0.lowercased() == t.lowercased() }
+        withAnimation(.snappy) { if let s { tags.back(s) } else { tags.add(t) }; text = "" }
+    }
 }
