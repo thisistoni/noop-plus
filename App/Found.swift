@@ -18,7 +18,8 @@ extension DayStore {
     private static let dismissedKey = "workouts.autoDetectDismissed"
 
     /// The newest stretch of the last two days that looks like a workout and isn't saved yet.
-    /// Takes at least twelve minutes well above resting, with movement, eight of them in a heart rate zone.
+    /// Takes at least twelve minutes above 45% of the way from resting to highest, with movement, and eight of them in a heart rate zone.
+    /// The engine's own limit is 30 bpm above resting. With a low resting rate that's any busy day, which then looked like a workout of ten hours.
     func findWorkout() async -> Draft? {
         let repo = model.repo, now = Int(Date().timeIntervalSince1970), from = now - 2 * 86_400
         let hr = await repo.hrSamples(from: from, to: now, limit: 200_000)
@@ -29,11 +30,12 @@ extension DayStore {
         if let w = model.activeWorkout { taken.append(SavedWorkoutSpan(startSec: Int(w.start.timeIntervalSince1970), endSec: now)) }
         let gravity = await repo.gravitySamplesUnion(from: from, to: now)
         let no = UserDefaults.standard.stringArray(forKey: Self.dismissedKey) ?? []
+        let limit = Int(max(rest + Double(AutoWorkoutDetector.elevatedMarginBPM), rest + 0.45 * (top - rest)))
         let hit = await Task.detached(priority: .utility) { [taken] () -> DetectedWorkout? in
-            let all = AutoWorkoutDetector.detect(hr: hr.map { ($0.ts, $0.bpm) }, restingBpm: Int(rest), motion: gravity.isEmpty ? nil : AutoWorkoutDetector.motionPoints(gravity), savedSpans: taken)
+            let all = AutoWorkoutDetector.detect(hr: hr.map { ($0.ts, $0.bpm) }, restingBpm: limit - AutoWorkoutDetector.elevatedMarginBPM, motion: gravity.isEmpty ? nil : AutoWorkoutDetector.motionPoints(gravity), savedSpans: taken)
             return all.filter { w in
-                w.endSec < now - 600 && Self.zoneMinutes(hr.filter { $0.ts >= w.startSec && $0.ts <= w.endSec }, rest: rest, top: top).dropFirst().reduce(0, +) >= 8
-                    && !no.contains { t in let p = t.split(separator: ":").compactMap { Int($0) }; return p.count == 2 && p[0] < w.endSec && p[1] > w.startSec }
+                let inZone = Self.zoneMinutes(hr.filter { $0.ts >= w.startSec && $0.ts <= w.endSec }, rest: rest, top: top).dropFirst().reduce(0, +)
+                return w.endSec < now - 600 && inZone >= max(8, 0.4 * Double(w.endSec - w.startSec) / 60) && !no.contains { t in let p = t.split(separator: ":").compactMap { Int($0) }; return p.count == 2 && p[0] < w.endSec && p[1] > w.startSec }
             }.max { $0.startSec < $1.startSec }
         }.value
         guard let w = hit else { return nil }

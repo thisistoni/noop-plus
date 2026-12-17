@@ -37,6 +37,7 @@ struct SettingsView: View {
             Row("Export a backup", "One file with everything") {
                 run { await DataBackup.runExport(checkpoint: { await model.repo.checkpointForBackup() }) }
             }
+            Row("Monthly report", "A PDF to keep or to show a doctor") { path.append(.month(0)) }
             Row("Export for a spreadsheet", "Days, nights and workouts as CSV files") {
                 busy = "Working…"
                 Task {

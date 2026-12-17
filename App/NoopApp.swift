@@ -224,6 +224,7 @@ struct RootView: View {
         case .habits: HabitsView()
         case .chats: ChatsView()
         case .week(let n): WeekView(back: n, path: path)
+        case .month(let n): MonthView(back: n, path: path)
         case .moments: MomentsView()
         case .alerts: AlertsView()
         case .share: ShareHeartView()
@@ -497,6 +498,7 @@ enum Debug {
             case "journal": return .journal
             case "server": return .server
             case "week": return .week(n)
+            case "month": return .month(n)
             case "moments": return .moments
             case "alerts": return .alerts
             case "share": return .share
