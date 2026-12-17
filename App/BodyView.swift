@@ -43,8 +43,7 @@ struct Normal: Equatable {
 @MainActor
 extension DayStore {
     func value(_ s: Signal, _ d: Day) -> Double? {
-        // Other sources, such as a phone in Apple Health, can have counted more than the strap.
-        if s == .steps, d.offset == 0, let n = details[d.key]?.steps { return Double(max(n, d.metric?.steps ?? 0)) }
+        if s == .steps { return strapSteps(d) ?? (usesPhone(d) ? phoneSteps[d.key].map(Double.init) : nil) }
         guard let m = d.metric else { return nil }
         switch s {
         case .hrv: return m.avgHrv
@@ -54,9 +53,17 @@ extension DayStore {
             guard let t = m.skinTempDevC else { return nil }
             return t < 20 ? t : tempMiddle.map { t - $0 }       // some imports hold the temperature itself
         case .ox: return m.spo2Pct
-        case .steps: return m.steps.map(Double.init)
+        case .steps: return nil                             // handled above
         }
     }
+    /// The strap counts. Today is counted fresh, the saved number can be an hour old.
+    private func strapSteps(_ d: Day) -> Double? {
+        let n = [d.offset == 0 ? details[d.key]?.steps : nil, d.metric?.steps].compactMap { $0 }.max()
+        return n.map(Double.init)
+    }
+    /// Apple Health fills days without the strap, never adds to them. Today waits for the strap if it counted yesterday,
+    /// or the number would change its source, and maybe drop, with the first sync of the morning.
+    func usesPhone(_ d: Day) -> Bool { strapSteps(d) == nil && phoneSteps[d.key] != nil && (d.offset > 0 || day(1).flatMap(strapSteps) == nil) }
     private var tempMiddle: Double? {
         let t = days.compactMap { $0.metric?.skinTempDevC }.filter { $0 >= 20 }.sorted()
         return t.isEmpty ? nil : t[t.count / 2]
@@ -260,7 +267,7 @@ struct SignalView: View {
     }
     private func line(_ d: Day, _ v: Double) -> String {
         let when = d.offset == 0 ? "" : d.offset == 1 ? "Yesterday. " : "From \(d.short). "
-        if s == .steps { return d.offset == 0 ? "So far today." : when }
+        if s == .steps { return (d.offset == 0 ? "So far today." : when) + (store.usesPhone(d) ? " From Apple Health." : "") }
         guard let n = store.normal(s) else { return when + "Your normal needs four nights." }
         if s == .ox { return when + (n.holds(v) ? "Normal. 95 or more is usual for adults." : "Lower than the 95 or more that’s usual for adults.") }
         if s == .temp { return when + (!n.holds(v) ? (v > 0 ? "Warmer than usual for you." : "Colder than usual for you.") : abs(v) < 0.15 ? "Right at your normal." : "Slightly \(v > 0 ? "warm" : "cool"), still normal.") }

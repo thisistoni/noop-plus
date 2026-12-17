@@ -11,7 +11,7 @@ struct HealthView: View {
         Page { BackHeader("Back") } content: {
             PageTitle("Apple Health", health.auth == .authorized ? "Connected." : "Connect it to share your readings in both directions.").padding(.bottom, 14)
             Row("What goes to Health", "Sleep, heart rate, HRV, breathing rate, blood oxygen and workouts from your strap", first: true)
-            Row("What comes from Health", "Steps, weight, and nights and workouts other apps recorded")
+            Row("What comes from Health", "Weight, nights and workouts other apps recorded, and steps on days without your strap")
             if health.auth == .authorized {
                 Row("Last synced", health.syncing ? "Working on it now" : "Every time you open Noop+", value: health.lastSync.map { Fmt.string($0, "HH:mm") } ?? "–")
                 if !Reach.further.isEmpty {

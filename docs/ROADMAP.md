@@ -26,6 +26,7 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - [ ] Cycle tracking with someone's real cycles. The temperature rule is only tested with made-up nights
 - [ ] Apple Health: the chosen amount of history, also "nothing from before" a day later
 - [ ] A workout tracked in Hevy: does it arrive through Apple Health, once, with strain from the strap
+- [ ] Steps from Apple Health on days without the strap
 - [ ] Notifications
 - [ ] Widgets, lock screen workout and Dynamic Island
 - [ ] Claude and ChatGPT connected to your own server over MCP
@@ -35,6 +36,7 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 - After iOS restarts the app in the background at night, syncs can come back empty. The smart alarm depends on them
 - The breathing rate only moves in big steps (16.0, then 17.1), so small changes don't show
+- Opening the app with ten days of real readings takes four to five seconds in the simulator on a busy Mac. Measure it on an iPhone
 - UI tests don't start on the development Mac, so pages are checked by screenshot
 
 ## Before the first release

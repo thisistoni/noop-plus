@@ -117,6 +117,8 @@ final class DayStore: ObservableObject {
     private var thenCache: [String: (Int, ChargeBaselines.Resolved)] = [:]
     private var zoneCache: [String: (strain: Double?, zones: [Double])] = [:]
 
+    /// What Apple Health counted, by day. Only used where the strap counted nothing.
+    @Published private(set) var phoneSteps: [String: Int] = [:]
     @Published var periods: [Int] = []                     // first days, as day numbers, oldest first
     @Published var rescoring = false         // after sleep was changed by hand
     @Published var found: Draft?                           // looks like a workout, not saved yet
@@ -229,6 +231,10 @@ final class DayStore: ObservableObject {
         version += 1
         Task { savedBattery = await repo.latestBattery()?.soc }
         Task { await loadWorkouts(); await loadWeek() }
+        Task {
+            let n = Dictionary(await repo.appleDailyRows().compactMap { r in r.steps.flatMap { $0 > 0 ? (r.day, $0) : nil } }, uniquingKeysWith: max)
+            if n != phoneSteps { phoneSteps = n }
+        }
         Task { for d in days where seen.contains(d.key) { await loadDetail(d.offset) } }
     }
 

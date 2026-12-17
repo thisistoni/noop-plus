@@ -158,7 +158,7 @@ final class ServerLink: ObservableObject {
             x["efficiency_pct"] = r(m?.efficiency.map { $0 <= 1 ? $0 * 100 : $0 })
             x["fell_asleep"] = d.night.map { Fmt.clock($0.start) }; x["woke_up"] = d.night.map { Fmt.clock($0.end) }
             x["hrv_ms"] = r(m?.avgHrv); x["resting_bpm"] = m?.restingHr; x["breathing"] = r(m?.respRateBpm, 10)
-            x["skin_temp_diff_c"] = r(store.value(.temp, d), 10); x["spo2_pct"] = r(m?.spo2Pct); x["steps"] = m?.steps
+            x["skin_temp_diff_c"] = r(store.value(.temp, d), 10); x["spo2_pct"] = r(m?.spo2Pct); x["steps"] = store.value(.steps, d).map { Int($0) }
             out.append(record("day", d.key, x))
         }
         for w in store.workouts {
