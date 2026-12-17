@@ -35,3 +35,4 @@ Changed here:
 - `RecoveryScorer.respTermZ`: breathing rate lowers recovery when it is off in either direction, no longer "lower is better".
 - `RecoveryScorer.skinTempDevForScore`, `CycleForecast.secondHalf`: in the warm second half of a logged cycle, up to 0.3 °C of extra warmth no longer lowers recovery.
 - `IntelligenceEngine.sleepWearRescoreFlagKey` v2: the full-history rescore runs once more, so stored past scores follow these rules.
+- `SleepRegularity`: the Sleep Regularity Index from each night's bed and wake times over the last week, used for the sleep score's regular-hours part (app and `IntelligenceEngine`) in place of 1 minus the variation in night length; recovery keeps reading the night on its own.

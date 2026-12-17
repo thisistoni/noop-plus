@@ -988,18 +988,21 @@ final class IntelligenceEngine: ObservableObject {
         // Returns nil under `habitualMinDays` of history → cold-start: every `analyzeDay`/`sleepEditedDaily`
         // call below stays on the overnight-band bonus. The same value threads into both seams so analytics
         // and the Sleep tab resolve to the identical block. (#547)
-        let (habitualMidsleepSec, nightlyHours) = await Self.computeHabitualSleep(
+        let (habitualMidsleepSec, nightlyHours, mainNights) = await Self.computeHabitualSleep(
             store: store, importedId: deviceId, computedId: deviceId + "-noop",
             windowStart: nowLocalMidnight - maxDays * 86_400 - StreamReadCap.lookbackSeconds,
             windowEnd: now, finishedBefore: nowLocalMidnight, offsetSec: tzOffset)
         // Wave 0 (SL1/T1): personal sleep REGULARITY + population-anchored NEED, computed ONCE from the
         // trailing per-night durations and threaded to every analyzeDay below (mirrors the midsleep
         // learner just above — one personal trait per run, applied to the whole re-scored history so
-        // Rest stops running on a flat neutral-0.5 consistency and a fixed 8 h need). Recent 28-night
-        // window for regularity (a recent-behaviour signal); full history for the need's upper-quartile
+        // Rest stops running on a flat neutral-0.5 consistency and a fixed 8 h need). The last week of
+        // bed and wake times for regularity (a recent-behaviour signal); full history for the need's upper-quartile
         // "unrestricted nights" estimate. Both degrade honestly on thin history (consistency → nil →
         // neutral term; need → population default), so cold-start is unchanged.
-        let sleepConsistency = VitalityEngine.sleepConsistency(nightlyHours: Array(nightlyHours.suffix(28)))
+        // Noop+: regularity is the Sleep Regularity Index of the last week's bed and wake times
+        // (`SleepRegularity`), the same measure the app's sleep score uses, instead of 1 minus the variation
+        // in night length.
+        let sleepConsistency = SleepRegularity.consistency(mainNights)
         let sleepNeedHours = AnalyticsEngine.Rest.personalizedNeedHours(nightlyHours: nightlyHours,
                                                                         age: profile.age)
 
@@ -3550,7 +3553,7 @@ final class IntelligenceEngine: ObservableObject {
     static func computeHabitualSleep(
         store: WhoopStore, importedId: String, computedId: String,
         windowStart: Int, windowEnd: Int, finishedBefore: Int, offsetSec: Int
-    ) async -> (midsleepSec: Int?, nightlyHours: [Double]) {
+    ) async -> (midsleepSec: Int?, nightlyHours: [Double], nights: [(start: Int, end: Int)]) {
         let imported = (try? await store.sleepSessions(deviceId: importedId, from: windowStart,
                                                        to: windowEnd, limit: 4000)) ?? []
         let computed = (try? await store.sleepSessions(deviceId: computedId, from: windowStart,
@@ -3569,7 +3572,7 @@ final class IntelligenceEngine: ObservableObject {
         // scores against, or need reads systematically high (validated on real data — an in-bed span
         // over-counts ~0.85 h vs TST). Efficiency is 0..1 (post the v26 unit-heal); a rare nil main
         // night falls back to a typical 0.9.
-        var longestByDay: [String: (span: Int, tstHours: Double)] = [:]
+        var longestByDay: [String: (span: Int, tstHours: Double, start: Int, end: Int)] = [:]
         let blocks = merged.compactMap { s -> SleepStageTotals.HistoryBlock? in
             let start = s.effectiveStartTs, end = s.endTs
             guard end > start else { return nil }
@@ -3578,14 +3581,15 @@ final class IntelligenceEngine: ObservableObject {
             let span = end - start
             if span > (longestByDay[dayKey]?.span ?? 0) {
                 let eff = s.efficiency.flatMap { (0.0 < $0 && $0 <= 1.0) ? $0 : nil } ?? 0.9
-                longestByDay[dayKey] = (span, Double(span) / 3600.0 * eff)
+                longestByDay[dayKey] = (span, Double(span) / 3600.0 * eff, start, end)
             }
             return SleepStageTotals.HistoryBlock(start: start, end: end, dayKey: dayKey)
         }
         let midsleep = SleepStageTotals.habitualMidsleepSec(blocks, offsetSec: offsetSec)
         // Chronological (day-key string sort == date order) so a recent-window suffix is well-defined.
         let nightlyHours = longestByDay.keys.sorted().compactMap { longestByDay[$0]?.tstHours }
-        return (midsleep, nightlyHours)
+        let nights = longestByDay.keys.sorted().compactMap { longestByDay[$0].map { (start: $0.start, end: $0.end) } }
+        return (midsleep, nightlyHours, nights)
     }
 
     /// Floor a unix-seconds timestamp to 00:00:00 of its UTC calendar day. Mirrors the Android

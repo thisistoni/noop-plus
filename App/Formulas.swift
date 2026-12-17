@@ -115,16 +115,16 @@ private struct FormulaView: View {
             let deep = m.deepMin ?? 0, good = (deep + (m.remMin ?? 0)) / t
             let p = [min(1, t / DayStore.need), min(1, e),
                      min(1, good / R.restorativeTarget) * (R.deepFloorFactor + (1 - R.deepFloorFactor) * min(1, deep / t / R.deepShareTarget)),
-                     R.neutralConsistency]
+                     d.regularity ?? R.neutralConsistency]
             let w = [R.wDuration, R.wEfficiency, R.wRestorative, R.wConsistency]
             let n = [("Time asleep", "\(Fmt.hours(t)) of 8 h"), ("Efficiency", "Asleep for \(pct(e)) of your time in bed"),
                      ("Deep and REM", "\(pct(good)) of the night, goal is 50%. Deep alone is \(pct(deep / t)), goal is 13%"),
-                     ("Regular hours", "Not measured yet, so it counts half")]
+                     ("Regular hours", d.regularity.map { "\(Int(($0 * 100).rounded())) of 100: how often you were asleep or awake at the same clock time a day later, over the last week" } ?? "Needs four nights close together, so it counts half")]
             title("How the sleep score is calculated")
             note("Four parts, with sleeping long enough counting most.")
             table("Part", "Weight", "Adds", n.indices.map { (.white, n[$0].0, n[$0].1, pct(w[$0]), String(format: "%.1f", p[$0] * w[$0] * 100)) })
             result([("Sleep score", "\(Int(score.rounded()))")])
-            note("The score rates the night on its own, always against 8 hours. Naps don’t change it. Little deep sleep lowers the deep and REM part.")
+            note("The score rates the night against 8 hours, and the hours against the week before. Naps don’t change it. Little deep sleep lowers the deep and REM part. Recovery uses the night without the regular hours part.")
         }
     }
 

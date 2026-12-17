@@ -44,11 +44,13 @@ struct Day: Identifiable {
     let hrvNormal: Double?
     let hrvMorning: Double?
     let terms: [RecoveryTerm]
+    /// How regular the hours were over the week up to this night, 0 to 1 (`SleepRegularity`). nil: too few nights.
+    var regularity: Double?
     var id: String { key }
 
     var sleepMin: Double? { metric?.totalSleepMin.flatMap { $0 > 0 ? $0 : nil } }
     var strain: Double? { metric?.strain }
-    var sleepScore: Double? { metric.flatMap { AnalyticsEngine.Rest.composite(daily: $0) } }
+    var sleepScore: Double? { metric.flatMap { AnalyticsEngine.Rest.composite(daily: $0, consistency: regularity) } }
     var isEmpty: Bool { metric == nil && night == nil }
 
     /// "Today", "Yesterday", "Friday 11"
@@ -213,7 +215,7 @@ final class DayStore: ObservableObject {
             thenCache[k] = (sums[k] ?? 0, b)
         }
 
-        days = (0...min(max(back, 34), 3660)).map { o in
+        var built: [Day] = (0...min(max(back, 34), 3660)).map { o in
             let date = Calendar.current.date(byAdding: .day, value: -o, to: today)!, key = Repository.localDayKey(date)
             let m = byKey[key]
             var night: Night?, naps: [Night] = []
@@ -241,6 +243,12 @@ final class DayStore: ObservableObject {
             return Day(key: key, offset: o, date: date, metric: m, night: night, naps: naps,
                        recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: terms)
         }
+        // The night of each day and the six before it.
+        for i in built.indices where built[i].night != nil {
+            built[i].regularity = SleepRegularity.consistency(built[i..<min(i + SleepRegularity.windowNights, built.count)]
+                .compactMap { $0.night.map { (start: $0.start, end: $0.end) } })
+        }
+        days = built
         workOutNeeds()
         let seen = Set(details.keys).union([todayKey])
         loaded = repo.loaded
@@ -299,7 +307,7 @@ final class DayStore: ObservableObject {
             t.append(("Resting heart rate", "\(rhr) bpm, normally \(n(b.restingHR.baseline))", -z(Double(rhr), b.restingHR), R.wRHR))
         }
         if let s = AnalyticsEngine.Rest.composite(daily: m) ?? m.efficiency.map({ $0 * 100 }) {
-            t.append(("Sleep score", "\(n(s)), a good night is 85", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
+            t.append(("Sleep score", "\(n(s)) for the night itself, a good night is 85", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
         }
         if let r = m.respRateBpm, b.resp.usable {
             t.append(("Breathing rate", "\(n(r, 1)) a minute, normally \(n(b.resp.baseline, 1))",
