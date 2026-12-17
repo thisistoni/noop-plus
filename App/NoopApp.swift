@@ -322,9 +322,9 @@ private struct Faces: View {
                 HStack(spacing: 12) { box(158, 158) { ScoresFace(g: g, f: .systemSmall) }; box(158, 158) { HeartFace(g: .sample, f: .systemSmall) } }
                 box(338, 158) { ScoresFace(g: g, f: .systemMedium) }
                 box(338, 158) { HeartFace(g: g, f: .systemMedium) }
-                HStack(spacing: 12) { box(158, 158) { ScoresFace(g: old, f: .systemSmall) }; VStack { box(160, 72, 4) { ScoresFace(g: g, f: .accessoryRectangular) }; box(160, 72, 4) { HeartFace(g: g, f: .accessoryRectangular) } } }
                 LockFace(sport: "Running", s: s, stale: false).background(.black, in: RoundedRectangle(cornerRadius: 24)).frame(width: 360)
                 LockFace(sport: "Strength", s: p, stale: false).background(.black, in: RoundedRectangle(cornerRadius: 24)).frame(width: 360)
+                HStack(spacing: 12) { box(158, 158) { ScoresFace(g: old, f: .systemSmall) }; VStack { box(160, 72, 4) { ScoresFace(g: g, f: .accessoryRectangular) }; box(160, 72, 4) { HeartFace(g: g, f: .accessoryRectangular) } } }
             }
             .frame(maxWidth: .infinity).padding(.top, 10)
         }

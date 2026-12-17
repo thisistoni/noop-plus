@@ -20,16 +20,29 @@ It runs on the engine of [Noop](https://github.com/ryanbr/noop), the open-source
 
 Three scores, one sentence on what they mean, and what suits today. Every chart is made of dots, and they move when the day changes.
 
-- **Today**: recovery, sleep, strain, a plan, and your heart rate hour by hour
-- **Sleep**: your night in stages, what you needed and what you got
-- **Training**: live workouts with zones and routes, and a target that fits your recovery
-- **Body**: HRV, resting heart rate, breathing, skin temperature, blood oxygen and steps, next to what's normal for *you*
+- **Today**: recovery, sleep, strain, a plan, stress, and your heart rate over 24 hours or down to 10 minutes
+- **Sleep**: your night in stages, what you needed and what you got, naps included
+- **Training**: live workouts with zones and routes, and a target that fits your recovery, and whether you do more than your body is used to
+- **Body**: HRV, resting heart rate, breathing, skin temperature, blood oxygen and steps, next to what's normal for *you*, plus your fitness age
 - **Journal**: tap what was different yesterday, and see what it does to your recovery
 - **History**: every day you ever recorded
 
 </td>
 </tr>
 </table>
+
+## More than scores
+
+<p align="center"><img src="docs/more.png" alt="An ECG recording, the widgets and the lock screen workout, and a day of stress"></p>
+
+- **ECG** on a WHOOP MG: touch the clasp, hold still, and share the result as a PDF
+- **Workouts it notices**: forgot to press start? Noop+ finds the workout and asks if you want to keep it
+- **On your lock screen**: the running workout with heart rate, zone and time, also in the Dynamic Island
+- **Widgets** for the home and lock screen
+- **Moments**: double tap the strap to mark one, and see later what your heart did
+- **Breathing exercises** the strap guides with a gentle buzz
+- **Notifications** when your recovery is ready, it's time for bed or the strap needs charging. Each one can be switched off
+- **Heart rate for other apps**: the strap can work as a Bluetooth heart rate sensor for Strava, Hevy, gym machines and bike computers, while Noop+ keeps recording
 
 ## No black boxes
 
@@ -53,7 +66,7 @@ If your recovery is 87, you can see that 0.72 of it came from your HRV, 0.18 fro
 <td width="34%"><img src="docs/ask.png" alt="A question, a one-line answer, and a chart from the person's own readings"></td>
 <td>
 
-Ask a question in your own words. The answer comes first, the reason after it, with a chart drawn from your readings.
+Ask a question in your own words. The answer comes first, the reason after it, with a chart drawn from your readings. Your chats stay on the phone, so you can go back to them.
 
 You choose who answers: **Claude, ChatGPT, Gemini**, or a model on **your own machine** with Ollama or LM Studio. You use your own API key, and it stays in the iPhone's keychain.
 
@@ -133,6 +146,7 @@ That's all. There is no analytics and no account.
 | | |
 |---|---|
 | [`App`](App) | The interface, in SwiftUI |
+| [`Widgets`](Widgets), [`Shared`](Shared) | Widgets, the lock screen workout and the controls |
 | [`Engine`](Engine) | Bluetooth, storage and scoring from Noop 12.1.0. [What was changed](Engine/CHANGES.md) |
 | [`server`](server) | The sync server and its MCP side. Node, no dependencies |
 

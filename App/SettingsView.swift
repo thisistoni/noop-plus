@@ -170,7 +170,7 @@ struct StrapView: View {
                 Section2("What it can do")
                 DoubleTap(b: model.behavior)
                 Toggle2("Buzz in workouts", "When you reach a new heart rate zone", on: zoneBuzz) { zoneBuzz = $0 }
-                Row("Share your heart rate", "With Hevy, gym machines and bike computers", value: sharing ? "On" : "Off") { path.append(.share) }
+                Row("Share your heart rate", "With Strava, Hevy, gym machines and more", value: sharing ? "On" : "Off") { path.append(.share) }
             }
             Button(chosen ? "Change strap" : "Connect a strap") { Haptic.tick(); path.append(.connect) }.buttonStyle(Big(quiet: chosen)).padding(.top, 26)
         }
@@ -202,12 +202,13 @@ struct ShareHeartView: View {
         Page { BackHeader("Strap") } content: {
             PageTitle("Share your heart rate", "Your strap then works like a chest strap for other apps and machines, while Noop+ keeps recording.").padding(.bottom, 14)
             Toggle2("Share it", status, on: on, first: true) { v in on = v; live.sharing = nil; model.ble.setBroadcastHr(v) }.disabled(!live.connected).opacity(live.connected ? 1 : 0.4)
-            Section2("In Hevy")
-            Row("1. Open Profile, then Settings", first: true)
-            Row("2. Integrations, then Wearable Sensor")
-            Row("3. Pick \(live.advertisingName ?? "your strap")", "Your heart rate shows at the top right during a workout")
-            Section2("Anywhere else")
-            Text("Look for a heart rate sensor or Bluetooth monitor in the app’s settings, or on the machine. Garmin, Wahoo, Zwift and most gym machines know it.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true)
+            Section2("In the other app")
+            Text("Add a Bluetooth heart rate sensor and pick \(live.advertisingName.map { "“\($0)”" } ?? "your strap"). It comes straight from the strap, so it doesn’t matter whether the app knows Noop+ or WHOOP.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true)
+            Section2("Where to find it")
+            Row("Strava", "Record, slide the menu up, Add a Sensor", first: true)
+            Row("Hevy", "Profile, Settings, Integrations, Wearable Sensor, Connect via Bluetooth")
+            Row("Other apps", "In their settings, under sensors, devices or heart rate")
+            Row("Gym machines and bike computers", "In their menu, under heart rate or sensors")
         }
     }
     private var status: String {
