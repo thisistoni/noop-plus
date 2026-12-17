@@ -26,11 +26,21 @@ export function openStore(dir) {
     CREATE TABLE IF NOT EXISTS record (kind TEXT, id TEXT, json TEXT NOT NULL, PRIMARY KEY (kind, id));
     CREATE TABLE IF NOT EXISTS app (id TEXT PRIMARY KEY, name TEXT, redirects TEXT, created INTEGER, used INTEGER, approved INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS token (hash TEXT PRIMARY KEY, kind TEXT, app TEXT REFERENCES app(id) ON DELETE CASCADE, name TEXT, created INTEGER, expires INTEGER, extra TEXT);
+    CREATE TABLE IF NOT EXISTS ask (id TEXT PRIMARY KEY, key TEXT UNIQUE, app TEXT REFERENCES app(id) ON DELETE CASCADE, word TEXT, params TEXT, who TEXT, created INTEGER, expires INTEGER, answer INTEGER);
   `)
+  // Data folders from before: apps learn where they came from (a client ID URL) and where they return to.
+  const cols = db.prepare('PRAGMA table_info(app)').all().map(c => c.name)
+  if (!cols.includes('client')) db.exec('ALTER TABLE app ADD COLUMN client TEXT')
+  if (!cols.includes('host')) db.exec('ALTER TABLE app ADD COLUMN host TEXT')
   const q = {}
   const run = (sql, ...a) => (q[sql] ??= db.prepare(sql)).run(...a)
   const get = (sql, ...a) => (q[sql] ??= db.prepare(sql)).get(...a)
   const all = (sql, ...a) => (q[sql] ??= db.prepare(sql)).all(...a)
+  const seen = (kind, data) => {
+    const f = s.fields(), n = f.size
+    for (const k of Object.keys(data)) f.add(kind + '.' + k)
+    if (f.size > n) s.setMeta('fields', JSON.stringify([...f]))
+  }
   const s = {
     dir, run, get, all,
     close: () => db.close(),
@@ -48,14 +58,23 @@ export function openStore(dir) {
     sweep() {
       run('DELETE FROM token WHERE expires IS NOT NULL AND expires <= ?', now())
       run('DELETE FROM app WHERE approved = 0 AND created < ?', now() - 3600)
+      run('DELETE FROM ask WHERE expires <= ?', now())
     },
 
     // MARK: readings
-    put(kind, id, data) { run('INSERT INTO record VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json', kind, id, JSON.stringify(data)) },
+    put(kind, id, data) { run('INSERT INTO record VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json', kind, id, JSON.stringify(data)); seen(kind, data) },
     drop(kind, id) { run('DELETE FROM record WHERE kind = ? AND id = ?', kind, id) },
     one(kind, id) { const r = get('SELECT json FROM record WHERE kind = ? AND id = ?', kind, id); return r && JSON.parse(r.json) },
     range(kind, from, to) { return all('SELECT json FROM record WHERE kind = ? AND id >= ? AND id <= ? ORDER BY id', kind, from, to + '~').map(r => JSON.parse(r.json)) },
+    /** Like range, as [id, data] pairs. */
+    pairs(kind, from, to) { return all('SELECT id, json FROM record WHERE kind = ? AND id >= ? AND id <= ? ORDER BY id', kind, from, to + '~').map(r => [r.id, JSON.parse(r.json)]) },
     last(kind) { const r = get('SELECT json FROM record WHERE kind = ? ORDER BY id DESC LIMIT 1', kind); return r && JSON.parse(r.json) },
+    every(kind) { return all('SELECT json FROM record WHERE kind = ? ORDER BY id', kind).map(r => JSON.parse(r.json)) },
+    /** Which fields the phone has ever sent, like "day.naps", so a tool can tell "not sent yet" from "not measured". */
+    fields() {
+      if (!s.meta('fields')) { const f = new Set(); for (const r of all('SELECT kind, json FROM record')) for (const k of Object.keys(JSON.parse(r.json))) f.add(r.kind + '.' + k); s.setMeta('fields', JSON.stringify([...f])) }
+      return new Set(JSON.parse(s.meta('fields')))
+    },
     counts() { return Object.fromEntries(all('SELECT kind, COUNT(*) n FROM record GROUP BY kind').map(r => [r.kind, r.n])) },
 
     /** The code that links a phone. Valid until it's used. */
