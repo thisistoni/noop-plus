@@ -36,7 +36,8 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - [ ] Your phone syncing real data to your server (linked on 17 Dec), and an agent reading it over MCP
 - [ ] The log: coffee and the rest logged when it happens, and "What it does" once there are five mornings with it
 - [ ] Steps "usually … by now" with real strap data
-- [ ] Installing test builds through TestFlight
+- [ ] A night awake with the strap on: tomorrow's sleep need goes up (17 Dec)
+- [ ] The log on an earlier day
 
 ## Known problems
 
