@@ -147,7 +147,7 @@ enum BatteryNotifier {
         // authorization or delivery — the in-app battery surfaces stay the live view either way.
         d.set(result.newLowAlerted, forKey: lowAlertedKey)
         d.set(result.newFullAlerted, forKey: fullAlertedKey)
-        if result.fireLow {
+        if result.fireLow, chargeNoticeFree() {
             post(identifier: "battery-low",
                  title: String(localized: "Strap battery is low"),
                  body: String(localized: "Charge it before tonight."))
@@ -179,7 +179,7 @@ enum BatteryNotifier {
                                                    charging: charging,
                                                    alerted: d.bool(forKey: runtimeAlertedKey))
         d.set(result.newAlerted, forKey: runtimeAlertedKey)
-        if result.fire {
+        if result.fire, chargeNoticeFree() {
             post(identifier: "battery-runtime",
                  title: String(localized: "Strap battery is low"),
                  body: String(localized: "\(BatteryEstimator.label(hours: remainingHours)) left. Charge it tonight."))
@@ -272,6 +272,14 @@ enum BatteryNotifier {
                  body: String(localized: "\(BatteryEstimator.label(hours: runway.usableHours)) left, and tonight needs about \(BatteryEstimator.label(hours: runway.requiredHours)). Charge it before bed."),
                  interruptionLevel: .timeSensitive)
         }
+    }
+
+    /// Noop+: one notice about charging a day (`ChargeNotice`). This one may come when the app's evening one hasn't come
+    /// today and isn't planned for today; then it is today's, and the evening one stays away.
+    private static func chargeNoticeFree() -> Bool {
+        let now = Int(Date().timeIntervalSince1970), day = Repository.localDayKey(Date()), s = ChargeNotice.load(now: now)
+        guard ChargeNotice.free(day: day, noticed: s.noticed, plan: s.plan, now: now) else { return false }
+        ChargeNotice.save(noticed: day, plan: s.plan); return true
     }
 
     private static func post(identifier: String, title: String, body: String,

@@ -178,7 +178,7 @@ struct LogView: View {
     @EnvironmentObject private var store: DayStore
     @ObservedObject private var notes = Moments.shared
     @ObservedObject private var tags = Tags.shared
-    @State private var cards: [LogCard]?
+    @State private var cards: [LogCard]? = LogCard.shown
     @State private var answers = false
 
     var body: some View {
@@ -188,7 +188,7 @@ struct LogView: View {
                 if c.isEmpty { Text("Nothing logged yet. Tap Coffee or anything else on Today when it happens, and it builds up here.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 10) }
                 ForEach(c) { LogCardView(c: $0) }
                 if !c.isEmpty {
-                    Text("An effect shows once it’s bigger than everyday ups and downs and unlikely to be chance, with everything here tested together. Stress in the four hours after is compared with the same hours on similar days without it, and mornings with mornings after a similar day. Days while ill are left out.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+                    Text("An effect shows once it’s clearly bigger than your everyday ups and downs. Heart rate is compared with the 20 minutes before, the rest with similar days without it. Days while ill are left out.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
                 }
             }
             Section2("More")
@@ -200,22 +200,27 @@ struct LogView: View {
             guard store.loaded else { return }
             answers = !(await model.repo.journalEntries()).isEmpty
             let all = notes.entries(model), t0 = Date()
-            // Stress needs each earlier day worked out once. A few new ones are read before the page shows, so on most
-            // days it shows once and stays; after an update the rest follow in the background.
-            let keys = LogCard.stressKeys(all, store)
+            // Heart rate around each entry is read once. Stress needs each earlier day worked out once: a few new ones are
+            // read before the page shows, so on most days it shows once and stays. After an update the rest follow in the
+            // background, and the page changes once, when they're all in.
+            let keys = LogCard.stressKeys(all, store), heart = await LogCard.hearts(all, model.repo)
             var s = await store.stressLevels(keys, most: 3)
-            cards = await LogCard.make(all, store, model, stress: s.days)
+            if cards == nil || s.owed == 0 { show(await LogCard.make(all, store, heart: heart, stress: s.days)) }
             #if DEBUG
             print("LOG shown in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress, \(s.owed) to read")
             #endif
-            while s.owed > 0, !Task.isCancelled {
-                s = await store.stressLevels(keys, most: 20)
-                cards = await LogCard.make(all, store, model, stress: s.days)
-            }
+            guard s.owed > 0 else { return }
+            while s.owed > 0, !Task.isCancelled { s = await store.stressLevels(keys, most: 20) }
+            guard !Task.isCancelled else { return }
+            show(await LogCard.make(all, store, heart: heart, stress: s.days))
             #if DEBUG
             print("LOG done in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress")
             #endif
         }
+    }
+    private func show(_ c: [LogCard]) {
+        LogCard.shown = c
+        if cards == nil { cards = c } else { withAnimation(.snappy) { cards = c } }
     }
 }
 
@@ -239,43 +244,65 @@ struct LogCard: Identifiable {
         return Set(store.days.dropFirst().prefix(stressDays).filter { $0.date >= from }.map(\.key))
     }
 
-    @MainActor static func make(_ all: [Entry], _ store: DayStore, _ model: AppModel, stress: [String: [Double?]] = [:]) async -> [LogCard] {
-        // Each entry belongs to the next night that starts within 18 hours, and so to the morning that night ends in.
-        let nights = store.days.compactMap { d in d.night.map { (start: Double($0.start), key: d.key, date: d.date) } }.sorted { $0.start < $1.start }
-        func morning(_ t: Date) -> String? {
-            let s = t.timeIntervalSince1970
-            return nights.first { $0.start > s && $0.start - s < 18 * 3600 }?.key
+    /// What the page showed last, so it opens with it while it's worked out again.
+    @MainActor static var shown: [LogCard]?
+    /// Heart rate in the hour after each entry against the 20 minutes before, by entry, once it's there.
+    @MainActor private static var kept: [Double: Double] = [:]
+
+    /// Right after: the hour after against the 20 minutes before, each time a change of its own. The last 30 of each.
+    @MainActor static func hearts(_ all: [Entry], _ repo: Repository) async -> [String: [Double]] {
+        var out: [String: [Double]] = [:]
+        let now = Date()
+        for (tag, e) in Dictionary(grouping: all, by: \.tag) {
+            for x in e.sorted(by: { $0.at < $1.at }).suffix(30) {
+                if let v = kept[x.id] { out[tag, default: []].append(v); continue }
+                let t = Int(x.at.timeIntervalSince1970), h = await repo.hrSamples(from: t - 1200, to: t + 3600, limit: 6000)
+                let b = h.filter { $0.ts < t }.map { Double($0.bpm) }, a = h.filter { $0.ts >= t }.map { Double($0.bpm) }
+                guard b.count >= 10, a.count >= 30 else { continue }
+                let v = a.reduce(0, +) / Double(a.count) - b.reduce(0, +) / Double(b.count)
+                if now.timeIntervalSince(x.at) > 7200 { kept[x.id] = v }        // the hour is over and in
+                out[tag, default: []].append(v)
+            }
         }
-        let outcomes: [(String, (Day) -> Double?, Bool, String)] = [
-            ("Recovery", { $0.recovery.map(Double.init) }, true, ""),
-            ("Sleep score", { $0.sleepScore }, true, ""),
-            ("Heart rate variability", { $0.metric?.avgHrv }, true, " ms"),
-            ("Resting heart rate", { $0.metric?.restingHr.map(Double.init) }, false, " bpm"),
-        ]
+        return out
+    }
+
+    /// What's needed is gathered here; the tests and the words are worked out off the main thread (`build`).
+    @MainActor static func make(_ all: [Entry], _ store: DayStore, heart: [String: [Double]], stress: [String: [Double?]]) async -> [LogCard] {
+        // Each entry belongs to the next night that starts within 18 hours, and so to the morning that night ends in.
+        let nights = store.days.compactMap { d in d.night.map { (start: Double($0.start), key: d.key) } }.sorted { $0.start < $1.start }
         // Like with like: each morning by the day before it, weekend or not and how hard (`LogEffects.groups`).
         // Mornings while ill are left out on both sides: they say nothing about the thing logged.
-        let ill = store.illDays
         var before: [String: Double] = [:], weekend: [String: Bool] = [:]
         for d in store.days.prefix(400) {
             if let p = store.day(d.offset + 1), let s = p.strain { before[d.key] = s }
             let w = Calendar.current.component(.weekday, from: d.date); weekend[d.key] = w == 1 || w == 7
         }
-        let groups = LogEffects.groups(previousStrain: before, weekend: weekend)
         let values = outcomes.map { o in Dictionary(store.days.compactMap { d in o.1(d).map { (d.key, $0) } }, uniquingKeysWith: { a, _ in a }) }
+        let days = store.days.map { (key: $0.key, date: $0.date) }, ill = store.illDays, order = Tags.shared.list
+        return await Task.detached(priority: .userInitiated) {
+            build(all, nights: nights, days: days, values: values, groups: LogEffects.groups(previousStrain: before, weekend: weekend), ill: ill, heart: heart, stress: stress, order: order)
+        }.value
+    }
 
-        var tests: [LogEffects.Test] = [], changes: [LogEffects.Changes] = [], cards: [LogCard] = [], units: [String: (String, Bool)] = [:]
-        for (name, _, up, unit) in outcomes { units[name] = (unit, up) }
+    private static let outcomes: [(String, (Day) -> Double?, Bool, String)] = [
+        ("Recovery", { $0.recovery.map(Double.init) }, true, ""),
+        ("Sleep score", { $0.sleepScore }, true, ""),
+        ("Heart rate variability", { $0.metric?.avgHrv }, true, " ms"),
+        ("Resting heart rate", { $0.metric?.restingHr.map(Double.init) }, false, " bpm"),
+    ]
+
+    nonisolated private static func build(_ all: [Entry], nights: [(start: Double, key: String)], days: [(key: String, date: Date)], values: [[String: Double]],
+                                          groups: [String: String], ill: Set<String>, heart: [String: [Double]], stress: [String: [Double?]], order: [String]) -> [LogCard] {
+        func morning(_ t: Date) -> String? {
+            let s = t.timeIntervalSince1970
+            return nights.first { $0.start > s && $0.start - s < 18 * 3600 }?.key
+        }
+        var tests: [LogEffects.Test] = [], changes: [LogEffects.Changes] = [], cards: [LogCard] = []
         for (tag, e) in Dictionary(grouping: all, by: \.tag) {
             let e = e.sorted { $0.at < $1.at }
             var c = LogCard(tag: tag, count: e.count, last: e.last!.at)
-            // Right after: the hour after against the 20 minutes before, each time a change of its own.
-            var deltas: [Double] = []
-            for x in e.suffix(30) {
-                let t = Int(x.at.timeIntervalSince1970), h = await model.repo.hrSamples(from: t - 1200, to: t + 3600, limit: 6000)
-                let b = h.filter { $0.ts < t }.map { Double($0.bpm) }, a = h.filter { $0.ts >= t }.map { Double($0.bpm) }
-                if b.count >= 10, a.count >= 30 { deltas.append(a.reduce(0, +) / Double(a.count) - b.reduce(0, +) / Double(b.count)) }
-            }
-            if deltas.count >= 3 { changes.append(.init(tag: tag, outcome: "Heart rate", values: deltas, worth: 3)) }
+            if let d = heart[tag], d.count >= 3 { changes.append(.init(tag: tag, outcome: "Heart rate", values: d, worth: 3)) }
             // The hours after: from the first time each day, against the same hours on days without it (`LogStress`).
             var at: [String: Int] = [:]
             for x in e { let k = Repository.localDayKey(x.at); if at[k] == nil, stress[k] != nil, !ill.contains(k) { at[k] = LogStress.slot(x.at) } }
@@ -285,7 +312,7 @@ struct LogCard: Identifiable {
             // The morning after, against mornings without it since it was first logged.
             let with = Set(e.compactMap { morning($0.at) }).subtracting(ill)
             let first = Calendar.current.startOfDay(for: e[0].at)
-            let since = Set(store.days.filter { $0.date >= first && !with.contains($0.key) && !ill.contains($0.key) }.map(\.key))
+            let since = Set(days.filter { $0.date >= first && !with.contains($0.key) && !ill.contains($0.key) }.map(\.key))
             c.missing = max(0, need - with.count)
             if c.missing == 0 {
                 for (i, o) in outcomes.enumerated() { tests.append(.init(tag: tag, outcome: o.0, with: with, without: since, values: values[i], group: groups)) }
@@ -296,53 +323,42 @@ struct LogCard: Identifiable {
         let results = LogEffects.run(tests, changes: changes)
         var out: [LogCard] = []
         for var c in cards {
-            for r in results where r.tag == c.tag {
-                let shown = r.shown
-                if r.outcome == "Stress" {
-                    let m = (r.delta * 10).rounded() / 10, how = r.matched ? "" : ", not matched by kind of day"
-                    c.lines.append(.init(name: "Stress", short: shown ? (m == 0 ? "±0" : "\(m > 0 ? "+" : "−")\(String(format: "%.1f", abs(m)))") : "–",
-                                         text: shown ? "\(String(format: "%.1f", abs(m))) \(m > 0 ? "higher" : "lower") out of 3 in the four hours after, over \(r.nWith) days against \(r.nWithout)\(how)"
-                                             : "No clear change in the hours after yet, over \(r.nWith) days against \(r.nWithout)",
-                                         sure: shown, good: shown ? m < 0 : nil))
-                    continue
+            for r in results where r.tag == c.tag && r.shown {
+                let up = r.delta > 0, how = up ? "Higher" : "Lower"
+                switch r.outcome {
+                case "Heart rate":
+                    c.lines.append(.init(name: "Heart rate", short: amount(r.delta, 0), text: "\(how) in the hour after. \(r.nWith) times.", sure: true, good: nil))
+                case "Stress":
+                    c.lines.append(.init(name: "Stress", short: amount(r.delta, 1), text: "\(how) in the four hours after. \(r.nWith) days with, \(r.nWithout) without.", sure: true, good: !up))
+                default:
+                    let better = outcomes.first { $0.0 == r.outcome }?.2 ?? true
+                    c.lines.append(.init(name: r.outcome, short: amount(r.delta, 0), text: "\(how) the morning after. \(r.nWith) mornings with, \(r.nWithout) without.", sure: true, good: up == better))
                 }
-                if r.outcome == "Heart rate" {
-                    let m = Int(r.delta.rounded())
-                    c.lines.append(.init(name: "Heart rate", short: shown ? (m == 0 ? "±0" : "\(m > 0 ? "+" : "−")\(abs(m))") : "–",
-                                         text: shown ? "\(abs(m)) bpm \(m > 0 ? "higher" : "lower") in the hour after, over \(r.nWith) times" : "No clear change in the hour after yet, over \(r.nWith) times",
-                                         sure: shown, good: nil))
-                    continue
-                }
-                let (unit, up) = units[r.outcome] ?? ("", true), d = Int(r.delta.rounded())
-                let how = r.matched ? "" : ", not matched by kind of day"
-                let text = shown ? "\(abs(d))\(unit) \(d < 0 ? "lower" : "higher") the morning after, over \(r.nWith) mornings against \(r.nWithout)\(how)"
-                    : "No clear effect yet, over \(r.nWith) mornings against \(r.nWithout)"
-                c.lines.append(.init(name: r.outcome, short: shown ? "\(d > 0 ? "+" : "−")\(abs(d))" : "–", text: text, sure: shown, good: shown ? (d > 0) == up : nil))
             }
             func rank(_ n: String) -> Int { n == "Heart rate" ? -2 : n == "Stress" ? -1 : outcomes.firstIndex { $0.0 == n } ?? 9 }
             c.lines.sort { rank($0.name) < rank($1.name) }
-            // A row for each clear effect; the rest named in one quiet line, with how much it rests on.
-            let unclear = c.lines.filter { !$0.sure }.map(\.name)
-            c.lines.removeAll { !$0.sure }
+            // The rest in one short line: what nothing is clear for yet. Recovery and its two readings are one word when none is clear.
+            var unclear = results.filter { $0.tag == c.tag && !$0.shown }.map(\.outcome)
             if !unclear.isEmpty {
-                let mine = results.filter { $0.tag == c.tag && !$0.shown }
-                let hr = mine.first { $0.outcome == "Heart rate" }, st = mine.first { $0.outcome == "Stress" }, am = mine.filter { $0.outcome != "Heart rate" && $0.outcome != "Stress" }
-                func span(_ v: [Int]) -> String { let a = v.min() ?? 0, b = v.max() ?? 0; return a == b ? "\(a)" : "\(a) to \(b)" }
-                var over: [String] = []
-                if let hr { over.append("\(hr.nWith) times") }
-                if let st { over.append("\(st.nWith) days against \(st.nWithout)") }
-                if !am.isEmpty { over.append("\(span(am.map(\.nWith))) mornings against \(span(am.map(\.nWithout)))") }
-                let names = unclear.map { $0 == "Heart rate" ? "heart rate in the hour after" : $0 == "Stress" ? "stress in the hours after" : $0.lowercased() }
-                func list(_ v: [String], _ last: String) -> String { v.count == 1 ? v[0] : v.dropLast().joined(separator: ", ") + " \(last) " + v.last! }
-                c.quiet = "No clear effect yet on \(list(names, "or")), over \(list(over, "and"))."
+                let parts = ["Recovery", "Heart rate variability", "Resting heart rate"]
+                if parts.allSatisfy(unclear.contains) { unclear.removeAll { parts.dropFirst().contains($0) } }
+                let words = ["Heart rate", "Stress", "Sleep score", "Recovery", "Heart rate variability", "Resting heart rate"].filter(unclear.contains)
+                    .map { $0 == "Sleep score" ? "sleep" : $0.lowercased() }
+                c.quiet = "Nothing clear yet for \(words.count == 1 ? words[0] : words.dropLast().joined(separator: ", ") + " or " + words.last!)."
             }
             out.append(c)
         }
-        let order = Tags.shared.list
         return out.sorted { a, b in
             let i = order.firstIndex(of: a.tag) ?? .max, j = order.firstIndex(of: b.tag) ?? .max
             return i != j ? i < j : a.last > b.last
         }
+    }
+
+    /// "+0.3", "−4": to `digits`, and one or two more when that would read as nothing.
+    nonisolated static func amount(_ v: Double, _ digits: Int) -> String {
+        var k = digits
+        while k < digits + 2, (abs(v) * pow(10, Double(k))).rounded() == 0 { k += 1 }
+        return (v > 0 ? "+" : "−") + String(format: "%.\(k)f", abs(v))
     }
 }
 

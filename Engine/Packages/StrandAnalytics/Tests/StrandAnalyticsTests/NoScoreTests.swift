@@ -27,6 +27,21 @@ final class NoScoreTests: XCTestCase {
         XCTAssertEqual(NoScore.why(.sleep, f { night(&$0) }), .unknown)
     }
 
+    func testNothingIsSaidWhileHistoryIsComingIn() {
+        // A past day too: the strap was away for days and is handing them over now.
+        let end = 1_780_000_000.0
+        XCTAssertFalse(NoScore.allIn(until: end, syncedAt: end + 3600, backfilling: true))
+        XCTAssertFalse(NoScore.allIn(until: end, syncedAt: end - 60, backfilling: false), "not synced since that night")
+        XCTAssertFalse(NoScore.allIn(until: end, syncedAt: nil, backfilling: false))
+        XCTAssertTrue(NoScore.allIn(until: end, syncedAt: end + 1, backfilling: false))
+        XCTAssertEqual(NoScore.why(.recovery, f { $0.current = false; $0.nightWornMin = 0; $0.lastSoc = 60 }), .syncing)
+        XCTAssertEqual(NoScore.why(.sleep, f { $0.current = false; $0.nightWornMin = 500; $0.awake = true }), .syncing)
+    }
+
+    func testStrainIsntOffWhileTheDayGoesOn() {
+        XCTAssertEqual(NoScore.why(.strain, f { $0.dayOver = false; $0.dayWornMin = 0 }), .unknown)
+    }
+
     func testStrain() {
         XCTAssertEqual(NoScore.why(.strain, f { $0.dayWornMin = 0 }), .off)
         XCTAssertEqual(NoScore.why(.strain, f { $0.dayWornMin = 600 }), .unknown)

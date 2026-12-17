@@ -84,7 +84,7 @@ You choose who answers: **Claude, ChatGPT, Gemini**, or a model on **your own ma
 <tr>
 <td>
 
-Optional, and entirely yours. One small container keeps a copy of your history and a full backup every day.
+Optional, and entirely yours. One small container keeps a copy of your history, and the app leaves a full backup there about once a day, when it syncs on Wi-Fi.
 
 Switch on **AI access**, and Claude or ChatGPT can read your data outside the app too, over [MCP](https://modelcontextprotocol.io). Each new sign-in waits until you tap **Approve** in Noop+, next to the same word your browser shows. Read only, and you can revoke it any time.
 

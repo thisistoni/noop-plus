@@ -38,4 +38,32 @@ final class BatteryEveningWarningTests: XCTestCase {
         // A night already over isn't judged.
         XCTAssertNil(BatteryEstimator.eveningWarning(now: end + 1, evening: eve, nightEnd: end, soc: 11, usableHours: 1, charging: false))
     }
+
+    func testPlannedAgainUntilItCameAndOnceADay() {
+        let day = "2026-12-17", eve = now + 8 * h
+        // 10:00, short: planned for 18:00. Nothing has come yet.
+        var plan: ChargeNotice.Plan?, noticed: String?
+        XCTAssertEqual(ChargeNotice.evening(day: day, at: eve, noticed: noticed), .plan(.init(day: day, at: eve)))
+        plan = .init(day: day, at: eve)
+        // 12:00, twenty minutes on the battery pack: taken away, but not done.
+        (noticed, plan) = ChargeNotice.settle(noticed: noticed, plan: plan, now: now + 2 * h)
+        XCTAssertEqual(ChargeNotice.evening(day: day, at: nil, noticed: noticed), .drop); plan = nil
+        // 13:00, short again: planned again.
+        (noticed, plan) = ChargeNotice.settle(noticed: noticed, plan: plan, now: now + 3 * h)
+        XCTAssertEqual(ChargeNotice.evening(day: day, at: eve, noticed: noticed), .plan(.init(day: day, at: eve)))
+        plan = .init(day: day, at: eve)
+        // While it's planned for today, the engine's own stays quiet; for tomorrow it may come.
+        XCTAssertFalse(ChargeNotice.free(day: day, noticed: noticed, plan: plan, now: now + 4 * h))
+        XCTAssertTrue(ChargeNotice.free(day: "2026-12-18", noticed: noticed, plan: plan, now: now + 4 * h))
+        // 18:01: it came. Nothing more about charging today, from either.
+        (noticed, plan) = ChargeNotice.settle(noticed: noticed, plan: plan, now: eve + 60)
+        XCTAssertEqual(noticed, day); XCTAssertNil(plan)
+        XCTAssertEqual(ChargeNotice.evening(day: day, at: eve + 120, noticed: noticed), .drop)
+        XCTAssertFalse(ChargeNotice.free(day: day, noticed: noticed, plan: plan, now: eve + 120))
+    }
+
+    func testAfterTheEnginesOwnNoEveningOne() {
+        XCTAssertEqual(ChargeNotice.evening(day: "2026-12-17", at: now, noticed: "2026-12-17"), .drop)
+        XCTAssertEqual(ChargeNotice.evening(day: "2026-12-18", at: now, noticed: "2026-12-17"), .plan(.init(day: "2026-12-18", at: now)))
+    }
 }

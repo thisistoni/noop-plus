@@ -1,6 +1,6 @@
 # Noop+ server
 
-Keeps a copy of your Noop+ history on a machine of yours, makes a full backup every day, and lets AI apps read your data if you switch that on.
+Keeps a copy of your Noop+ history on a machine of yours, holds the full backups the app sends, and lets AI apps read your data if you switch that on.
 
 It's one small container: Node, SQLite, and no other dependencies.
 
@@ -14,15 +14,17 @@ docker compose logs
 
 The log shows a code like `K7QM3-XWPA2`. On your iPhone, open Noop+, then **Settings**, then **Your server**, and enter the server's address and the code. It works once.
 
-**Without Docker**, Node 24 or later is enough: `DATA=./data PORT=8080 npm start` in this folder.
+**Without Docker**, Node 24.2 or later is enough: `DATA=./data PORT=8080 npm start` in this folder.
 
-**On Dokploy, Coolify or Portainer**, use this repository as the source, build the `server` folder with its Dockerfile, mount a volume at `/data`, and point a domain at port 8080.
+**On Dokploy, Coolify or Portainer**, use this repository as the source, build the `server` folder with its Dockerfile, mount a volume at `/data`, and point a domain at port 8080. Don't publish the port as well: the domain reaches the container without it.
 
 ## The address
 
 In your home network, the machine's address is enough, for example `192.168.1.20:8080`. The app accepts plain http only there.
 
 To reach it from anywhere, put it behind something that adds https: Caddy, Traefik, Nginx or a Cloudflare tunnel. Claude and ChatGPT on the web need this too, because they connect from outside.
+
+Then delete the line `ports: ["8080:8080"]` in `compose.yaml`, or make it `"127.0.0.1:8080:8080"` if the proxy runs on the same machine outside Docker. Docker opens that port past firewalls like ufw, so otherwise anyone can skip the proxy: talk to the server over plain http, and make up the address the proxy would pass on, which gets around the limit on wrong codes.
 
 | Setting | |
 |---|---|
@@ -40,7 +42,7 @@ The server limits wrong codes per visitor. Behind a proxy or a tunnel it needs `
 | Through Caddy, Traefik or Nginx (also on Dokploy and Coolify), with or without Cloudflare's normal proxy before it | `1` |
 | Through a Cloudflare tunnel, with or without Caddy, Traefik or Nginx after it | `cloudflare-tunnel` |
 
-Everything works without it, but then all visitors count as one, and a stranger's wrong codes can make you wait ten minutes too. Use `cloudflare-tunnel` only if the tunnel is the only way in from outside, so with the server's ports closed. Otherwise people could make up an address and get around the limit per visitor. The limit of 50 wrong tries for each code holds either way.
+Everything works without it, but then all visitors count as one, and a stranger's wrong codes can make you wait ten minutes too. Both settings trust what the proxy or tunnel says, so use them only when it is the only way in from outside, with the server's port closed as above. Otherwise people could make up an address and get around the limit per visitor. The limit of 50 wrong tries for each code holds either way.
 
 ## Let an AI app read your data
 
@@ -80,11 +82,11 @@ All of them only read. Every answer tells the AI how many days ago the phone las
 For Home Assistant, n8n or a script of yours that should react in the morning. Set two variables, and only there: nothing in the app or from an AI app can make the server call an address.
 
 ```sh
-WEBHOOK_URL=http://homeassistant.local:8123/api/webhook/noop-morning
+WEBHOOK_URL=http://192.168.1.20:8123/api/webhook/noop-morning
 WEBHOOK_SECRET=whsec_...      # make one with: echo whsec_$(openssl rand -base64 32)
 ```
 
-Plain http works only for addresses in your own network; anything else needs https. Without a secret, or with a short one, the log says so and nothing is sent.
+Use the machine's address or a name Docker knows, since `.local` names don't resolve inside a container. Plain http works only for addresses in your own network or VPN; anything else needs https. Without a secret, or with a short one, the log says so and nothing is sent.
 
 When a synced day first has a recovery or sleep score, and it's today or yesterday, the server sends `day.ready`. When one of those two scores changes later, it sends `day.changed`. A first sync and a restored history send nothing, and syncs in quick succession are merged into one.
 
@@ -94,11 +96,11 @@ When a synced day first has a recovery or sleep score, and it's today or yesterd
 
 Only the two scores travel, with the names the AI tools use: enough to set a light or send a message, while the night's details stay on your server. Strain isn't in it, because in the morning the day has only begun.
 
-It's signed like [Standard Webhooks](https://www.standardwebhooks.com): the headers `webhook-id`, `webhook-timestamp` and `webhook-signature`, so their libraries can check it with the same secret. The server sends it after it has answered the phone, waits ten seconds at most, follows no redirects, and tries again after 1, 5 and 30 minutes, then 2 and 6 hours, even after a restart. Then it gives up with one line in the log, which names only the host.
+It's signed like [Standard Webhooks](https://www.standardwebhooks.com): the headers `webhook-id`, `webhook-timestamp` and `webhook-signature`, so their libraries can check it with the same secret. The server sends it after it has answered the phone, waits ten seconds at most, follows no redirects, and tries again after 1, 5 and 30 minutes, then 2 and 6 hours, even after a restart. Then it gives up with one line in the log, which names only the host. An answer like 401 or 410 won't change by itself, so it gives up on those at once; 408 and 429 are tried again. Only the newest scores of a day go out: an older event never arrives after a newer one.
 
 ## Good to know
 
-- **Backups**: the app sends one a day on Wi-Fi. The two newest stay, and the largest, so a new phone can't push out a long history. Restore them in the app.
+- **Backups**: the app sends a full one when it syncs on Wi-Fi and the newest here is more than a day old. The two newest stay, and the largest, so a new phone can't push out a long history. Restore them in the app.
 - **New phone**: run `docker compose exec noop-plus node server.mjs code` for a new code, link the phone, then restore a backup.
 - **Security**: access to your data always needs a token, and only hashes of tokens are stored. AI apps sign in with OAuth 2.1 and PKCE, and need a yes or a code from your phone. Ten wrong codes from one address wait ten minutes, and a code is replaced after 50 wrong guesses in all. A new code from the app starts afresh, so a stranger can't lock you out. Apps that describe themselves at an https address (Client ID Metadata Documents) are read from public addresses only; registration still works for the others. Each app may make 120 requests a minute. The data itself isn't encrypted on disk, so treat the volume like any private file.
 - **Update**: `docker compose build --pull --no-cache && docker compose up -d`

@@ -101,6 +101,11 @@ extension NoScore.Why {
 }
 
 enum Fmt {
+    /// "Breathing rate", "Breathing rate and skin temperature", "HRV, breathing rate and steps"
+    static func list(_ names: [String]) -> String {
+        let n = names.enumerated().map { i, x in i == 0 || x.dropFirst().first?.isUppercase == true ? x : x.prefix(1).lowercased() + x.dropFirst() }
+        return n.count < 2 ? n.first ?? "" : n.dropLast().joined(separator: ", ") + " and " + n.last!
+    }
     private static var cache: [String: DateFormatter] = [:]
     static func string(_ d: Date, _ f: String) -> String {
         if let c = cache[f] { return c.string(from: d) }
@@ -412,17 +417,27 @@ final class DayStore: ObservableObject {
     /// Why a day has no score, as far as the readings show it.
     func noScore(_ s: NoScore.Score, _ d: Day) -> NoScore.Why {
         var f = gaps[d.key] ?? .init()
-        f.current = d.offset > 0 || (model.live.connected && !model.live.backfilling)
+        // Said only once all of it is in: no history coming in, and a full sync since the night (or the day) ended.
+        let cal = Calendar.current, start = cal.startOfDay(for: d.date), over = cal.date(byAdding: .day, value: 1, to: start) ?? start
+        let end = s == .strain ? over : d.night.map { Date(timeIntervalSince1970: Double($0.end)) } ?? cal.date(bySettingHour: 8, minute: 0, second: 0, of: start) ?? start
+        f.current = NoScore.allIn(until: end.timeIntervalSince1970, syncedAt: model.live.lastSyncedAt, backfilling: model.live.backfilling)
+        f.dayOver = Date() >= over
+        #if DEBUG
+        if Self.demoGaps[d.offset] != nil { f.current = true }
+        #endif
         if let n = d.night { f.night = true; f.asleepMin = d.sleepMin ?? n.asleepMin; f.spanMin = Double(n.end - n.start) / 60; f.unrecordedMin = n.unrecordedMin }
         f.hrv = d.metric?.avgHrv != nil; f.sleepScored = d.sleepScore != nil
         f.learned = days.dropFirst(d.offset).prefix(21).filter { $0.metric?.avgHrv != nil }.count
         f.awake = awakeNights.contains(d.key)
-        if d.offset == 0 { f.dayWornMin = nil }          // the day isn't over
-        return NoScore.why(s, f)
+        let why = NoScore.why(s, f)
+        return why == .syncing && d.offset > 0 && model.live.lastSyncedAt == nil ? .unknown : why          // only imports: no strap will bring it
     }
-    /// The night is 22:00 to 08:00, as for an awake night. A past day is read once, today each time.
+    private var gapsAt: [String: Int] = [:]
+    /// The night is 22:00 to 08:00, as for an awake night. Read again whenever something new is in, as late history
+    /// can fill a past day too.
     func lookWhy(_ d: Day) async {
-        guard d.recovery == nil || d.sleepScore == nil || d.strain == nil, d.offset == 0 || gaps[d.key] == nil else { return }
+        guard d.recovery == nil || d.sleepScore == nil || d.strain == nil, gapsAt[d.key] != version else { return }
+        gapsAt[d.key] = version
         let day = Int(Calendar.current.startOfDay(for: d.date).timeIntervalSince1970), end = day + 8 * 3600, start = end - 10 * 3600
         var f = NoScore.Facts()
         f.nightWornMin = Double(await model.repo.hrBuckets(from: start, to: end - 1, bucketSeconds: 300).count * 5)

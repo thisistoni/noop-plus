@@ -19,7 +19,7 @@ export const KINDS = ['day', 'workout', 'note', 'profile']
 
 export function openStore(dir) {
   mkdirSync(join(dir, 'backups'), { recursive: true })
-  const db = new DatabaseSync(join(dir, 'noop.db'))
+  const db = new DatabaseSync(join(dir, 'noop.db'), { timeout: 5000 })      // waits while `node server.mjs code` writes
   db.exec(`
     PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);

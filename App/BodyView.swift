@@ -167,7 +167,7 @@ struct BodyView: View {
         if u.count == 1, let v = store.latest(u[0])?.v, let n = store.normal(u[0]) {
             return "\(u[0].text(v)) \(u[0].unit), usually \(u[0].text(n.low)) to \(u[0].text(n.high))."
         }
-        return u.map { $0.name.prefix(1) + $0.name.dropFirst().lowercased() }.joined(separator: ", ") + "."
+        return Fmt.list(u.map(\.name)) + "."
     }
 }
 

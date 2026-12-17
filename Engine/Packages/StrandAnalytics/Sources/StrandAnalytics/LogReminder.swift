@@ -26,10 +26,12 @@ public enum LogReminder {
         return Int((m / 5).rounded()) * 5
     }
 
-    /// "Coffee today?", "Coffee and alcohol today?", "Coffee, sauna and alcohol today?"
+    /// "Coffee today?", "Coffee and alcohol today?", "Coffee, sauna and alcohol today?" Only the first letter of the
+    /// others is made small, and not in a name like "HIIT" or "iPad".
     public static func title(_ names: [String]) -> String {
         guard let f = names.first else { return "" }
-        let all = [f] + names.dropFirst().map { $0.lowercased() }
+        func small(_ n: String) -> String { n.dropFirst().first?.isUppercase == true ? n : n.prefix(1).lowercased() + n.dropFirst() }
+        let all = [f] + names.dropFirst().map(small)
         return (all.count == 1 ? f : all.dropLast().joined(separator: ", ") + " and " + all.last!) + " today?"
     }
 }

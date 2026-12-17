@@ -490,7 +490,7 @@ enum Debug {
             return (try? JSONSerialization.data(withJSONObject: o)).flatMap { try? JSONDecoder().decode(DailyMetric.self, from: $0) }
         }
         _ = try? await db.upsertDailyMetrics(daily, deviceId: model.repo.deviceId)
-        if tense { UserDefaults.standard.removeObject(forKey: "stress.levels") }      // worked out before these readings were in
+        if tense { UserDefaults.standard.removeObject(forKey: "stress.levels.2") }      // worked out before these readings were in
         await model.repo.refresh()
     }
     /// Steps like real days, one sample a minute: on weekdays a walk to the train and back, a walk at lunch, a few steps

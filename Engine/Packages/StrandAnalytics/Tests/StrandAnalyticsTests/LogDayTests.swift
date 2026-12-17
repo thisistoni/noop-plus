@@ -104,6 +104,7 @@ final class LogReminderTests: XCTestCase {
         XCTAssertEqual(LogReminder.title(["Coffee"]), "Coffee today?")
         XCTAssertEqual(LogReminder.title(["Coffee", "Alcohol"]), "Coffee and alcohol today?")
         XCTAssertEqual(LogReminder.title(["Coffee", "Sauna", "Alcohol"]), "Coffee, sauna and alcohol today?")
+        XCTAssertEqual(LogReminder.title(["Coffee", "HIIT", "Big meal"]), "Coffee, HIIT and big meal today?", "as they were typed")
     }
 }
 
@@ -116,8 +117,8 @@ final class PeriodImportTests: XCTestCase {
     }
 
     func testSpottingAloneIsNoStart() {
-        XCTAssertEqual(PeriodImport.periods([f(50), f(80, heavy: true)], today: 200), [.init(start: 80, end: 80)])
-        XCTAssertEqual(PeriodImport.periods([f(50, start: true)], today: 200), [.init(start: 50, end: 50)], "marked as a start, it is one")
+        XCTAssertEqual(PeriodImport.periods([f(50), f(80, heavy: true)], today: 200), [.init(start: 80, end: nil)])
+        XCTAssertEqual(PeriodImport.periods([f(50, start: true)], today: 200), [.init(start: 50, end: nil)], "marked as a start, it is one")
         XCTAssertEqual(PeriodImport.periods([f(49), f(50), f(51, start: true), f(52, heavy: true)], today: 200), [.init(start: 51, end: 52)], "light days before a marked start")
     }
 
@@ -125,6 +126,13 @@ final class PeriodImportTests: XCTestCase {
         XCTAssertEqual(PeriodImport.periods([f(10, heavy: true), f(11), f(13, start: true), f(14)], today: 200).map(\.start), [10, 13])
         let long = (0..<20).map { f(300 + $0, heavy: true) }
         XCTAssertEqual(PeriodImport.periods(long, today: 400).map(\.start), [300, 314])
+    }
+
+    func testOnlyStartDaysGiveNoOneDayPeriods() {
+        // Someone who marks only the first day: starts, and no ends to write.
+        let p = PeriodImport.periods([f(100, heavy: true, start: true), f(128, heavy: true, start: true)], today: 200)
+        XCTAssertEqual(p, [.init(start: 100, end: nil), .init(start: 128, end: nil)])
+        XCTAssertEqual(PeriodImport.merge(p, starts: [], ends: [], seenStarts: [], seenEnds: []).ends, [])
     }
 
     func testAPeriodGoingOnHasNoEndYet() {

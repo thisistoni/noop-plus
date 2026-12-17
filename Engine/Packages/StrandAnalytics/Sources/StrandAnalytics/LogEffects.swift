@@ -46,14 +46,17 @@ public enum LogEffects {
         public var shown: Bool { q <= LogEffects.fdr && abs(delta) >= worth && min(nWith, nWithout) >= LogEffects.minDays }
     }
 
-    /// A one-sample test: values that each are a change (like heart rate in the hour after against before, or stress in
-    /// the hours after against the same hours on other days, `LogStress`). `nWithout`: how many days it was measured
-    /// against, when that isn't the same as the values.
+    /// Values that each are a change (like heart rate in the hour after against before, or stress in the hours after
+    /// against the same hours on other days, `LogStress`). `nWithout`: how many days it was measured against, when that
+    /// isn't the same as the values. `against`: the variance of the average it was measured against, with its degrees of
+    /// freedom, when that's a sample of its own (0 for a change within the same day).
     public struct Changes: Sendable {
         public let tag: String, outcome: String, values: [Double], worth: Double
         public let nWithout: Int?, matched: Bool
-        public init(tag: String, outcome: String, values: [Double], worth: Double, nWithout: Int? = nil, matched: Bool = true) {
+        public let against: Double, againstDf: Double
+        public init(tag: String, outcome: String, values: [Double], worth: Double, nWithout: Int? = nil, matched: Bool = true, against: Double = 0, againstDf: Double = 1) {
             self.tag = tag; self.outcome = outcome; self.values = values; self.worth = worth; self.nWithout = nWithout; self.matched = matched
+            self.against = against; self.againstDf = againstDf
         }
     }
 
@@ -62,8 +65,10 @@ public enum LogEffects {
         for c in changes where c.values.count >= 3 {
             let n = Double(c.values.count), m = c.values.reduce(0, +) / n
             let v = c.values.count > 1 ? c.values.map { ($0 - m) * ($0 - m) }.reduce(0, +) / (n - 1) : 0
-            let se = (v / n).squareRoot()
-            let p = se > 0 ? twoSidedP(t: m / se, df: n - 1) : (m == 0 ? 1 : 0)
+            // Both errors, with Welch–Satterthwaite's degrees of freedom.
+            let a = v / n, b = max(0, c.against), se = (a + b).squareRoot()
+            let df = a + b > 0 ? (a + b) * (a + b) / (a * a / (n - 1) + b * b / max(1, c.againstDf)) : n - 1
+            let p = se > 0 ? twoSidedP(t: m / se, df: df) : (m == 0 ? 1 : 0)
             out.append(Result(tag: c.tag, outcome: c.outcome, delta: m, nWith: c.values.count, nWithout: c.nWithout ?? c.values.count, matched: c.matched, p: p, q: p, worth: c.worth))
         }
         // Benjamini–Hochberg over everything tested together.

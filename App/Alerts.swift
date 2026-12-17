@@ -87,8 +87,8 @@ enum Alert: String, CaseIterable, Identifiable {
             post(.target, "Strain target reached", "You’re at \(Int(s.rounded())), and \(a.lowerBound) to \(a.upperBound) suits today.", key: t.key)
         }
         if model.healthAlert != nil {
-            let n = store.unusualNow().map { $0.name.lowercased() }
-            post(.health, "Some readings are unusual", (n.isEmpty ? "Last night was off from your normal." : "Off from your normal: \(n.joined(separator: ", ")).") + " Take it easy today.", key: t.key)
+            let n = store.unusualNow().map(\.name)
+            post(.health, "Some readings are unusual", (n.isEmpty ? "Last night was off from your normal." : "\(Fmt.list(n)): off from your normal.") + " Take it easy today.", key: t.key)
         }
         if let w = store.found {
             post(.workout, "Was this a workout?", "\(Fmt.span(w.minutes)) at \(Fmt.string(w.start, "HH:mm"))\(w.sure ? ", looks like \(w.sport.lowercased())" : "").", key: "\(Int(w.start.timeIntervalSince1970))", category: "workout",
@@ -119,34 +119,45 @@ enum Alert: String, CaseIterable, Identifiable {
         center.removePendingNotificationRequests(withIdentifiers: ["bedtime"])
         guard on(.bedtime), allowed == true, let b = store.bedtime, let w = store.wake,
               // For someone who goes to bed after midnight, tonight can still be ahead in the first hours of the day.
-              let at = [b - 30, 1440 + b - 30].compactMap({ Calendar.current.date(byAdding: .minute, value: $0, to: Calendar.current.startOfDay(for: Date())) }).first(where: { $0 > Date() }) else { return }
+              let at = [0, 1].compactMap({ Self.clock(b - 30, $0) }).first(where: { $0 > Date() }) else { return }
         let c = UNMutableNotificationContent(); c.title = "Bed by \(Fmt.clock(minutes: b))"; c.sound = .default
         c.body = "That gives you \(Fmt.hours(Double(w - b - 10))) before \(store.wakePhrase) at \(Fmt.clock(minutes: w))."
         center.add(UNNotificationRequest(identifier: "bedtime", content: c, trigger: UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at), repeats: false)))
     }
 
-    /// "Charge it this evening", once a day: from 18:00, or right away if that has begun, when the strap would stop before
-    /// the coming night ends, with a reserve. Before its use is measured it goes by the model's rated life.
+    /// A clock time `days` from today, right on days the clocks change too. `m` may lie before midnight or past 24:00.
+    private static func clock(_ m: Int, _ days: Int) -> Date? {
+        let c = Calendar.current, d = Int((Double(m) / 1440).rounded(.down)), k = m - d * 1440
+        return c.date(byAdding: .day, value: days + d, to: c.startOfDay(for: Date())).flatMap { c.date(bySettingHour: k / 60, minute: k % 60, second: 0, of: $0) }
+    }
+    /// "Charge it this evening": from 18:00, or right away if that has begun, when the strap may stop before the coming
+    /// night ends, with a reserve. Before its use is measured it goes by the model's rated life. Planned again with each
+    /// new reading until its time has come, and at most one notice about charging a day, the engine's included (`ChargeNotice`).
     private func charge() {
         let id = "battery-evening", l = model.live, cal = Calendar.current, now = Date()
-        guard on(.battery), allowed == true, let pct = l.batteryPct ?? store.savedBattery, l.charging != true else { return center.removePendingNotificationRequests(withIdentifiers: [id]) }
+        guard allowed == true else { return }                 // not known yet right after a relaunch: what's planned stays
+        let noticed = ChargeNotice.load(now: Int(now.timeIntervalSince1970)).noticed
+        func drop() { center.removePendingNotificationRequests(withIdentifiers: [id]); ChargeNotice.save(noticed: noticed, plan: nil) }
+        guard on(.battery), l.charging != true else { return drop() }
+        // Only a reading from the last two hours. Out of reach, what's planned stays as it is.
+        guard let r = l.batterySamples.last, now.timeIntervalSince1970 - Double(r.ts) < 7200 else { return }
         // This evening until bedtime has passed (23:00 when unknown, midnight for a bedtime after it), then tomorrow's.
         let b = store.bedtime.map { ($0 % 1440 + 1440) % 1440 }, late = b.map { $0 >= 18 * 60 ? $0 : $0 < 12 * 60 ? 1439 : 23 * 60 } ?? 23 * 60
-        let day = cal.startOfDay(for: now), today = now < day.addingTimeInterval(Double(late) * 60)
-        guard let eve = cal.date(byAdding: .day, value: today ? 0 : 1, to: day).map({ $0.addingTimeInterval(18 * 3600) }) else { return }
+        let day = cal.startOfDay(for: now), today = now < (cal.date(bySettingHour: late / 60, minute: late % 60, second: 0, of: day) ?? day)
+        guard let eve = cal.date(byAdding: .day, value: today ? 0 : 1, to: day).flatMap({ cal.date(bySettingHour: 18, minute: 0, second: 0, of: $0) }) else { return }
         // The night ends at the alarm or the usual time, at 9:00 while neither is known.
-        let w = store.wake ?? 9 * 60, start = cal.startOfDay(for: eve)
-        guard let end = [0, 1, 2].map({ start.addingTimeInterval(Double($0 * 1440 + w) * 60) }).first(where: { $0 > eve }) else { return }
-        let usable = BatteryEstimator.usableHours(soc: pct, estimate: l.batteryEstimate, ratedHours: l.batteryRatedHours)
-        guard let at = BatteryEstimator.eveningWarning(now: Int(now.timeIntervalSince1970), evening: Int(eve.timeIntervalSince1970), nightEnd: Int(end.timeIntervalSince1970),
-                                                       soc: pct, usableHours: usable, charging: l.charging) else { return center.removePendingNotificationRequests(withIdentifiers: [id]) }
-        let key = Repository.localDayKey(eve)
-        guard d.string(forKey: "alert.done." + id) != key else { return }
-        d.set(key, forKey: "alert.done." + id)
+        let w = ((store.wake ?? 9 * 60) % 1440 + 1440) % 1440
+        guard let end = (0...2).compactMap({ cal.date(byAdding: .day, value: $0, to: eve).flatMap { cal.date(bySettingHour: w / 60, minute: w % 60, second: 0, of: $0) } }).first(where: { $0 > eve }) else { return }
+        let usable = BatteryEstimator.usableHours(soc: r.soc, estimate: l.batteryEstimate, ratedHours: l.batteryRatedHours)
+        let at = BatteryEstimator.eveningWarning(now: Int(now.timeIntervalSince1970), evening: Int(eve.timeIntervalSince1970), nightEnd: Int(end.timeIntervalSince1970),
+                                                 soc: r.soc, usableHours: usable, charging: l.charging)
+        guard case .plan(let p) = ChargeNotice.evening(day: Repository.localDayKey(eve), at: at, noticed: noticed) else { return drop() }
+        // Planned hours ahead, so no percentage: it would be old by then. And "may": the reserve is in it.
         let c = UNMutableNotificationContent(); c.title = "Charge your strap this evening"; c.sound = .default
-        c.body = "At \(Int(pct.rounded()))% it would stop before you get up at \(Fmt.clock(minutes: w))."
-        let t = Date(timeIntervalSince1970: TimeInterval(at))
+        c.body = "It may not last until you get up at \(Fmt.clock(minutes: w))."
+        let t = Date(timeIntervalSince1970: TimeInterval(p.at))
         center.add(UNNotificationRequest(identifier: id, content: c, trigger: t.timeIntervalSince(now) < 5 ? nil : UNCalendarNotificationTrigger(dateMatching: cal.dateComponents([.year, .month, .day, .hour, .minute], from: t), repeats: false)))
+        ChargeNotice.save(noticed: noticed, plan: p)
     }
 
     /// One evening reminder, about an hour before bed, for things logged on at least 5 of the last 7 days and not yet today
@@ -163,23 +174,39 @@ enum Alert: String, CaseIterable, Identifiable {
         let miss = asked && SpellStore.shared.ill == nil && d.string(forKey: "alert.done.habit") != today
             ? LogReminder.missing(logged, today: today, before: before, order: Tags.shared.list) : []
         center.removePendingNotificationRequests(withIdentifiers: [id])
-        // What was asked about this evening and has been answered since: the notification goes.
-        if miss.isEmpty || d.string(forKey: "alert.habit.asked") != today { center.removeDeliveredNotifications(withIdentifiers: [id]) }
-        var at = cal.startOfDay(for: now).addingTimeInterval(Double(LogReminder.time(bedtime: store.bedtime)) * 60)
+        // What was asked about this evening and has been answered since: the notification goes, or says what's left, quietly.
+        let sent = d.string(forKey: "alert.habit.asked") == today
+        if miss.isEmpty || !sent { center.removeDeliveredNotifications(withIdentifiers: [id]) }
+        let t = LogReminder.time(bedtime: store.bedtime)
+        var at = cal.date(bySettingHour: t / 60, minute: t % 60, second: 0, of: now) ?? now
         #if DEBUG
         if CommandLine.arguments.contains("--habit-soon") { at = now.addingTimeInterval(8) }
         print("HABIT missing \(miss) at \(Fmt.string(at, "HH:mm")), allowed \(allowed as Any)")
         #endif
-        guard !miss.isEmpty, at > now else { return }
-        let c = UNMutableNotificationContent(); c.title = LogReminder.title(miss); c.sound = .default
+        guard !miss.isEmpty else { return }
+        let c = habit(miss, all, today, now)
+        if at <= now {
+            guard sent, d.stringArray(forKey: "alert.habit.what") != miss else { return }
+            d.set(miss, forKey: "alert.habit.what")
+            Task {
+                guard await center.deliveredNotifications().contains(where: { $0.request.identifier == id }) else { return }
+                c.sound = nil; c.interruptionLevel = .passive
+                try? await center.add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
+            }
+            return
+        }
+        d.set(today, forKey: "alert.habit.asked"); d.set(miss, forKey: "alert.habit.what")
+        center.add(UNNotificationRequest(identifier: id, content: c, trigger: UNCalendarNotificationTrigger(dateMatching: cal.dateComponents([.year, .month, .day, .hour, .minute], from: at), repeats: false)))
+    }
+    private func habit(_ miss: [String], _ all: [Entry], _ today: String, _ now: Date) -> UNMutableNotificationContent {
+        let cal = Calendar.current, c = UNMutableNotificationContent(); c.title = LogReminder.title(miss); c.sound = .default
         c.body = miss.count == 1 ? "You log it most days, and not yet today." : "You log them most days, and not yet today."
         if miss.count == 1, let t = miss.first {
             c.categoryIdentifier = "habit"
             let usual = LogReminder.usual(all.filter { $0.tag == t && $0.at > now.addingTimeInterval(-8 * 86_400) }.map { cal.component(.hour, from: $0.at) * 60 + cal.component(.minute, from: $0.at) })
             c.userInfo = ["tag": t, "day": today, "usual": usual ?? -1]
         } else { c.userInfo = ["day": today] }
-        d.set(today, forKey: "alert.habit.asked")
-        center.add(UNNotificationRequest(identifier: id, content: c, trigger: UNCalendarNotificationTrigger(dateMatching: cal.dateComponents([.year, .month, .day, .hour, .minute], from: at), repeats: false)))
+        return c
     }
 
     // MARK: Widgets
@@ -217,7 +244,10 @@ enum Alert: String, CaseIterable, Identifiable {
     /// "Not today" counts for that day only. "Log it" and a tap open Today at the log; "Log it" asks when, from the usual time.
     private func habit(_ act: String, _ tag: String?, _ day: String?, _ usual: Int?) {
         if act == "skip" { if let day { d.set(day, forKey: "alert.done.habit") }; center.removeDeliveredNotifications(withIdentifiers: ["habit"]); return }
-        let at = usual.flatMap { $0 >= 0 ? Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double($0) * 60) : nil }.map { min($0, Date()) }
+        // On the day it asked about, also when it's tapped after midnight.
+        let cal = Calendar.current, ymd = (day ?? "").split(separator: "-").compactMap { Int($0) }
+        let on = ymd.count == 3 ? cal.date(from: DateComponents(year: ymd[0], month: ymd[1], day: ymd[2])) : nil
+        let at = usual.flatMap { u in u >= 0 ? cal.date(bySettingHour: u / 60, minute: u % 60, second: 0, of: on ?? Date()) : nil }.map { min($0, Date()) }
         Door.shared.log = .init(tag: act == "log" ? tag ?? "" : "", at: at)
         Door.shared.go(.log)
     }
@@ -260,7 +290,7 @@ struct TodayCard: View {
         let key = store.today?.key ?? ""
         Group {
             if model.healthAlert != nil, !store.unusualNow().isEmpty, seenHealth != key {
-                card("Some readings are unusual", "\(store.unusualNow().map(\.name).joined(separator: ", ")). Take it easy today.", "See them", openBody, "Okay") { seenHealth = key }
+                card("Some readings are unusual", "\(Fmt.list(store.unusualNow().map(\.name))). Take it easy today.", "See them", openBody, "Okay") { seenHealth = key }
             } else if let w = store.found {
                 card("Was this a workout?", "\(Fmt.span(w.minutes)) \(Calendar.current.isDateInToday(w.start) ? "today" : Calendar.current.isDateInYesterday(w.start) ? "yesterday" : "on " + Fmt.string(w.start, "EEEE")) at \(Fmt.string(w.start, "HH:mm"))\(w.sure ? ". Looks like \(w.sport.lowercased())" : "").",
                      "Check and save", { session.draft = w }, "No") { store.notAWorkout(w) }

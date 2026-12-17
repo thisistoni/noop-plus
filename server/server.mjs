@@ -40,7 +40,7 @@ const WORDS = ('amber apple arrow bamboo beach berry birch cactus canyon cedar c
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const isLocal = h => /^([\w-]+|[\w.-]+\.local|127(\.\d+){3}|10(\.\d+){3}|192\.168(\.\d+){2}|169\.254(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|\[[\da-f:]+\])(:\d+)?$/i.test(h)
 
-export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustProxy = process.env.TRUST_PROXY?.trim(), slow = 1000, fetchClient = fetchJson, hook = webhook(store) } = {}) {
+export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustProxy = process.env.TRUST_PROXY?.trim(), slow = 1000, fetchClient = fetchJson, hook = webhook(store), wait = 10_000 } = {}) {
   /** This server's address as seen from outside. Proxies often hide that they speak https, so only local addresses count as http. */
   const base = q => {
     if (publicUrl) return publicUrl.replace(/\/+$/, '')
@@ -70,17 +70,18 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
     if (ok) return true
     l.push({ at: now(), who: from, code: c })
     if (tries[door].code !== c) tries[door] = { code: c, n: 0 }
-    if (++tries[door].n >= 50) { if (door === 'ai') store.setMeta('ai-code', null); else { store.linkCode(true); announce(store) } }
+    if (++tries[door].n >= 50) { if (door === 'ai') store.setMeta('ai-code', null); else if (store.meta('code')) { store.linkCode(true); announce(store) } }
     await sleep(slow)
     return false
   }
 
-  const read = async (q, max = 8 * 2 ** 20) => {
+  // Small unless the phone's token says otherwise: whatever works without a token reads a few KB at most.
+  const read = async (q, max = 8000) => {
     const c = []; let n = 0
     for await (const x of q) { n += x.length; if (n > max) throw new Stop(413, 'Too much at once'); c.push(x) }
     return Buffer.concat(c).toString('utf8')
   }
-  const readJson = async q => { try { return JSON.parse(await read(q) || '{}') } catch (e) { throw e instanceof Stop ? e : new Stop(400, 'That isn’t JSON') } }
+  const readJson = async (q, max) => { try { return JSON.parse(await read(q, max) || '{}') } catch (e) { throw e instanceof Stop ? e : new Stop(400, 'That isn’t JSON') } }
   const bearer = q => /^Bearer (.+)$/i.exec(q.headers.authorization ?? '')?.[1]
   const json = (r, status, body, headers = {}) => { r.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }); r.end(JSON.stringify(body)) }
   const html = (r, status, body, to = '') => {
@@ -113,7 +114,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
     },
     // The format is in README.md, "What the phone sends". Fields the server doesn't know yet are kept as they are.
     'POST /api/sync': async (q, r) => {
-      const { put = [], drop = [] } = await readJson(q)
+      const { put = [], drop = [] } = await readJson(q, 8 * 2 ** 20)
       const ok = x => x && KINDS.includes(x.kind) && typeof x.id === 'string' && x.id.length > 0 && x.id.length <= 120
       if (!Array.isArray(put) || !Array.isArray(drop) || !put.every(x => ok(x) && x.data && typeof x.data === 'object' && !Array.isArray(x.data)) || !drop.every(ok)) throw new Stop(400, 'Those records aren’t right')
       const empty = !store.last('day')
@@ -167,7 +168,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
     'DELETE /api/link': (q, r) => { store.run('DELETE FROM token WHERE hash = ?', hash(bearer(q))); if (!store.linked()) announce(store); json(r, 200, {}) },
     'DELETE /api/data': (q, r) => {
       store.tx(() => { store.run('DELETE FROM record'); store.run('DELETE FROM hook'); for (const k of ['synced', 'fields', 'hook-days']) store.setMeta(k, null) })
-      for (const f of backups()) rmSync(join(folder, f), { force: true })
+      for (const f of readdirSync(folder)) if (/^[\w-]+\.(noopbak|part)$/.test(f)) rmSync(join(folder, f), { force: true })
       json(r, 200, {})
     }
   }
@@ -305,7 +306,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
     },
     // The typed code, for an older Noop+ or when the phone can't be reached.
     'POST /authorize': async (q, r) => {
-      const p = Object.fromEntries(new URLSearchParams(await read(q, 20_000))), b = base(q)
+      const p = Object.fromEntries(new URLSearchParams(await read(q))), b = base(q)
       if (store.meta('mcp') !== 'on') return off(r)
       const x = await request(p, b)
       if (x.page) return html(r, 400, x.page)
@@ -319,7 +320,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
       grant(r, q, x, p)
     },
     'POST /token': async (q, r) => {
-      const p = Object.fromEntries(new URLSearchParams(await read(q, 20_000))), no = () => json(r, 400, { error: 'invalid_grant' })
+      const p = Object.fromEntries(new URLSearchParams(await read(q))), no = () => json(r, 400, { error: 'invalid_grant' })
       if (p.resource && !sameUrl(p.resource, base(q) + '/mcp')) return json(r, 400, { error: 'invalid_target' })
       const owner = id => store.get('SELECT * FROM app WHERE id = ?', id)
       if (p.grant_type === 'authorization_code') {
@@ -349,6 +350,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
         return json(r, 401, { error: 'invalid_token', error_description: on ? 'Sign in again.' : 'Access for AI apps is switched off in Noop+.' },
           { 'www-authenticate': `Bearer resource_metadata="${base(q)}/.well-known/oauth-protected-resource/mcp", scope="read"` + (sent ? ', error="invalid_token"' : '') })
       }
+      clearTimeout(q.wait)
       if (busy(t.app)) { q.resume(); return json(r, 429, { jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Too many requests. Wait a minute, then try again.' } }, { 'retry-after': '60' }) }
       let m; try { m = JSON.parse(await read(q, 2 ** 20)) } catch { return json(r, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) }
       store.run('UPDATE app SET used = ? WHERE id = ?', now(), t.app)
@@ -357,7 +359,9 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
     }
   }
 
-  const server = createServer(async (q, r) => {
+  // A request without a token has `wait` in all, headers included; the phone's and an app's get the half hour, for backups.
+  const server = createServer({ headersTimeout: wait, requestTimeout: 30 * 60_000, connectionsCheckingInterval: Math.min(wait, 1000) }, async (q, r) => {
+    q.wait = setTimeout(() => (q.complete && r.writableFinished) || q.destroy(new Stop(408, 'Too slow')), wait).unref()
     try {
       hint(q)
       const url = new URL(q.url, 'http://x'), key = `${q.method} ${url.pathname.replace(/(.)\/$/, '$1')}`
@@ -365,13 +369,14 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
       if (key === 'GET /') return html(r, 200, pages.home(store.linked() > 0))
       if (key === 'GET /robots.txt') { r.writeHead(200, { 'content-type': 'text/plain' }); return r.end('User-agent: *\nDisallow: /\n') }
       if (key === 'POST /api/link') {
-        const b = await readJson(q), c = store.meta('code')
+        const b = await readJson(q, 2000), c = store.meta('code')
         if (!await guess('link', q, !!c && same(clean(c), clean(b.code)))) throw new Stop(403, 'That code isn’t right.')
         store.setMeta('code', null)
         return json(r, 200, { token: store.issue('phone', { name: String(b.name ?? 'iPhone').slice(0, 60) }), epoch: store.meta('epoch') })
       }
       if (url.pathname.startsWith('/api/')) {
         if (!store.token('phone', bearer(q))) throw new Stop(401, 'This phone isn’t linked any more.')
+        clearTimeout(q.wait)
         const app = /^DELETE \/api\/apps\/([\w-]+)$/.exec(key), ask = /^POST \/api\/asks\/([\w-]+)$/.exec(key)
         if (app) { store.run('DELETE FROM app WHERE id = ?', app[1]); return json(r, 200, {}) }
         if (ask) return await answer(q, r, ask[1])
@@ -398,7 +403,6 @@ if (import.meta.main) {
   const store = openStore(process.env.DATA ?? './data')
   if (process.argv[2] === 'code') { console.log(store.linkCode(true)); process.exit() }      // for a new phone when the old one is gone
   const port = Number(process.env.PORT ?? 8080), server = makeServer(store)
-  server.requestTimeout = 30 * 60_000
   server.listen(port, () => { console.log(`Noop+ server is running on port ${port}.`); if (!store.linked()) announce(store) })
   setInterval(() => store.sweep(), HOUR * 1000).unref()
   for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { server.close(); store.close(); process.exit() })

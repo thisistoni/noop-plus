@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -368,6 +369,40 @@ test('wrong codes: a header can’t dodge the limit, a new code starts afresh, a
   s2.closeAllConnections(); s2.close()
 })
 
+test('once the phone is linked, wrong codes don’t open the link again', async () => {
+  const s2 = makeServer(store, { slow: 0, trustProxy: '1' }); await new Promise(r => s2.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${s2.address().port}`, lines = [], log = console.log; store.setMeta('code', null)
+  console.log = l => lines.push(l)
+  try { for (let i = 0; i < 60; i++) assert.equal((await call('POST', '/api/link', { base, body: { code: 'WRONG-WRONG' }, headers: { 'x-forwarded-for': `9.8.${i >> 3}.${i}` } })).status, 403) }
+  finally { console.log = log }
+  assert.equal(store.meta('code'), undefined, 'no new code'); assert.deepEqual(lines, [], 'and none in the log')
+  s2.closeAllConnections(); s2.close()
+})
+
+/** Sends headers and a little of a body, then nothing. Resolves with how long the server kept it open, and what it said. */
+const unfinished = (port, head, sent = 'x', stop = 3000) => new Promise(done => {
+  const t = Date.now(), so = connect(port, '127.0.0.1', () => so.write(head + sent)); let got = ''
+  so.on('data', x => got += x); so.on('error', () => {}); so.on('close', () => done({ ms: Date.now() - t, got }))
+  const end = setTimeout(() => so.destroy(), stop); so.on('close', () => clearTimeout(end))
+})
+test('without a token a request reads a few KB at most and has seconds to arrive, the phone’s backup has its time', async () => {
+  const s2 = makeServer(store, { slow: 0, wait: 300 }); await new Promise(r => s2.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${s2.address().port}`, port = s2.address().port, big = n => JSON.stringify({ code: 'x'.repeat(n) })
+  assert.equal((await call('POST', '/api/link', { base, raw: big(3000), headers: { 'content-type': 'application/json' } })).status, 413)
+  assert.equal((await call('POST', '/register', { base, raw: JSON.stringify({ redirect_uris: ['https://a.example/cb'], client_name: 'x'.repeat(9000) }), headers: { 'content-type': 'application/json' } })).status, 413)
+  assert.equal((await form('/token', { grant_type: 'refresh_token', refresh_token: 'x'.repeat(9000) })).status, 413)
+  assert.equal((await call('POST', '/register', { base, body: { redirect_uris: Array(10).fill('https://a.example/' + 'c'.repeat(450)), client_name: 'Claude' } })).status, 201, 'a real one fits')
+  for (const path of ['/api/link', '/register', '/api/sync', '/nothing']) {
+    const r = await unfinished(port, `POST ${path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n`)
+    assert.ok(r.ms < 2000, `${path} closed after ${r.ms} ms`)
+  }
+  assert.ok((await unfinished(port, 'POST /api/link HTTP/1.1\r\nHost: x\r\n', '')).ms < 2000, 'headers that never end, too')
+  const token = store.issue('phone'), r = await unfinished(port, `PUT /api/backup?id=slow-upload-1&at=0 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Length: 1000\r\n\r\n`, 'x', 1500)
+  assert.ok(r.ms >= 1400 && !r.got, 'a slow backup piece from the phone isn’t cut off')
+  store.run('DELETE FROM token WHERE hash = ?', createHash('sha256').update(token).digest('hex'))
+  s2.closeAllConnections(); s2.close()
+})
+
 test('through a tunnel, a stranger’s wrong codes don’t lock the owner out', async () => {
   const s2 = makeServer(store, { slow: 0, trustProxy: TUNNEL }); await new Promise(r => s2.listen(0, '127.0.0.1', r))
   const base = `http://127.0.0.1:${s2.address().port}`, code = store.linkCode(true)
@@ -402,8 +437,10 @@ test('a data folder from the version before keeps working', () => {
 })
 
 test('deleting leaves nothing, unlinking ends the phone', async () => {
+  await call('PUT', '/api/backup?id=cut-short-1&at=0', { token: phone, raw: 'half a backup' })
   await call('DELETE', '/api/data', { token: phone })
   const st = (await call('GET', '/api/state', { token: phone })).j; assert.deepEqual(st.records, {}); assert.deepEqual(st.backups, [])
+  assert.deepEqual(readdirSync(join(dir, 'backups')), [], 'no piece of an upload stays either')
   await call('DELETE', '/api/link', { token: phone }); assert.equal((await call('GET', '/api/state', { token: phone })).status, 401)
 })
 
@@ -500,4 +537,81 @@ test('a failed webhook is tried again after a restart with the same id, and give
   await until(() => lines.length); await new Promise(r => setTimeout(r, 100))
   assert.equal(rx.got.length, 5); assert.equal(lines.length, 1); assert.match(lines[0], /^Webhook to 127\.0\.0\.1:\d+ gave up on day\.ready for \d{4}-\d{2}-\d{2} after 3 tries: it answered 500\.$/)
   c.close(); rx.close()
+})
+
+test('an older webhook never arrives after a newer one for the same day', async () => {
+  // It fails once and waits; meanwhile the score changes. The receiver must end with the new score.
+  const rx = await receiver(n => n === 1 ? 500 : 204), x = await hooked({ hook: st => webhook(st, { url: rx.url, secret: SECRET, settle: 0, pauses: [300] }) })
+  await x.sync(FIRST); await x.sync([dayOf(vienna(), { recovery: 50, sleep_score: 60 })]); await until(() => x.st.get('SELECT tries FROM hook')?.tries === 1)
+  await x.sync([dayOf(vienna(), { recovery: 80, sleep_score: 60 })]); await new Promise(r => setTimeout(r, 600))
+  const got = rx.got.map(g => JSON.parse(g.body))
+  assert.deepEqual(got.map(b => [b.event, b.recovery]), [['day.ready', 50], ['day.ready', 80]], 'the receiver never had day.ready, so the new one says so')
+  assert.notEqual(got[1].id, got[0].id, 'a new id, so a receiver that saw the first one doesn’t skip it'); x.close(); rx.close()
+  // A change while the first one is on its way goes out after it.
+  let hold; const slow = createServer((q, r) => { q.resume(); q.on('end', () => (hold ??= r) === r && got2.length === 0 ? setTimeout(() => r.writeHead(204).end(), 200) : r.writeHead(204).end()); q.on('data', b => got2.push(JSON.parse(b))) }), got2 = []
+  await new Promise(r => slow.listen(0, '127.0.0.1', r))
+  const y = await hooked({ hook: st => webhook(st, { url: `http://127.0.0.1:${slow.address().port}/`, secret: SECRET, settle: 0 }) })
+  await y.sync(FIRST); await y.sync([dayOf(vienna(), { recovery: 50, sleep_score: 60 })]); await until(() => got2.length)
+  await y.sync([dayOf(vienna(), { recovery: 80, sleep_score: 60 })]); await until(() => got2.length > 1)
+  assert.deepEqual(got2.map(b => [b.event, b.recovery]), [['day.ready', 50], ['day.changed', 80]])
+  y.close(); slow.closeAllConnections(); slow.close()
+})
+
+test('a webhook gives up at once on 401 or 410, retries 408 and 429, and says why when nobody answers', async () => {
+  for (const [code, want] of [[410, 1], [401, 1], [429, 2], [408, 2]]) {
+    const lines = [], rx = await receiver(n => n === 1 ? code : 204), x = await hooked({ hook: st => webhook(st, { url: rx.url, secret: SECRET, settle: 0, pauses: [20], warn: l => lines.push(l) }) })
+    await x.sync(FIRST); await x.sync([dayOf(vienna(), { recovery: 70 })]); await until(() => !x.st.get('SELECT * FROM hook') && rx.got.length)
+    await new Promise(r => setTimeout(r, 60)); assert.equal(rx.got.length, want, String(code))
+    if (want === 1) assert.match(lines[0], new RegExp(`after 1 try: it answered ${code}\\.$`))
+    x.close(); rx.close()
+  }
+  // Nothing listens: on a name with an IPv4 and an IPv6 address the error has no message of its own.
+  const free = createServer(); await new Promise(r => free.listen(0, '127.0.0.1', r)); const port = free.address().port; free.close()
+  const lines = [], x = await hooked({ hook: st => webhook(st, { url: `http://localhost:${port}/`, secret: SECRET, settle: 0, pauses: [], warn: l => lines.push(l) }) })
+  await x.sync(FIRST); await x.sync([dayOf(vienna(), { recovery: 70 })]); await until(() => lines.length)
+  assert.match(lines[0], /after 1 try: \w+\.$/); assert.doesNotMatch(lines[0], /: \.$/); x.close()
+})
+
+test('a receiver that answers a byte at a time is cut off after the timeout', async () => {
+  const drip = createServer({}, () => {}); drip.on('connection', so => { so.write('HTTP/1.1 200 OK\r\nX-Slow: '); const t = setInterval(() => so.write('x'), 50); so.on('close', () => clearInterval(t)); so.on('error', () => {}) })
+  await new Promise(r => drip.listen(0, '127.0.0.1', r))
+  const lines = [], x = await hooked({ hook: st => webhook(st, { url: `http://127.0.0.1:${drip.address().port}/`, secret: SECRET, settle: 0, pauses: [], timeout: 300, warn: l => lines.push(l) }) })
+  await x.sync(FIRST); await x.sync([dayOf(vienna(), { recovery: 70 })]); await until(() => lines.length)
+  assert.match(lines[0] ?? '', /no answer in time\.$/); x.close(); drip.closeAllConnections(); drip.close()
+})
+
+test('a busy database during a webhook is a line in the log and a later try, not a crash', async () => {
+  const lines = [], rx = await receiver(), x = await hooked({ hook: st => {
+    let n = 0; const run = st.run, get = st.get, busy = () => Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' })
+    st.run = (sql, ...a) => { if (sql.startsWith('DELETE FROM hook') && !n++) throw busy(); return run(sql, ...a) }            // in the promise after sending
+    st.get = (sql, ...a) => { if (sql.includes('ORDER BY next') && n === 1 && !st.once) { st.once = 1; throw busy() } return get(sql, ...a) }   // in the timer
+    return webhook(st, { url: rx.url, secret: SECRET, settle: 0, pauses: [50], warn: l => lines.push(l) })
+  } })
+  await x.sync(FIRST); await x.sync([dayOf(vienna(), { recovery: 70 })])
+  await until(() => rx.got.length > 1 && !x.st.get('SELECT * FROM hook'))
+  assert.equal(rx.got.length, 2, 'sent again, with the same id'); assert.equal(rx.got[1].h['webhook-id'], rx.got[0].h['webhook-id'])
+  assert.ok(lines.length >= 1 && lines.every(l => /waits: database is locked\.$/.test(l)), lines.join('\n')); x.close(); rx.close()
+})
+
+test('plain http goes to a home network only, however the address is written', async () => {
+  const lines = [], warn = l => lines.push(l)
+  for (const u of ['http://[::ffff:808:808]/', 'http://[::ffff:8.8.8.8]/', 'http://[64:ff9b::808:808]/', 'http://[2002:808:808::1]/', 'http://[2001:0::1]/', 'http://192.88.99.1/', 'http://198.18.0.1/', 'http://[::]/'])
+    assert.equal(hookConfig(u, SECRET, warn), null, u)
+  for (const u of ['http://[::ffff:192.168.1.5]:8123/x', 'http://[fd7a:115c:a1e0::1]/x', 'http://100.101.1.2/x', 'http://172.18.0.4:5678/x', 'http://[fe80::1]/x'])
+    assert.ok(hookConfig(u, SECRET, warn), u)
+  assert.ok(!isPublic('::ffff:808:808') && !isPublic('64:ff9b::808:808'), 'and the check for AI apps’ addresses still counts those as private')
+  const rx = await receiver(), port = rx.url.split(':')[2].split('/')[0], x = await hooked({ hook: st => webhook(st, { url: `http://[::ffff:127.0.0.1]:${port}/`, secret: SECRET, settle: 0, pauses: [], warn }) })
+  await x.sync(FIRST); await x.sync([dayOf(vienna(), { recovery: 70 })]).catch(() => {}); await new Promise(r => setTimeout(r, 300))
+  x.close(); rx.close()
+})
+
+test('a first sync is silent in every time zone, also before the phone has sent its own', async () => {
+  const utc = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10)
+  for (const tz of ['Pacific/Kiritimati', 'Etc/GMT+12', 'Pacific/Auckland', 'America/Los_Angeles']) {
+    const rx = await receiver(), x = await hooked({ hook: st => webhook(st, { url: rx.url, secret: SECRET, settle: 0 }) })
+    const days = [1, 0, -1, -2].map(n => dayOf(utc(n), { recovery: 60, sleep_score: 70 }))
+    await x.sync(days)                                                            // newest first, the profile comes later
+    await x.sync([{ kind: 'profile', id: 'me', data: { tz } }]); await x.sync(days)
+    await new Promise(r => setTimeout(r, 100)); assert.equal(rx.got.length, 0, tz); x.close(); rx.close()
+  }
 })

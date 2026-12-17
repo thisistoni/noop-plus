@@ -64,13 +64,16 @@ struct Awake {
     private func stretch(from: Int, to: Int, naps: [(Int, Int)], past: Bool) async -> Awake {
         var a = Awake(from: from, to: to, naps: naps, past: past)
         let repo = model.repo
-        let hr = await repo.hrSamples(from: from, to: to, limit: 200_000).filter { s in !naps.contains { $0.0 <= s.ts && s.ts <= $0.1 } }
-        if hr.count >= DaytimeStress.minHourHRSamples {
-            let gravity = await repo.gravitySamplesUnion(from: from, to: to, limit: 200_000)
-            let start = Date(timeIntervalSince1970: Double(from)), tz = TimeZone.current.secondsFromGMT(for: start)
-            let mode = await DaytimeStressMode.selected(repo: repo, startOfToday: Calendar.current.startOfDay(for: start), personalBaseline: true)
-            a.r = await Task.detached(priority: .utility) { DaytimeStress.analyze(hr: hr, rr: [], gravity: gravity, tzOffsetSeconds: tz, mode: mode, includeTimeline: true, anyHour: true) }.value
-        }
+        let all = await repo.hrSamples(from: from, to: to, limit: 200_000)
+        guard all.count >= DaytimeStress.minHourHRSamples else { return a }
+        let gravity = await repo.gravitySamplesUnion(from: from, to: to, limit: 200_000)
+        let start = Date(timeIntervalSince1970: Double(from)), tz = TimeZone.current.secondsFromGMT(for: start)
+        let mode = await DaytimeStressMode.selected(repo: repo, startOfToday: Calendar.current.startOfDay(for: start), personalBaseline: true)
+        // The naps are taken out off the main thread too: a day can have tens of thousands of readings.
+        a.r = await Task.detached(priority: .utility) {
+            let hr = naps.isEmpty ? all : all.filter { s in !naps.contains { $0.0 <= s.ts && s.ts <= $0.1 } }
+            return hr.count >= DaytimeStress.minHourHRSamples ? DaytimeStress.analyze(hr: hr, rr: [], gravity: gravity, tzOffsetSeconds: tz, mode: mode, includeTimeline: true, anyHour: true) : .empty
+        }.value
         return a
     }
 
@@ -93,21 +96,26 @@ struct Awake {
         return out
     }
 
-    /// Stress in each half hour of earlier days (`Awake.levels`), for the log. Worked out once and kept, like `stressDays`,
-    /// one day at a time, newest first, and at most `most` new days each time. `owed`: the days still to read.
+    /// Stress in each half hour of earlier days (`Awake.levels`), for the log. Worked out once and kept, newest first, at
+    /// most `most` new days each time; `owed`: the days still to read. Each is kept with what it was worked out from (its
+    /// heart rate, the night after, naps and workouts), so history that arrives late or a workout saved later reads it again.
     func stressLevels(_ keys: Set<String>, most: Int) async -> (days: [String: [Double?]], owed: Int) {
-        var kept = UserDefaults.standard.dictionary(forKey: "stress.levels") as? [String: String] ?? [:], read = 0, owed = 0
-        for d in days.dropFirst() where keys.contains(d.key) && kept[d.key] == nil {
-            guard let n = d.night else { continue }
-            guard read < most, !Task.isCancelled else { owed += 1; continue }
-            read += 1
-            let to = day(d.offset - 1)?.night.map(\.start) ?? n.end + 16 * 3600
+        UserDefaults.standard.removeObject(forKey: "stress.levels")          // the first version, kept without what it came from
+        var kept = UserDefaults.standard.dictionary(forKey: "stress.levels.2") as? [String: [String]] ?? [:], read = 0, owed = 0
+        let repo = model.repo, rows = workouts.map(\.row)
+        for d in days.dropFirst() where keys.contains(d.key) {
+            guard let n = d.night, !Task.isCancelled else { continue }
+            let next = day(d.offset - 1)?.night.map(\.start), to = next ?? n.end + 16 * 3600
             let naps = d.naps.map { ($0.start, $0.end) }.filter { $0.1 > n.end && $0.0 < to }
+            let moved = rows.filter { $0.endTs > n.end && $0.startTs < to }.map { "\($0.startTs)-\($0.endTs)" }
+            let from = "\(n.end) \(next ?? 0) \(naps.map { "\($0.0)-\($0.1)" }) \(moved) " + (await repo.hrFingerprintUnion(from: n.end, to: to))
+            if kept[d.key]?.first == from { continue }
+            guard read < most else { owed += 1; continue }
+            read += 1
             let a = await stretch(from: n.end, to: to, naps: naps, past: true)
-            // Nothing from a recent day: it may still sync. From an older one it stays nothing.
-            if !a.r.scored.isEmpty { kept[d.key] = LogStress.encode(a.levels(happened(from: a.day, to: a.day + 86_400))) } else if d.offset > 3 { kept[d.key] = "" }
+            kept[d.key] = [from, a.r.scored.isEmpty ? "" : LogStress.encode(a.levels(happened(from: a.day, to: a.day + 86_400)))]
         }
-        if read > 0 { UserDefaults.standard.set(kept.filter { k, _ in days.prefix(LogCard.stressDays + 10).contains { $0.key == k } }, forKey: "stress.levels") }
-        return (kept.filter { keys.contains($0.key) && !$0.value.isEmpty }.mapValues(LogStress.decode), owed)
+        if read > 0 { UserDefaults.standard.set(kept.filter { k, _ in days.prefix(LogCard.stressDays + 10).contains { $0.key == k } }, forKey: "stress.levels.2") }
+        return (kept.filter { keys.contains($0.key) && ($0.value.last ?? "") != "" }.mapValues { LogStress.decode($0[1]) }, owed)
     }
 }

@@ -20,6 +20,18 @@ const PRIVATE = { ipv4: list(['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0
 const plain = ip => String(ip ?? '').trim().replace(/^\[|\]$/g, '').replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, '$1')
 const family = ip => isIP(ip) === 6 ? 'ipv6' : 'ipv4'
 export const isPublic = ip => { ip = plain(ip); return isIP(ip) > 0 && !PRIVATE[family(ip)].check(ip, family(ip)) }
+// Where plain http may go: a home network, a VPN like Tailscale (100.64/10, fd7a::/48), this machine. A list of what's
+// allowed rather than what isn't, so NAT64, 6to4 and Teredo addresses, which lead to public IPv4 ones, stay out.
+const HOME = { ipv4: list(['10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16']), ipv6: list(['::1/128', 'fc00::/7', 'fe80::/10']) }
+/** Whether an address is in the person's own network. ::ffff:7f00:1 is 127.0.0.1, however it's written. */
+export const isHome = ip => {
+  ip = plain(ip); if (!isIP(ip)) return false
+  if (isIP(ip) === 6) {
+    const h = new URL(`http://[${ip}]`).hostname.slice(1, -1), m = /^::ffff:([\da-f]{1,4}):([\da-f]{1,4})$/i.exec(h)
+    if (m) ip = [m[1], m[2]].flatMap(x => [parseInt(x, 16) >> 8, parseInt(x, 16) & 255]).join('.')
+  }
+  return HOME[family(ip)].check(ip, family(ip))
+}
 
 /** What TRUST_PROXY can be: left out, how many proxies stand in front, or this for a Cloudflare tunnel. */
 export const TUNNEL = 'cloudflare-tunnel'

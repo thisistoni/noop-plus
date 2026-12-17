@@ -4,7 +4,7 @@ import Foundation
 /// else is `.unknown`, and the app says no more than that there's no score.
 public enum NoScore {
     public enum Why: Equatable, Sendable {
-        /// Today, and what the strap holds isn't all in yet.
+        /// What the strap holds for it may not all be in yet: history is coming in, or the strap hasn't synced since.
         case syncing
         /// The charge rose through the night: on the charger.
         case charging
@@ -30,8 +30,10 @@ public enum NoScore {
 
     /// What's known about a day. Heart rate and battery are read for the night (22:00 to 8:00) and the whole day.
     public struct Facts: Equatable, Sendable {
-        /// The readings for that night are all in: a past day, or today with the strap in reach and done syncing.
+        /// The readings for it are all in (`allIn`): for the night, or for the whole day with strain.
         public var current = true
+        /// The day is over, so a day without heart rate can be said for strain.
+        public var dayOver = true
         public var night = false, asleepMin = 0.0, spanMin = 0.0, unrecordedMin = 0.0
         public var hrv = false, sleepScored = false
         /// Nights with heart rate variability over the three weeks up to it.
@@ -44,15 +46,20 @@ public enum NoScore {
         public init() {}
     }
 
+    /// Whether what the strap recorded up to `end` is all in: no history coming in, and a full sync since `end`.
+    public static func allIn(until end: Double, syncedAt: Double?, backfilling: Bool) -> Bool {
+        !backfilling && (syncedAt ?? 0) >= end
+    }
+
     public static func why(_ s: Score, _ f: Facts) -> Why {
         switch s {
         case .strain:
             guard f.current else { return .syncing }
-            if let w = f.dayWornMin, w < wornMin { return .off }
+            if f.dayOver, let w = f.dayWornMin, w < wornMin { return .off }
             return .unknown
         case .recovery, .sleep:
-            if !f.night { return f.awake ? .awake : noNight(f) }
             if !f.current { return .syncing }
+            if !f.night { return f.awake ? .awake : noNight(f) }
             if s == .sleep { return !f.sleepScored && f.spanMin > 0 && f.unrecordedMin >= holeShare * f.spanMin ? .holes : .unknown }
             if !f.hrv {
                 if f.asleepMin < shortMin { return .short }
@@ -63,7 +70,6 @@ public enum NoScore {
     }
 
     private static func noNight(_ f: Facts) -> Why {
-        guard f.current else { return .syncing }
         if f.nightRise >= chargeRise { return .charging }
         guard let w = f.nightWornMin, w < wornMin else { return .unknown }
         if let s = f.lastSoc, s <= emptySoc { return .battery }

@@ -5,7 +5,8 @@ import Foundation
 /// - **Periods.** Flow days in a row make one period; up to two days without flow in between still do. A day marked as
 ///   the start of a cycle begins a new one, and so does a day two weeks after the first. A single light or unmarked day
 ///   on its own is spotting, not a period, and so are light days just before a marked start. A period gets its end
-///   once it's over: no flow today or yesterday.
+///   once it's over (no flow today or yesterday), and only from two days of flow or more: someone who marks just the
+///   first day hasn't said when it ended.
 /// - **Merging.** A start within five days of one that's there is the same period. Every start and end that was looked at
 ///   is remembered, so one taken out in Noop+ doesn't come back on the next read.
 public enum PeriodImport {
@@ -40,7 +41,7 @@ public enum PeriodImport {
             runs.append([f])
         }
         return runs.filter { r in r.count >= 2 || r[0].heavy || r[0].start }.map { r in
-            Period(start: r[0].day, end: r.last!.day < today - 1 ? r.last!.day : nil)
+            Period(start: r[0].day, end: r.count >= 2 && r.last!.day < today - 1 ? r.last!.day : nil)
         }
     }
 

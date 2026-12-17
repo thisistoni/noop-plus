@@ -6,25 +6,23 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 - Sleep stages: deep and REM come out too high, because each night is split by its own percentages. Compare with the person's own normal instead, and call them an estimate. First a few nights with an Apple Watch next to the strap, to know how far off they are
 - Check HRV against a chest strap
-- A smart alarm hides who wakes up on their own: every night with one counts as ended by the alarm unless you were up before its three hours began, so the sleep need hardly learns. If the strap held no early time that night, it can count
 - The guessed values to check with real nights: the pulse awake when nothing better is known, and getting up at 15:00 after a night shift
-
-## The look
-
-- The charge warning "before bed" only comes very late on an MG whose battery use isn't known yet
 
 ## Ideas for next
 
-- The log and strain for the rest of the day: left out, as there's no fair comparison. Someone who has a coffee may be about to train, and the day's plan drives both
-- Say which reading is missing when a day has no score
-- Opening Ask: the tab bar and its Ask button melt together and become the text field. Build it as a test first and compare it with the simple fade. iOS draws the tab bar itself and doesn't let it turn into something else, so this needs our own glass bar
-- Your server: tell another service when a new day is ready (signed webhooks), and separate MCP tools for summaries and raw readings. Seen at [Open Wearables](https://openwearables.io)
+- The log: heart rate in the hour after is compared with the 20 minutes before, so something always done at the same time of day, like coffee on getting up, can take credit for what the body does then anyway. Compare with the same hour on days without it
+- Opening Ask: in a test, the glass tab bar melts into the text field. It needs our own bar, which loses what iOS does for free (sliding along it, VoiceOver, other screen sizes), and the first opening after a start stumbles. To decide: finish it or drop it
+- A hint when the strap has sent nothing for hours, before a night is lost
 
 ## Built, but not yet proven on a real strap and iPhone
 
 New on 17 Dec:
 
-- [ ] The log: stress in the four hours after, against the same hours on similar days. How long the first opening takes with years of strap data (it reads 3 days first, the rest after)
+- [ ] Nights with a smart alarm that teach the sleep need, when someone was up before it could buzz
+- [ ] "Charge your strap this evening", once a day at most and gone when it's charging
+- [ ] Why a day has no score: on the charger, strap off, battery empty, short night, gaps
+- [ ] Webhooks from the server to Home Assistant or n8n
+- [ ] The log: stress in the four hours after, against the same hours on similar days. How long the first opening takes with years of strap data
 - [ ] The evening reminder for things logged most days: comes about an hour before bed, "Log it" asks the time, "Not today", gone once logged, nothing while ill
 - [ ] Period dates from Apple Health with real flow data: the question from iOS, starts and ends, nothing twice, a removed one stays away
 - [ ] Alarm messages wait for the sync, and syncs at night bring data. Settings, hold down Version, "Share the night log": each sync start should end with more than 0 rows
@@ -68,7 +66,6 @@ From before:
 ## Known problems
 
 - After iOS restarts the app in the background at night, syncs can come back empty. The smart alarm depends on them
-- Stress in the first days: "usual after 3 days" stands there three times and overlaps. And the headline once named a high stretch at another time than the chart, seen with made-up data
 - UI tests don't start on the development Mac, so pages are checked by screenshot
 
 ## Before the first release
@@ -78,5 +75,7 @@ From before:
 
 ## Decided against
 
+- The log and strain for the rest of the day. There's no fair comparison: someone who has a coffee may be about to train
+- More separate MCP tools for summaries and raw readings. They already are apart, and more tools only make the choice harder for an AI
 - A layout editor for Today. The page stays calm and the same for everyone
 - Calories on Today. They're a rough estimate from heart rate, so they stay with each workout
