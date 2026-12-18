@@ -151,6 +151,33 @@ struct Onboarding: View {
     }
 }
 
+/// The strap that's being looked for: rings spread from it until it's found, then it stands there in full light.
+/// The picture is the one the ECG shows, our own render.
+private struct Sought: View {
+    let found: Bool
+    @Environment(\.accessibilityReduceMotion) private var calm
+    var body: some View {
+        ZStack {
+            if !found && !calm {
+                TimelineView(.animation(minimumInterval: 1 / 30)) { t in
+                    let s = t.date.timeIntervalSinceReferenceDate / 2.7
+                    ZStack {
+                        ForEach(0..<3, id: \.self) { i in
+                            let p = (s + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                            Circle().stroke(.white.opacity(0.26 * (1 - p)), lineWidth: 1.5).frame(width: 150 + 110 * p, height: 150 + 110 * p)
+                        }
+                    }
+                }
+                .transition(.opacity)
+            }
+            // Darker while it's looked for, but never see-through: the rings pass behind it.
+            Image("Band").resizable().scaledToFit().frame(height: 184).colorMultiply(Color(white: found ? 1 : 0.62))
+        }
+        .frame(height: 230).animation(.easeOut(duration: 0.5), value: found)
+        .accessibilityElement().accessibilityLabel(found ? "Your strap, connected" : "Looking for your strap")
+    }
+}
+
 private struct Finding: View {
     let kind: WhoopModel, next: () -> Void
     @EnvironmentObject private var model: AppModel
@@ -165,7 +192,7 @@ private struct Finding: View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitle(live.connected ? "Connected." : picked ? "Connecting." : !ble.discoveredWhoops.isEmpty ? "Is this yours?" : long ? "Not found yet." : "Looking for your strap.",
                       live.connected ? "\(live.advertisingName ?? "Your strap") is linked to this iPhone." : long && none ? "These three things usually help." : "Keep it on your wrist, close to this iPhone.")
-            Ring(thinking: !live.connected).frame(height: 230).frame(maxWidth: .infinity).padding(.vertical, 22)
+            Sought(found: live.connected).frame(maxWidth: .infinity).padding(.vertical, 22)
             if none {
                 // What helps, there from the start, so the page isn't empty while it looks. After a while it's said louder.
                 VStack(alignment: .leading, spacing: 14) {
