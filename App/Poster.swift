@@ -143,6 +143,18 @@ enum Poster: Identifiable {
     }
 }
 
+/// The launch switches that show the sheet without a tap. None of them outside a test build.
+private enum Try {
+    #if DEBUG
+    static var ink: Poster.Ink? { Debug.posterInk }
+    static var off: Set<Poster.Num> { Debug.posterOff }
+    static var photo: Poster.Photo? { Debug.posterPhoto }
+    static var taps: Bool { Debug.posterTaps }
+    #else
+    static let ink: Poster.Ink? = nil, off: Set<Poster.Num> = [], photo: Poster.Photo? = nil, taps = false
+    #endif
+}
+
 /// Made the moment it's shared.
 struct PosterFile: Transferable {
     let make: @MainActor @Sendable () -> URL?
@@ -168,8 +180,8 @@ extension View {
 /// is the person's own when they add one, else the picture is see-through to lay on one elsewhere.
 private struct PosterSheet: View {
     let p: Poster
-    @State private var ink = Debug.posterInk ?? .black
-    @State private var look = Poster.Look(off: Debug.posterOff)
+    @State private var ink = Try.ink ?? .black
+    @State private var look = Poster.Look(off: Try.off)
     @State private var picked: PhotosPickerItem?
     @State private var shared: UIImage?
     @State private var drag: (sideways: Bool, from: CGFloat)?
@@ -210,7 +222,7 @@ private struct PosterSheet: View {
                     picked = nil
                 }
             }
-            .task { if let ph = Debug.posterPhoto { use(ph) } }
+            .task { if let ph = Try.photo { use(ph) } }
     }
 
     private var about: String { ink == .black ? "on black" : "in \(ink == .light ? "white" : "dark") text, \(look.photo == nil ? "see-through" : "on your photo")" }
@@ -236,7 +248,7 @@ private struct PosterSheet: View {
     }
 
     private func use(_ ph: Poster.Photo) {
-        withAnimation(.snappy) { look.photo = ph; if Debug.posterInk == nil { ink = ph.light ? .light : .dark } }
+        withAnimation(.snappy) { look.photo = ph; if Try.ink == nil { ink = ph.light ? .light : .dark } }
     }
     private func leave(_ n: Poster.Num) {
         guard n != .time else { return }
@@ -353,7 +365,7 @@ private struct WorkoutArt: View {
         func body(content: Content) -> some View {
             if let on {
                 content.padding(.vertical, pad).contentShape(Rectangle()).onTapGesture(perform: on)
-                    .overlay { if Debug.posterTaps { Rectangle().strokeBorder(Color.red, lineWidth: 2) } }
+                    .overlay { if Try.taps { Rectangle().strokeBorder(Color.red, lineWidth: 2) } }
                     .padding(.vertical, -pad).accessibilityHidden(true)
             } else { content }
         }
