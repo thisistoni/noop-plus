@@ -24,6 +24,8 @@ enum RingArt {
         var aim: ClosedRange<Double>?       // a target, as quiet dots just outside the ring
         var soft = true                     // blurred glow; widgets stack lines instead, which costs no memory
         var mono = false                    // tinted and clear widgets: white, told apart by brightness
+        var flat = false                    // over a photo: no glow, which shows there as a smudge, and a plain point at the end
+        var track: Color?                   // the quiet dots in a colour of their own, for a photo
     }
 
     /// `p` from 0 to 1, nil when there's nothing yet. `lit` grows the bright point in.
@@ -39,7 +41,7 @@ enum RingArt {
             let a = Double(i) / Double(nt) * 2 * .pi - .pi / 2
             track.addEllipse(in: dot(cx + cos(a) * R, cy + sin(a) * R, tr))
         }
-        c.fill(track, with: .color(o.mono ? .white.opacity(0.3) : RGB.track.color))
+        c.fill(track, with: .color(o.track ?? (o.mono ? .white.opacity(0.3) : RGB.track.color)))
         if let aim = o.aim {
             var t = Path()
             let ar = R + 7.5 * k, n = max(1, Int(((aim.upperBound - aim.lowerBound) * 2 * .pi * ar / (4 * k)).rounded()))
@@ -81,7 +83,8 @@ enum RingArt {
             var arc = Path()
             arc.addArc(center: CGPoint(x: cx, y: cy), radius: R, startAngle: .radians(-.pi / 2), endAngle: .radians(end), clockwise: false)
             let line = { (w: CGFloat) in StrokeStyle(lineWidth: w, lineCap: .round) }
-            if o.soft {
+            if o.flat {
+            } else if o.soft {
                 c.drawLayer { l in l.opacity = 0.5; l.addFilter(.blur(radius: 6 * k)); l.stroke(arc, with: .color(col.color), style: line(9 * k)) }
                 c.drawLayer { l in l.opacity = 0.7; l.addFilter(.blur(radius: 2 * k)); l.stroke(arc, with: .color(col.color), style: line(4 * k)) }
             } else {
@@ -89,11 +92,12 @@ enum RingArt {
             }
             // Darker where it starts, brightest where it ends.
             let stops: [Gradient.Stop] = [.init(color: col.times(0.55).color, location: 0), .init(color: col.color, location: max(0.001, f * 0.85)),
-                                          .init(color: col.mix(.pure, 0.45).color, location: min(1, f + 0.0001)), .init(color: col.times(0.55).color, location: 1)]
+                                          .init(color: col.mix(.pure, o.flat ? 0 : 0.45).color, location: min(1, f + 0.0001)), .init(color: col.times(0.55).color, location: 1)]
             c.stroke(arc, with: .conicGradient(Gradient(stops: stops), center: CGPoint(x: cx, y: cy), angle: .radians(-.pi / 2)), style: line(max(tiny ? 1.4 : 1.6, 2.6 * k)))
         }
         guard lit > 0 else { return }
         let r = (tiny ? max(1.5, 5 * k) : max(2.4, 4.2 * k)) * lit
+        if o.flat { c.fill(Path(ellipseIn: dot(ex, ey, r * 0.8)), with: .color(col.color)); return }
         if o.soft {
             c.drawLayer { l in l.opacity = 0.8; l.addFilter(.blur(radius: r * 1.3)); l.fill(Path(ellipseIn: dot(ex, ey, r * 1.6)), with: .color(col.color)) }
             c.drawLayer { l in l.opacity = 0.9; l.addFilter(.blur(radius: r * 0.5)); l.fill(Path(ellipseIn: dot(ex, ey, r)), with: .color(col.color)) }

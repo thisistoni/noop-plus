@@ -11,6 +11,7 @@ struct SleepView: View {
     @State private var sheet: How?
     @State private var small = false
     @State private var draft: SleepDraft?
+    @State private var poster: Poster?
 
     init(offset: Int = 0, back: String? = nil, openAlarm: @escaping () -> Void = {}, openDebt: @escaping () -> Void = {}) { _offset = State(initialValue: offset); self.back = back; self.openAlarm = openAlarm; self.openDebt = openDebt }
 
@@ -23,12 +24,20 @@ struct SleepView: View {
                     .background(alignment: .top) { sky(d).padding(.horizontal, -24).offset(y: -Self.above) }
                 if offset == 0 { tonight }
                 if d.sleepMin != nil { week(d) }
-                if offset < DayStore.editable, store.oldest > 0 { Row("Is some sleep missing?", "Add a night or a nap your strap didn’t see") { draft = blank(d) }.padding(.top, 24) }
+                let share = d.sleepMin != nil && d.night?.stages.isEmpty == false, add = offset < DayStore.editable && store.oldest > 0
+                if share || add {
+                    VStack(spacing: 0) {
+                        if share { Row("Share this night", "As a picture, on black or on your photo") { poster = .night(d) } }
+                        if add { Row("Is some sleep missing?", "Add a night or a nap your strap didn’t see") { draft = blank(d) } }
+                    }
+                    .padding(.top, 24)
+                }
             }
         }
         .background(Color.black.ignoresSafeArea())
         .formulaSheet($sheet)
         .sheet(item: $draft) { d in Sheet { SleepSheet(d: d) } }
+        .posterSheet($poster)
         .task(id: "\(offset) \(store.version)") { if let d = store.day(offset) { await store.lookWhy(d) } }
         #if DEBUG
         .task {
@@ -39,6 +48,7 @@ struct SleepView: View {
             guard a.count == 2, let d = store.day(o) else { return }
             draft = a[1] == "night" ? d.night.map { SleepDraft($0, nap: false) } : a[1] == "nap" ? d.naps.first.map { SleepDraft($0, nap: true) } : blank(d)
         }
+        .task { if Debug.arg("--poster-sheet") == "night" { while !store.loaded { try? await Task.sleep(for: .milliseconds(200)) }; try? await Task.sleep(for: .seconds(3)); if let d = store.day(offset), d.night?.stages.isEmpty == false { poster = .night(d) } } }
         #endif
     }
 
@@ -317,8 +327,9 @@ struct DepthChart: View {
             return t.max { $0.value < $1.value }?.key ?? "wake"
         }
     }
-    /// Each time you woke up in the night, a minute or longer, the pieces of one waking taken together.
-    private var woke: [(start: Int, end: Int)] {
+    private var woke: [(start: Int, end: Int)] { Self.woke(n) }
+    /// Each time you woke up in the night, a minute or longer, the pieces of one waking taken together. The picture of a night shows the same.
+    static func woke(_ n: Night) -> [(start: Int, end: Int)] {
         let s = n.stages
         guard let f = s.firstIndex(where: { $0.stage != "wake" }), let l = s.lastIndex(where: { $0.stage != "wake" }) else { return [] }
         var out: [(start: Int, end: Int)] = []

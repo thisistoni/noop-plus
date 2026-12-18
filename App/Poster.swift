@@ -5,10 +5,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WhoopStore
 
-/// A picture to share: one workout, or half a year of them. 1080 × 1920 pixels, for a story.
+/// A picture to share: one workout, half a year of them, a night, or a day's three rings. 1080 × 1920 pixels, for a story.
 enum Poster: Identifiable {
-    case workout(Workout, WorkoutDetail), squares([Workout])
-    var id: String { switch self { case .workout(let w, _): w.id; case .squares: "squares" } }
+    /// The rings carry only the scores the day has, so a missing one is never drawn as empty.
+    case workout(Workout, WorkoutDetail), squares([Workout]), night(Day), rings(Day, [Num: Int])
+    var id: String { switch self { case .workout(let w, _): w.id; case .squares: "squares"; case .night(let d): "night \(d.key)"; case .rings(let d, _): "rings \(d.key)" } }
 
     /// On black, or in white or dark text over a photo: see-through to lay on one elsewhere, or on the photo chosen here.
     /// White can't be read on a bright photo, and a shadow big enough to help shows as a grey cloud.
@@ -34,11 +35,20 @@ enum Poster: Identifiable {
         }
     }
 
+    /// A day's rings, with the scores it has. None at all: nil, and nothing to share.
+    @MainActor static func day(_ d: Day, _ store: DayStore) -> Poster? {
+        var v: [Num: Int] = [:]
+        v[.recovery] = d.recovery; v[.sleep] = d.sleepScore.map { Int($0.rounded()) }; v[.strain] = store.strain(d).map { Int($0.rounded()) }
+        return v.isEmpty ? nil : .rings(d, v)
+    }
+
     /// Drawn at a phone's size and three times as sharp.
     static let size = CGSize(width: 360, height: 640), scale: CGFloat = 3
 
-    /// The numbers a workout's picture can show. All but the time can be left off.
-    enum Num: String, CaseIterable { case time, strain, distance, pace, average, highest }
+    /// The numbers a picture can show: a workout's, a night's, and the rings (strain is the workout's and the ring's).
+    /// All but a workout's time can be left off, as long as one stays.
+    enum Num: String, CaseIterable { case time, strain, distance, pace, average, highest, score, deep, fell, woke, recovery, sleep }
+    typealias Cell = (key: Num, value: String, unit: String, name: String)
 
     /// What the person changed: their photo behind the white or dark text, and the numbers they left off.
     struct Look: Equatable {
@@ -97,6 +107,8 @@ enum Poster: Identifiable {
         switch self {
         case .workout(let w, _): "\(w.name) \(Fmt.string(w.start, "yyyy-MM-dd"))"
         case .squares: "26 weeks of training"
+        case .night(let d): "Night \(Fmt.string(d.date, "yyyy-MM-dd"))"
+        case .rings(let d, _): "Day \(Fmt.string(d.date, "yyyy-MM-dd"))"
         }
     }
 
@@ -108,15 +120,22 @@ enum Poster: Identifiable {
         case .squares(let all):
             let d = WorkoutSquares.days(all, last: Repository.localDayKey(Date()))
             return "26 weeks of training, a square a day. \(d.sum), \(Fmt.span(d.days.values.joined().reduce(0) { $0 + $1.minutes })) in all"
+        case .night(let d):
+            return (["Night to \(Fmt.string(d.date, "EEEE d MMMM"))", "\(Fmt.span(NightArt.asleep(d))) asleep", "the night as columns, the deeper the sleep the longer"]
+                    + NightArt.numbers(d, off: off).map { "\($0.name) \($0.value) \($0.unit)" }).joined(separator: ", ")
+        case .rings(let d, let v):
+            return ([Fmt.string(d.date, "EEEE d MMMM")] + RingsArt.items(d, v, off: off).map { "\($0.name) \($0.value), \($0.note)" }).joined(separator: ", ")
         }
     }
 
-    /// `tap` makes the workout's numbers answer a tap, in the preview only.
+    /// `tap` makes the numbers or rings answer a tap, in the preview only.
     @MainActor @ViewBuilder func art(_ ink: Ink, _ look: Look = .init(), tap: ((Num) -> Void)? = nil) -> some View {
         Group {
             switch self {
             case .workout(let w, let x): WorkoutArt(w: w, x: x, ink: ink, soft: ink.soft(look.photo != nil), off: look.off, tap: tap)
             case .squares(let all): SquaresArt(all: all, ink: ink, soft: ink.soft(look.photo != nil))
+            case .night(let d): if let n = d.night { NightArt(d: d, n: n, ink: ink, soft: ink.soft(look.photo != nil), off: look.off, tap: tap) }
+            case .rings(let d, let v): RingsArt(d: d, v: v, ink: ink, soft: ink.soft(look.photo != nil), off: look.off, tap: tap)
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
@@ -189,7 +208,18 @@ private struct PosterSheet: View {
     private static let night = LinearGradient(colors: [Color(hex: 0x4A5568), Color(hex: 0x2B2F3A), Color(hex: 0x3A2F2A)], startPoint: .topLeading, endPoint: .bottomTrailing)
     private static let day = LinearGradient(colors: [Color(hex: 0xE9E4DA), Color(hex: 0xC9D6E6), Color(hex: 0xD8CFC2)], startPoint: .topLeading, endPoint: .bottomTrailing)
     private static let big: CGFloat = 340
-    private var numbers: [(key: Poster.Num, value: String, unit: String, name: String)] { if case .workout(let w, _) = p { WorkoutArt.numbers(w) } else { [] } }
+    private var numbers: [Poster.Cell] {
+        switch p {
+        case .workout(let w, _): WorkoutArt.numbers(w)
+        case .night(let d): NightArt.numbers(d)
+        case .rings(let d, let v): RingsArt.items(d, v).map { ($0.key, $0.value, "", $0.name) }
+        case .squares: []
+        }
+    }
+    /// A ring is left off by a tap on it, a number by a tap on the number.
+    private var thing: String { if case .rings = p { "ring" } else { "number" } }
+    /// Whether this can be left off: not a workout's time, and never the last one there is.
+    private func can(_ n: Poster.Num) -> Bool { n != .time && numbers.filter { !look.off.contains($0.key) }.count > 1 }
     private struct Shown: Equatable { let ink: Poster.Ink, look: Poster.Look }
 
     var body: some View {
@@ -205,7 +235,7 @@ private struct PosterSheet: View {
         shot(ink, height: Self.big, live: true).frame(maxWidth: .infinity).padding(.top, 18)
             .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged(slide).onEnded { _ in drag = nil })
             .accessibilityElement().accessibilityLabel("The picture, \(about): \(p.say(look.off))").accessibilityAddTraits(.isImage)
-            .accessibilityActions { ForEach(numbers.filter { $0.key != .time && !look.off.contains($0.key) }, id: \.key) { n in Button("Leave off \(n.name.lowercased())") { leave(n.key) } } }
+            .accessibilityActions { ForEach(numbers.filter { can($0.key) && !look.off.contains($0.key) }, id: \.key) { n in Button("Leave off \(n.name.lowercased())") { leave(n.key) } } }
         if !numbers.isEmpty { offLine }
         HStack(alignment: .top, spacing: 18) { ForEach(Poster.Ink.allCases, id: \.self) { choice($0) } }.frame(maxWidth: .infinity).padding(.top, 18)
         Text(line).font(.g(15)).foregroundStyle(C.grey).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity).padding(.top, 12)
@@ -236,10 +266,10 @@ private struct PosterSheet: View {
     private var offLine: some View {
         let off = numbers.filter { look.off.contains($0.key) }
         return Group {
-            if off.isEmpty { Text("Tap a number to leave it off.") }
+            if off.isEmpty { Text("Tap a \(thing) to leave it off.") }
             else {
                 Button { Haptic.tick(); withAnimation(.snappy) { look.off = [] } } label: {
-                    Text(off.count == 1 ? "\(off[0].name) left off. " : "\(off.count) numbers left off. ") + Text(off.count == 1 ? "Put it back" : "Put them back").foregroundColor(.white)
+                    Text(off.count == 1 ? "\(off[0].name) left off. " : "\(off.count) \(thing)s left off. ") + Text(off.count == 1 ? "Put it back" : "Put them back").foregroundColor(.white)
                 }
                 .buttonStyle(Press())
             }
@@ -251,7 +281,7 @@ private struct PosterSheet: View {
         withAnimation(.snappy) { look.photo = ph; if Try.ink == nil { ink = ph.light ? .light : .dark } }
     }
     private func leave(_ n: Poster.Num) {
-        guard n != .time else { return }
+        guard can(n) else { return }
         Haptic.tick(); withAnimation(.snappy) { _ = look.off.insert(n) }
     }
     /// A sideways drag moves the photo within what's cropped off; an up and down one is left to the sheet.
@@ -300,6 +330,44 @@ private struct Signed: View {
     }
 }
 
+/// In the preview a number or a ring leaves the picture on a tap: the whole cell and half the gap above and below it.
+/// `--poster-taps` outlines where.
+private struct Leave: ViewModifier {
+    let on: (() -> Void)?, pad: CGFloat
+    func body(content: Content) -> some View {
+        if let on {
+            content.padding(.vertical, pad).contentShape(Rectangle()).onTapGesture(perform: on)
+                .overlay { if Try.taps { Rectangle().strokeBorder(Color.red, lineWidth: 2) } }
+                .padding(.vertical, -pad).accessibilityHidden(true)
+        } else { content }
+    }
+}
+
+/// Named numbers, two to a row. `tap` gives what a tap on each does, nil where it does nothing.
+private struct Numbers: View {
+    let n: [Poster.Cell], soft: Color, many: Bool
+    let tap: ((Poster.Num) -> (() -> Void)?)?
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: many ? 16 : 22) {
+            ForEach(Array(stride(from: 0, to: n.count, by: 2)), id: \.self) { i in
+                GridRow {
+                    ForEach(n[i..<min(i + 2, n.count)], id: \.key) { v in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text(tight: v.value, -1).font(.fixed(many ? 36 : 40, .regular)).monospacedDigit()
+                                if !v.unit.isEmpty { Text(v.unit).font(.fixed(many ? 18 : 19, .regular)).foregroundStyle(soft) }
+                            }
+                            Text(v.name).font(.fixed(15, .regular)).foregroundStyle(soft)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(Leave(on: tap.flatMap { $0(v.key) }, pad: many ? 8 : 11))
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct WorkoutArt: View {
     let w: Workout, x: WorkoutDetail, ink: Poster.Ink, soft: Color
     var off: Set<Poster.Num> = [], tap: ((Poster.Num) -> Void)?
@@ -334,41 +402,12 @@ private struct WorkoutArt: View {
             .padding(.top, 6)
             Spacer(minLength: many ? 12 : 20)
             if x.line.count > 2 { line.frame(minHeight: many ? 64 : 110, maxHeight: many ? 150 : 180); Spacer(minLength: many ? 12 : 20) }
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: many ? 16 : 22) {
-                ForEach(Array(stride(from: 0, to: n.count, by: 2)), id: \.self) { i in
-                    GridRow {
-                        ForEach(n[i..<min(i + 2, n.count)], id: \.key) { v in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                    Text(tight: v.value, -1).font(.fixed(many ? 36 : 40, .regular)).monospacedDigit()
-                                    if !v.unit.isEmpty { Text(v.unit).font(.fixed(many ? 18 : 19, .regular)).foregroundStyle(soft) }
-                                }
-                                Text(v.name).font(.fixed(15, .regular)).foregroundStyle(soft)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .modifier(Leave(on: v.key == .time ? nil : tap.map { t in { t(v.key) } }, pad: many ? 8 : 11))
-                        }
-                    }
-                }
-            }
+            Numbers(n: n, soft: soft, many: many, tap: tap.map { t in { k in k == .time ? nil : { t(k) } } })
             Spacer(minLength: many ? 24 : 32)
             Signed(ink: ink)
         }
         .frame(maxHeight: .infinity, alignment: .top).lift(ink)
         .padding(.horizontal, 28).padding(.top, 80).padding(.bottom, 44)
-    }
-
-    /// In the preview a number leaves the picture on a tap: the whole cell and half the gap above and below it.
-    /// `--poster-taps` outlines where.
-    private struct Leave: ViewModifier {
-        let on: (() -> Void)?, pad: CGFloat
-        func body(content: Content) -> some View {
-            if let on {
-                content.padding(.vertical, pad).contentShape(Rectangle()).onTapGesture(perform: on)
-                    .overlay { if Try.taps { Rectangle().strokeBorder(Color.red, lineWidth: 2) } }
-                    .padding(.vertical, -pad).accessibilityHidden(true)
-            } else { content }
-        }
     }
 
     /// The heart rate in the colour of its zone, the same as on the workout's page, with a soft light under it.
@@ -413,5 +452,163 @@ private struct SquaresArt: View {
         }
         .frame(maxHeight: .infinity, alignment: .top).lift(ink)
         .padding(.horizontal, 28).padding(.top, 80).padding(.bottom, 44)
+    }
+}
+
+/// A night: how long, its stages as the Sleep page draws them, the moon as it stood, and when it began and ended.
+private struct NightArt: View {
+    let d: Day, n: Night, ink: Poster.Ink, soft: Color
+    var off: Set<Poster.Num> = [], tap: ((Poster.Num) -> Void)?
+
+    /// The minutes asleep the Sleep page shows.
+    static func asleep(_ d: Day) -> Double { d.sleepMin ?? d.night?.asleepMin ?? 0 }
+    /// Sleep score and deep sleep, then when it began and ended. Deep, as it's what the long columns are; REM too would
+    /// make five and an uneven grid.
+    static func numbers(_ d: Day, off: Set<Poster.Num> = []) -> [Poster.Cell] {
+        guard let n = d.night else { return [] }
+        var c: [Poster.Cell] = []
+        if let s = d.sleepScore { c.append((.score, "\(Int(s.rounded()))", "", "Sleep score")) }
+        let deep = d.metric?.deepMin ?? Double(n.stages.filter { $0.stage == "deep" }.reduce(0) { $0 + $1.end - $1.start }) / 60
+        if deep >= 1 { c.append(deep < 59.5 ? (.deep, "\(Int(deep.rounded()))", "min", "Deep sleep") : (.deep, Fmt.hm(deep), "h", "Deep sleep")) }
+        c += [(.fell, Fmt.clock(n.start), "", "Fell asleep"), (.woke, Fmt.clock(n.end), "", "Woke up")]
+        return c.filter { !off.contains($0.key) }
+    }
+
+    var body: some View {
+        let num = Self.numbers(d, off: off), m = Self.asleep(d)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Night to \(Fmt.string(d.date, "EEEE d MMMM"))").font(.fixed(17, .regular)).foregroundStyle(soft)
+            HStack(alignment: .center, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(tight: Fmt.hm(m), -1.6).font(.fixed(52, .medium)).monospacedDigit()
+                    Text("h asleep").font(.fixed(22, .regular)).foregroundStyle(soft)
+                }
+                Spacer(minLength: 12)
+                moon.frame(width: 50, height: 50)
+            }
+            .padding(.top, 6)
+            Spacer(minLength: 20)
+            chart.frame(height: 124)
+            Spacer(minLength: 20)
+            Numbers(n: num, soft: soft, many: false, tap: num.count > 1 ? tap.map { t in { k in { t(k) } } } : nil)
+            Spacer(minLength: 32)
+            Signed(ink: ink)
+        }
+        .frame(maxHeight: .infinity, alignment: .top).lift(ink)
+        .padding(.horizontal, 28).padding(.top, 80).padding(.bottom, 44)
+    }
+
+    /// The page's colours. In dark text the same blues made darker and the waking in the ink, so a bright photo keeps them.
+    private func color(_ q: String, _ j: Int) -> Color {
+        let f = Double(j) / 11
+        if ink == .dark { return q == "wake" ? ink.main : q == "rem" ? RGB(0x5C70B8).color : RGB(0x3F6AD6).mix(RGB(0x15276E), f).color }
+        if q == "wake" { return .white }
+        if q == "rem" { return RGB(0xB9CEFF).color }
+        var k = RGB.blue; k.r = 150 - 89 * f; k.g = 188 - 81 * f; k.b = 255 - 23 * f; return k.color
+    }
+
+    /// The Sleep page's chart, still: a column for each of 44 slices of the night, the longer the deeper, marks above where
+    /// you woke up, and at its right how deep each length goes, so it reads without a key to look for.
+    private var chart: some View {
+        let st = DepthChart.slices(n), wk = DepthChart.woke(n), len = CGFloat(max(1, n.end - n.start))
+        let rows: [(String, Int)] = [("Awake", 0), ("REM", 3), ("Light", 6), ("Deep", 11)]
+        return HStack(alignment: .top, spacing: 12) {
+            Canvas { c, s in
+                let cw = s.width / 44, rh = (s.height - 10) / 12, r = min(cw * 0.37, rh * 0.3)
+                for (i, q) in st.enumerated() {
+                    let m = q == "wake" ? 1 : q == "rem" ? 4 : q == "light" ? 7 : 12
+                    for j in 0..<m {
+                        let x = (CGFloat(i) + 0.5) * cw, y = 10 + (CGFloat(j) + 0.5) * rh
+                        c.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(color(q, j)))
+                    }
+                }
+                for w in wk {
+                    let wide = max(5, CGFloat(w.end - w.start) / len * s.width), mid = (CGFloat(w.start + w.end) / 2 - CGFloat(n.start)) / len * s.width
+                    c.fill(Path(roundedRect: CGRect(x: mid - wide / 2, y: 0, width: wide, height: 4), cornerRadius: 2), with: .color(color("wake", 0)))
+                }
+            }
+            GeometryReader { g in
+                let rh = (g.size.height - 10) / 12
+                ForEach(rows, id: \.0) { t, j in
+                    Text(t).font(.fixed(13, .regular)).foregroundStyle(soft).fixedSize().frame(width: 40, alignment: .leading).position(x: 20, y: 10 + (CGFloat(j) + 0.5) * rh)
+                }
+            }
+            .frame(width: 40)
+        }
+    }
+
+    /// The moon as it stood that night, in dots as on the Sleep page. In white or dark text its lit side is in the ink.
+    private var moon: some View {
+        let mo = Moon(d.date)
+        let (on, dim): (Color, Color) = ink == .black ? (RGB(0xFFF6DE).color, RGB(0x465696).color) : ink == .light ? (RGB(0xFFF6DE).color, .white.opacity(0.3)) : (ink.main, ink.main.opacity(0.2))
+        return Canvas { c, s in
+            let mr = min(s.width, s.height) / 2 - 1.5, k = mr / 38
+            for a in -6...6 { for b in -6...6 {
+                let u = Double(a) / 6.2, v = Double(b) / 6.2
+                if u * u + v * v > 1 { continue }
+                let lit = mo.lit(u, v), r = (lit ? 2.7 : 1.1) * k
+                let x = s.width / 2 + CGFloat(u) * mr, y = s.height / 2 + CGFloat(v) * mr
+                c.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(lit ? on : dim))
+            } }
+        }
+    }
+}
+
+/// A day's three rings as on Today, drawn full. A score the day doesn't have is left out, and the others close up around the middle.
+private struct RingsArt: View {
+    let d: Day, v: [Poster.Num: Int], ink: Poster.Ink, soft: Color
+    var off: Set<Poster.Num> = [], tap: ((Poster.Num) -> Void)?
+
+    /// Recovery, sleep and strain, those the day has, with a few words under each as on Today.
+    static func items(_ d: Day, _ v: [Poster.Num: Int], off: Set<Poster.Num> = []) -> [(key: Poster.Num, value: String, col: RGB, name: String, note: String)] {
+        var out: [(key: Poster.Num, value: String, col: RGB, name: String, note: String)] = []
+        if let r = v[.recovery] { out.append((.recovery, "\(r)", .recovery(r), "Recovery", Say.state(r).dropLast().lowercased())) }
+        if let s = v[.sleep] { out.append((.sleep, "\(s)", .blue, "Sleep", d.sleepMin.map { "\(Fmt.hours($0)) asleep" } ?? "the night")) }
+        if let s = v[.strain] { out.append((.strain, "\(s)", .amber, "Strain", Say.load(Double(s)))) }
+        return out.filter { !off.contains($0.key) }
+    }
+
+    var body: some View {
+        let it = Self.items(d, v, off: off)
+        // Three fill the width; fewer are larger and closer to the middle, so none looks like a gap.
+        let D: CGFloat = it.count == 3 ? 92 : it.count == 2 ? 112 : 136, gap: CGFloat = it.count == 3 ? 14 : 36
+        VStack(alignment: .leading, spacing: 0) {
+            Text(Fmt.string(d.date, "d MMMM")).font(.fixed(17, .regular)).foregroundStyle(soft)
+            Text(Fmt.string(d.date, "EEEE")).font(.fixed(52, .medium)).tracking(-1.6).lineLimit(1).padding(.top, 6)
+            Spacer(minLength: 24)
+            HStack(alignment: .top, spacing: gap) {
+                ForEach(it, id: \.key) { r in
+                    VStack(spacing: 0) {
+                        ring(r.value, r.col, D)
+                        Text(r.name).font(.fixed(17, .medium)).padding(.top, 16)
+                        Text(r.note).font(.fixed(15, .regular)).foregroundStyle(soft).lineLimit(1).fixedSize().padding(.top, 3)
+                    }
+                    .frame(width: D)
+                    .modifier(Leave(on: it.count > 1 ? tap.map { t in { t(r.key) } } : nil, pad: 10))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            Spacer(minLength: 24)
+            Signed(ink: ink)
+        }
+        .frame(maxHeight: .infinity, alignment: .top).lift(ink)
+        .padding(.horizontal, 28).padding(.top, 80).padding(.bottom, 44)
+    }
+
+    /// On black the ring of light from Today, glow and all. Over a photo a glow only smudges, so there it's the dots and the
+    /// line alone, and in dark text the colours are deepened so a bright photo doesn't swallow them.
+    private func ring(_ value: String, _ col: RGB, _ D: CGFloat) -> some View {
+        let c = ink != .dark ? col : col == .blue ? RGB(0x2F5FD8) : col == .amber ? RGB(0xD87A00) : col == .red ? RGB(0xE03A18) : col == .slate ? RGB(0x59616E) : RGB(0x0C0E12)
+        let p = Double(Int(value) ?? 0) / 100
+        return ZStack {
+            Canvas { g, s in
+                let d = min(s.width, s.height) / 1.4
+                RingArt.draw(g, CGRect(x: (s.width - d) / 2, y: (s.height - d) / 2, width: d, height: d), p: p, lit: 1,
+                             .init(col: c, flat: ink.clear, track: ink == .light ? .white.opacity(0.3) : ink == .dark ? ink.main.opacity(0.22) : nil))
+            }
+            .frame(width: D * 1.4, height: D * 1.4)
+            Text(tight: value, -D * 0.35 * 0.045).font(.fixed(D * 0.35, .regular)).monospacedDigit()
+        }
+        .frame(width: D, height: D)
     }
 }

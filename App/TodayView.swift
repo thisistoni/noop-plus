@@ -147,6 +147,7 @@ private struct DayContent: View {
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var model: AppModel
+    @State private var poster: Poster?
 
     private var strain: Double? { store.strain(d) }
     private var target: ClosedRange<Int>? { store.target(d)?.range }
@@ -161,6 +162,12 @@ private struct DayContent: View {
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
         if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
+        if let p = Poster.day(d, store) {
+            Row("Share this day", "Your three rings as a picture") { poster = p }.padding(.top, 24).posterSheet($poster)
+                #if DEBUG
+                .task { if Debug.arg("--poster-sheet") == "rings" { try? await Task.sleep(for: .seconds(3)); poster = p } }
+                #endif
+        }
     }
 
     // MARK: The three scores

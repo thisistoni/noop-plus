@@ -466,7 +466,7 @@ enum Debug {
         guard let f = arg("--poster-photo"), let d = try? Data(contentsOf: URL(fileURLWithPath: f)), var p = Poster.Photo(d) else { return nil }
         p.shift = arg("--poster-shift").flatMap(Double.init).map { CGFloat($0) } ?? 0; return p
     }
-    /// `--poster` writes both pictures, on black and see-through (and on the photo of `--poster-photo`), to Documents/posters and prints where. The workout is `--workout N`
+    /// `--poster` writes all four pictures, on black and see-through (and on the photo of `--poster-photo`), to Documents/posters and prints where. The workout is `--workout N`
     /// (else the newest); `--poster-sport Name`, `--poster-minutes 180` (with a made-up line) and `--poster-plain` (no line, no strain) change it.
     @MainActor static func poster(_ store: DayStore) async {
         while !store.loaded { try? await Task.sleep(for: .milliseconds(200)) }
@@ -483,12 +483,39 @@ enum Debug {
                                  energyKcal: o.energyKcal, avgHr: o.avgHr, maxHr: o.maxHr, strain: plain ? nil : o.strain, distanceM: o.distanceM, zonesJSON: o.zonesJSON, notes: o.notes, steps: o.steps)
             o = row; all.append(.workout(Workout(row: o), x))
         }
+        // A day's rings and its night: `--poster-day N` (else the newest with a staged night), `--poster-rings 72,-,41` sets
+        // the three scores (- for none), `--poster-night 180|600|woke` swaps in a made-up night of so many minutes, or one woken often.
+        let o = arg("--poster-day").flatMap(Int.init) ?? (0...30).first { store.day($0)?.night?.stages.isEmpty == false } ?? 0
+        if let d = store.day(o) {
+            var v: [Poster.Num: Int] = [:]
+            if case .rings(_, let x)? = Poster.day(d, store) { v = x }
+            if let r = arg("--poster-rings")?.split(separator: ",", omittingEmptySubsequences: false), r.count == 3 { for (k, x) in zip([Poster.Num.recovery, .sleep, .strain], r) { v[k] = Int(x) } }
+            if !v.isEmpty { all.append(.rings(d, v)) }
+            let n = arg("--poster-night").map { madeUp(d, $0) } ?? d
+            if n.night?.stages.isEmpty == false { all.append(.night(n)) }
+        }
         let photo = posterPhoto, off = posterOff
         if let photo { print("POSTER photo", photo.image.size, photo.light ? "white text" : "dark text", "veils", photo.veil, "contrasts", photo.contrasts, "busy", photo.busy) }
         for p in all {
             for i in Poster.Ink.allCases { print("POSTER", p.png(i, .init(off: off), to: dir)?.path ?? "failed") }
             if let photo { for i in [Poster.Ink.light, .dark] { print("POSTER", p.png(i, .init(photo: photo, off: off), to: dir)?.path ?? "failed") } }
         }
+    }
+    /// The day with a made-up night ending when its own did: cycles of light, deep (less as it goes on), light and REM (more),
+    /// a short waking now and then, or after every cycle and longer for `woke`.
+    static func madeUp(_ d: Day, _ k: String) -> Day {
+        let mins = Int(k) ?? 450, woke = k == "woke", end = d.night?.end ?? Int(Calendar.current.startOfDay(for: d.date).timeIntervalSince1970) + 7 * 3600, start = end - mins * 60
+        var seed: UInt64 = 5, s: [StageSegment] = [], t = start
+        func r() -> Double { seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return Double(seed >> 33) / Double(1 << 31) }
+        while t < end {
+            let late = Double(t - start) / Double(end - start)
+            let parts = [("light", 12 + 10 * r()), ("deep", max(4, 42 * (1 - late)) * (0.7 + 0.6 * r())), ("light", 8 + 10 * r()), ("rem", (8 + 26 * late) * (0.7 + 0.6 * r()))]
+                + (woke || r() < 0.3 ? [("wake", woke ? 3 + 9 * r() : 2 + 3 * r())] : [])
+            for (q, m) in parts where t < end { let e = min(end, t + Int(m * 60)); s.append(StageSegment(start: t, end: e, stage: q)); t = e }
+        }
+        let json = String(decoding: (try? JSONEncoder().encode(s)) ?? Data(), as: UTF8.self)
+        return Day(key: d.key, offset: d.offset, date: d.date, metric: nil, night: Night([CachedSleepSession(startTs: start, endTs: end, efficiency: nil, restingHr: nil, avgHrv: nil, stagesJSON: json)]),
+                   naps: [], recovery: d.recovery, hrvNormal: nil, hrvMorning: nil, terms: [], book: d.book)
     }
     static var place: Place? { arg("--go").flatMap(Place.init) }
     static var draft: Draft? { arg("--draft") == "new" ? Draft(kind: .new, start: Date().addingTimeInterval(-11_400), end: Date().addingTimeInterval(-7_200), sport: "Strength") : nil }
