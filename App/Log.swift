@@ -186,6 +186,7 @@ struct LogView: View {
             PageTitle("Your log", "What each thing does to your heart, your stress, your sleep and your recovery.").padding(.bottom, 6)
             if let c = cards {
                 if c.isEmpty { Text("Nothing logged yet. Tap Coffee or anything else on Today when it happens, and it builds up here.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 10) }
+                if !c.isEmpty { LogKey().padding(.top, 22) }
                 ForEach(c) { LogCardView(c: $0) }
                 if !c.isEmpty {
                     Text("An effect shows once it’s clearly bigger than your everyday ups and downs. Heart rate is compared with the 20 minutes before, the rest with similar days without it. Days while ill are left out.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
@@ -228,6 +229,7 @@ struct LogView: View {
 struct LogCard: Identifiable {
     struct Line { let name: String, short: String, text: String, sure: Bool, good: Bool? }
     let tag: String, count: Int, last: Date
+    var at: [Date] = []           // every time it was logged, for the map of days
     var lines: [Line] = []        // only the measures with a clear effect
     var quiet: String?            // the others, folded into one line
     var missing = 0               // days with it still needed before the morning after says anything
@@ -302,6 +304,7 @@ struct LogCard: Identifiable {
         for (tag, e) in Dictionary(grouping: all, by: \.tag) {
             let e = e.sorted { $0.at < $1.at }
             var c = LogCard(tag: tag, count: e.count, last: e.last!.at)
+            c.at = e.map(\.at)
             if let d = heart[tag], d.count >= 3 { changes.append(.init(tag: tag, outcome: "Heart rate", values: d, worth: 3)) }
             // The hours after: from the first time each day, against the same hours on days without it (`LogStress`).
             var at: [String: Int] = [:]
@@ -364,10 +367,16 @@ struct LogCard: Identifiable {
 
 private struct LogCardView: View {
     let c: LogCard
+    @State private var pick: String?
     var body: some View {
+        let days = Dictionary(grouping: c.at) { Repository.localDayKey($0) }
         VStack(alignment: .leading, spacing: 0) {
             Section2(c.tag)
-            Text("\(c.count) time\(c.count == 1 ? "" : "s"), last on \(Fmt.string(c.last, "EEE d MMM 'at' HH:mm"))").font(.g(15)).foregroundStyle(C.grey)
+            // The same line reads a day while one is picked on the map, so nothing moves.
+            Text(pick.map { said($0, days[$0] ?? []) } ?? "\(c.count) time\(c.count == 1 ? "" : "s"), last on \(Fmt.string(c.last, "EEE d MMM 'at' HH:mm"))")
+                .font(.g(15)).foregroundStyle(pick == nil ? C.grey : .white).lineLimit(1).minimumScaleFactor(0.7)
+            Squares(levels: days.mapValues { min(4, $0.count) }, pick: $pick).padding(.top, 14).padding(.bottom, 6)
+                .accessibilityElement(children: .ignore).accessibilityLabel("\(c.tag) by day, last 26 weeks: on \(days.count) day\(days.count == 1 ? "" : "s")")
             ForEach(Array(c.lines.enumerated()), id: \.offset) { i, l in
                 Row(title: l.name, sub: l.text, first: i == 0) {
                     Text(l.short).foregroundStyle(!l.sure ? C.grey : l.good == false ? C.runDownText : .white).fixedSize()
@@ -381,6 +390,38 @@ private struct LogCardView: View {
                     .font(.g(15)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, c.lines.isEmpty ? 10 : 4)
             }
         }
+        #if DEBUG
+        .onAppear { if pick == nil { pick = Debug.squaresPick } }
+        #endif
+    }
+}
+
+extension LogCardView {
+    /// "Tue 3 Dec · twice, at 08:10 and 14:30"
+    fileprivate func said(_ key: String, _ at: [Date]) -> String {
+        let day = DayStore.date(key).map { Fmt.string($0, "EEE d MMM") } ?? key, t = at.sorted().map { Fmt.string($0, "HH:mm") }
+        switch t.count {
+        case 0: return "\(day) · not logged"
+        case 1: return "\(day) · once, at \(t[0])"
+        case 2: return "\(day) · twice, at \(t[0]) and \(t[1])"
+        default: return "\(day) · \(t.count) times, from \(t[0]) to \(t[t.count - 1])"
+        }
+    }
+}
+
+/// What the brightness of a square means on the log's maps, said once for the page.
+private struct LogKey: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(["Once a day", "Twice", "3 times", "More"].enumerated()), id: \.offset) { i, t in
+                if i > 0 { Spacer(minLength: 8) }
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2).fill(Squares.fills[i + 1]).frame(width: 10, height: 10)
+                    Text(t).font(.g(13)).foregroundStyle(C.grey).lineLimit(1).fixedSize()
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge).accessibilityElement(children: .combine)
     }
 }
 
