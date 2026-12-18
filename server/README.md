@@ -120,7 +120,7 @@ What the app sends today stays as it is. These fields are new and optional; tool
 | Where | Field | What |
 |---|---|---|
 | `profile` | `tz` | IANA time zone, like `Europe/Vienna` (`TimeZone.current.identifier`) |
-| `profile` | `sleep_tonight` | `{ "need_min": 480, "debt_min": 35, "bed_by": "22:40" }`: tonight’s need, the debt in it, and when to be in bed |
+| `profile` | `sleep_tonight` | `{ "need_min": 480, "debt_min": 35, "bed_by": "22:40" }`: tonight’s need, the debt owed now, and when to be in bed |
 | `day` | `naps` | `[{ "start": "2026-12-15T14:10", "end": "2026-12-15T14:35", "asleep_min": 22 }]`: sleep other than the main night that ended that day. `[]` when there was none |
 | `day` | `sleep_need_min`, `sleep_debt_min` | What the main night needed, and the debt going into it, in minutes |
 | `day` | `stress` | Average stress through the day, 0 to 3, one decimal |

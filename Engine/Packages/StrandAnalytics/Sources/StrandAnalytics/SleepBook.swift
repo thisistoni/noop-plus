@@ -27,7 +27,7 @@ import WhoopStore
 /// data only lets it fade; a night awake with the strap on counts as no sleep. Under 10 minutes counts as none.
 /// So someone who sleeps their need owes nothing, one bad night is mostly gone within a week, and steady short
 /// sleep settles at about five nights' shortfall instead of growing. It never goes above one night's need
-/// (`ceiling`).
+/// (`ceiling`). Naps after the newest night count with the next one, but come off what is owed now at once (`owed`).
 ///
 /// **A night's aim.** need + min(half the debt, 1 h) − naps since the night before, kept between 6 hours (a nap
 /// doesn't replace a night) and 9:30.
@@ -171,6 +171,8 @@ public enum SleepBook {
     public struct Plan: Equatable, Sendable {
         public let need: Need
         public let debt: Double, naps: Double, catchUp: Double, aim: Double
+        /// What is owed now: the debt less the naps since the newest night (`SleepBook.owed`).
+        public var owed: Double { SleepBook.owed(debt: debt, napsSince: naps) }
     }
 
     public struct Result: Sendable {
@@ -189,6 +191,13 @@ public enum SleepBook {
     }
     public static func debt(after before: Double, need: Double, slept: Double?) -> Double {
         let d = min(keep * before + (slept.map { need - $0 } ?? 0), ceiling(need: need))
+        return d < clearBelowMin ? 0 : d
+    }
+    /// What is owed now, on the day of the newest night: the debt after it less the naps since. The book counts
+    /// those naps with the next night, and tonight's aim already takes them off, so neither changes; only the
+    /// figure for now does, so a nap shows at once. Under 10 minutes counts as none.
+    public static func owed(debt: Double, napsSince: Double) -> Double {
+        let d = max(0, debt - napsSince)
         return d < clearBelowMin ? 0 : d
     }
     /// Debt stops at one night's need. Lost sleep isn't paid back hour for hour: after a night without sleep,

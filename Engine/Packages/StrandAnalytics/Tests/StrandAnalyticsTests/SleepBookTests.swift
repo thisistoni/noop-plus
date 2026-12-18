@@ -146,6 +146,31 @@ final class SleepBookTests: XCTestCase {
         XCTAssertEqual(r.entries[1].debtAfter, 0)
     }
 
+    /// 3 h short, then a 2 h nap the same afternoon: 1 h is owed now, and the rest of the book stays as it was.
+    func testANapComesOffWhatIsOwedNow() {
+        var d = (0..<10).map { day($0, 480) }
+        d.append(day(10, 300, napAfter: 120))
+        let r = book(d)
+        XCTAssertEqual(r.tonight.debt, 180, accuracy: 0.01, "the book's own figure for today")
+        XCTAssertEqual(r.tonight.owed, 60, accuracy: 0.01)
+        // Tonight's aim takes the nap off once: 8 h + 1 h catch-up − 2 h.
+        XCTAssertEqual(r.tonight.aim, 420, accuracy: 0.01)
+        // Tomorrow counts the nap with that night, as before.
+        d.append(day(11, 420))
+        let next = book(d)
+        XCTAssertEqual(next.entries[11].slept, 540)
+        XCTAssertEqual(next.entries[11].debtAfter, 180 * SleepBook.keep - 60, accuracy: 0.01)
+        XCTAssertEqual(next.entries[10].debtAfter, 180, accuracy: 0.01)
+    }
+
+    func testOwedNowNeverGoesBelowNothing() {
+        XCTAssertEqual(SleepBook.owed(debt: 90, napsSince: 120), 0)
+        XCTAssertEqual(SleepBook.owed(debt: 90, napsSince: 85), 0, "5 minutes left counts as none")
+        XCTAssertEqual(SleepBook.owed(debt: 90, napsSince: 30), 60)
+        XCTAssertEqual(SleepBook.owed(debt: 90, napsSince: 0), 90)
+        XCTAssertEqual(book((0..<5).map { day($0, 480) }).tonight.owed, 0)
+    }
+
     // MARK: Own need, score, saved
 
     func testAnOwnNeedWins() {

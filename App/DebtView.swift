@@ -2,8 +2,12 @@ import StrandAnalytics
 import SwiftUI
 
 @MainActor extension DayStore {
-    /// Sleep still owed after the night `o` days ago. Nothing to say without a night in the two weeks up to it.
-    func debt(_ o: Int = 0) -> Double? { days.prefix(o + 14).dropFirst(o).contains { $0.sleepMin != nil } ? day(o)?.book?.debtAfter : nil }
+    /// Sleep still owed after the night `o` days ago; today, less the naps since (`SleepBook.owed`). Nothing to say
+    /// without a night in the two weeks up to it.
+    func debt(_ o: Int = 0) -> Double? {
+        guard days.prefix(o + 14).dropFirst(o).contains(where: { $0.sleepMin != nil }), let e = day(o)?.book else { return nil }
+        return o == 0 ? tonight?.owed ?? e.debtAfter : e.debtAfter
+    }
     /// The night and the naps since the one before, in minutes. Naps pay back too. A night awake with the strap on is the naps alone.
     func credited(_ o: Int) -> Double? { day(o)?.book?.slept }
     /// At the most it counts: one night's need (`SleepBook.ceiling`).

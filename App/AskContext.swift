@@ -16,7 +16,7 @@ enum AskContext {
         if let w = store.usualWake { t += "Usually gets up at \(Fmt.clock(minutes: w)).\n" }
         if let n = store.tonight {
             t += "Sleep need, what they usually need: \(Fmt.hours(n.need.minutes)) (\(n.need.source == .own ? "set by them" : n.need.source == .start ? "starting value for their age, not learned yet" : "learned from \(n.need.nights) nights they woke on their own")).\n"
-            t += "Sleep debt now: \(Fmt.hours(n.debt)). Tonight's aim, need plus catch-up: \(Fmt.hours(n.aim)) (need \(Fmt.hours(n.need.minutes)), plus \(Fmt.hours(n.catchUp)) to catch up, which is half the debt and 1 h at most, minus \(Fmt.hours(n.naps)) of naps, at least 6 h)\(store.bedtime.map { ", in bed by \(Fmt.clock(minutes: $0))" } ?? "").\n"
+            t += "Sleep debt now: \(Fmt.hours(n.owed)), naps since last night already taken off. Tonight's aim, need plus catch-up: \(Fmt.hours(n.aim)) (need \(Fmt.hours(n.need.minutes)), plus \(Fmt.hours(n.catchUp)) to catch up, which is half of this morning's debt of \(Fmt.hours(n.debt)) and 1 h at most, minus \(Fmt.hours(n.naps)) of naps, at least 6 h)\(store.bedtime.map { ", in bed by \(Fmt.clock(minutes: $0))" } ?? "").\n"
         }
         let n = Signal.allCases.compactMap { s in store.normal(s).map { "\(s.name) \(s.text($0.low)) to \(s.text($0.high)) \(s.unit)" } }
         if !n.isEmpty { t += "Normal ranges: " + n.joined(separator: "; ") + ".\n" }

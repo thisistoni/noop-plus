@@ -270,9 +270,9 @@ final class ServerLink: ObservableObject {
         }
         let person: [String: Any] = ["age": p.age, "sex": p.sex, "height_cm": Int(p.heightCm), "weight_kg": Int(p.weightKg), "highest_bpm": Int(store.highest)]
         let aim = store.target(store.today)?.range
-        // Tonight: the night's aim (need plus catch-up, minus naps), the debt going in, and when to be in bed.
+        // Tonight: the night's aim (need plus catch-up, minus naps), what is owed now (naps since the night taken off), and when to be in bed.
         let tonight: [String: Any]? = store.tonight.map { t in
-            var x: [String: Any] = ["need_min": Int(t.aim.rounded()), "debt_min": Int(t.debt.rounded()), "usual_need_min": Int(t.need.minutes.rounded())]
+            var x: [String: Any] = ["need_min": Int(t.aim.rounded()), "debt_min": Int(t.owed.rounded()), "usual_need_min": Int(t.need.minutes.rounded())]
             if let b = store.bedtime { x["bed_by"] = Fmt.clock(minutes: b) }
             return x
         }

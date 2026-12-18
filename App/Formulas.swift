@@ -72,8 +72,9 @@ private struct FormulaView: View {
         // From the minutes on screen, so the rows add up to what's written under them.
         let sum = n.need.minutes.rounded() + n.catchUp.rounded() - n.naps.rounded()
         title("How tonight’s sleep is worked out")
-        note("What you need usually, plus part of what you still owe, minus naps since last night.")
-        result([("Your need", Fmt.hours(n.need.minutes)), ("Half of the \(Fmt.hours(n.debt)) owed, 1 h at most", "+ \(Fmt.hours(n.catchUp))"), ("Naps", "− \(Fmt.hours(n.naps))")]
+        // The catch-up comes from this morning's debt, before the naps, so the naps come off once, on their own line.
+        note("What you need usually, plus part of this morning’s debt, minus naps since last night.")
+        result([("Your need", Fmt.hours(n.need.minutes)), ("Half of the \(Fmt.hours(n.debt)) owed this morning, 1 h at most", "+ \(Fmt.hours(n.catchUp))"), ("Naps", "− \(Fmt.hours(n.naps))")]
                + (sum != n.aim.rounded() ? [("All added up", Fmt.hours(max(0, sum)))] : []) + [("Tonight", Fmt.hours(n.aim))])
         if sum < SleepBook.shortestAimMin, n.aim >= SleepBook.shortestAimMin { note("A nap doesn’t replace a night, so it never goes below 6 hours.").padding(.bottom, 10) }
         if sum > n.aim + 1 { note("More than 9:30 h in one night isn’t realistic, so it stops there.").padding(.bottom, 10) }
@@ -125,10 +126,14 @@ private struct FormulaView: View {
         if let b = store.debt(1), let s = store.credited(0), let now = store.debt(), let e = store.today?.book {
             // Added up from the rounded minutes shown, so 0:16 + 6:54 − 6:49 reads 0:21. Under 10 minutes the engine says nothing is owed.
             let sum = (SleepBook.keep * b).rounded() + e.need.minutes.rounded() - s.rounded()
+            // `now` is less the naps since the night (`SleepBook.owed`); the night's own figure is `debtAfter`.
+            let capped = sum > e.debtAfter + 3 && e.debtAfter >= SleepBook.ceiling(need: e.need.minutes) - 1
+            let naps = (store.tonight?.naps ?? 0).rounded(), left = (capped ? e.debtAfter.rounded() : sum) - naps
             result([("Owed before", Fmt.hours(b)), ("× 0.794, what three nights halve", Fmt.hours(SleepBook.keep * b)), ("Your need then", "+ \(Fmt.hours(e.need.minutes))"),
                     ("Slept, with naps", "− \(Fmt.hours(s))")]
-                   + (sum > now + 3 && now >= SleepBook.ceiling(need: e.need.minutes) - 1 ? [("All added up", Fmt.hours(sum)), ("At most one night’s need", Fmt.hours(now))] : [])
-                   + [("Owed now", Fmt.hours(now < 1 || abs(sum - now) > 3 ? now : max(0, sum)))])
+                   + (capped ? [("All added up", Fmt.hours(sum)), ("At most one night’s need", Fmt.hours(e.debtAfter))] : [])
+                   + (naps >= 1 ? [("Naps since the night", "− \(Fmt.hours(naps))")] : [])
+                   + [("Owed now", Fmt.hours(now < 1 || abs(left - now) > 3 ? now : max(0, left)))])
         }
         note("Less than 10 minutes counts as nothing, and extra sleep can’t be saved up for later. A night without readings only lets it fade; a night awake with the strap on counts as no sleep.")
         note("It stops at one night’s need. Lost sleep isn’t paid back hour for hour: after a night awake, people sleep back only part of it and are themselves again within a night or two, and two weeks of 6-hour nights impaired people about as much as one or two nights awake (Van Dongen 2003). More hours on the counter would only look alarming.").padding(.top, 10)
