@@ -280,8 +280,10 @@ struct RootView: View {
         case .debt: DebtView()
         case .ask: AskView(path: path, close: {
             // The bar comes back as Ask starts to go, as it went when Ask came. Left alone, SwiftUI shows it half a second after it's gone.
+            // Set in the same pass as the pop, it showed a frame after the move began; one turn of the run loop puts it first.
+            // Should Ask be opened again within that turn, it stays.
             barBack = true
-            if let i = path.wrappedValue.firstIndex(of: .ask) { path.wrappedValue.removeSubrange(i...) }
+            DispatchQueue.main.async { if barBack, let i = path.wrappedValue.firstIndex(of: .ask) { path.wrappedValue.removeSubrange(i...) } }
         })
         }
     }
@@ -338,6 +340,44 @@ private struct BarAway: ViewModifier {
     func body(content: Content) -> some View {
         let away = r == .ask ? !back : path.firstIndex(of: .ask).map { (path.lastIndex(of: r) ?? 0) > $0 } == true
         content.toolbar(away ? .hidden : .automatic, for: .tabBar)
+            .background { if r == .ask { SwipeBack(back: $back) } }
+    }
+}
+
+/// The system's back swipe on Ask: the bar comes back as the finger starts to take Ask away, not after it's gone,
+/// and goes again if Ask is let go and stays. SwiftUI alone only shows the bar once the swipe has landed.
+private struct SwipeBack: UIViewRepresentable {
+    @Binding var back: Bool
+    func makeUIView(context: Context) -> Watch { Watch() }
+    func updateUIView(_ v: Watch, context: Context) { v.back = { back = $0 } }
+
+    final class Watch: UIView {
+        var back: (Bool) -> Void = { _ in }
+        private weak var nav: UINavigationController?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var r: UIResponder? = self
+            while let n = r, !(n is UIViewController) { r = n.next }
+            let found = (r as? UIViewController)?.navigationController
+            guard found !== nav else { return }
+            swipes(nav).forEach { $0.removeTarget(self, action: #selector(moved)) }
+            nav = found
+            swipes(nav).forEach { $0.addTarget(self, action: #selector(moved)) }
+        }
+        // The swipe from the edge, and since iOS 26 the one from anywhere on the page.
+        private func swipes(_ n: UINavigationController?) -> [UIGestureRecognizer] {
+            guard let n else { return [] }
+            var g = [n.interactivePopGestureRecognizer]
+            if #available(iOS 26.0, *) { g.append(n.interactiveContentPopGestureRecognizer) }
+            return g.compactMap { $0 }
+        }
+        // The page leaving is the one this view is on, so pages opened from Ask, swiped back to Ask, leave the bar away.
+        @objc private func moved(_ g: UIGestureRecognizer) {
+            guard g.state == .began, let c = nav?.transitionCoordinator, let from = c.view(forKey: .from) ?? c.viewController(forKey: .from)?.view,
+                  isDescendant(of: from) else { return }
+            back(true)
+            c.animate(alongsideTransition: nil) { [weak self] in if $0.isCancelled { self?.back(false) } }
+        }
     }
 }
 
