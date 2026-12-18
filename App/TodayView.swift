@@ -120,10 +120,10 @@ struct StrapBadge: View {
                 Image(systemName: "applewatch.side.right").font(.system(size: 17)).hidden().overlay { StrapGlyph() }
                 Text(pct.map { "\(Int($0.rounded()))%" } ?? "–").font(.g(15, .medium)).monospacedDigit()
             }
-            .frame(width: 70, height: 44, alignment: .trailing).foregroundStyle((pct ?? 100) < 15 ? C.runDownText : live.connected ? .white : C.grey)
+            .frame(width: 70, height: 44, alignment: .trailing).foregroundStyle(live.charging == true ? C.ok : (pct ?? 100) < 15 ? C.runDownText : live.connected ? .white : C.grey)
         }
         .buttonStyle(Press())
-        .accessibilityLabel(pct.map { "Strap battery \(Int($0.rounded())) percent\($0 < 15 ? ", low" : "")" } ?? "Strap, not connected")
+        .accessibilityLabel(pct.map { "Strap battery \(Int($0.rounded())) percent\(live.charging == true ? ", charging" : $0 < 15 ? ", low" : "")" } ?? "Strap, not connected")
     }
 }
 

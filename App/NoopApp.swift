@@ -157,7 +157,7 @@ struct RootView: View {
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
             if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
             if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
-            if let b = Debug.arg("--demo-battery").flatMap(Double.init) { model.live.batteryPct = b; model.live.charging = false }
+            if let b = Debug.arg("--demo-battery").flatMap(Double.init) { model.live.batteryPct = b; model.live.charging = CommandLine.arguments.contains("--demo-charging") }
             if CommandLine.arguments.contains("--demo-log") || CommandLine.arguments.contains("--demo-habit") { Debug.log(model) }
             // `--take-off "Sauna,Night shift"` and `--put-back …`: the list of things to log, without tapping.
             for t in (Debug.arg("--take-off") ?? "").split(separator: ",") { Tags.shared.remove(String(t)) }
