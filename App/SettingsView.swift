@@ -160,6 +160,7 @@ struct StrapView: View {
 
     private var pct: Double? { live.batteryPct ?? store.savedBattery }
     private var chosen: Bool { UserDefaults.standard.bool(forKey: "noop.strapChosen") }
+    private var charging: Bool { live.connected && live.charging == true }
     private var status: String {
         if live.connected {
             if !live.encryptedBond { return "Connected, but not paired yet." }
@@ -176,10 +177,11 @@ struct StrapView: View {
     var body: some View {
         Page { BackHeader("Back") } content: {
             Headline(value: pct.map { String(Int($0.rounded())) } ?? "–", name: "Strap battery", line: status, unit: pct == nil ? "" : "%")
-            Dots(Int(pct ?? 0)) { s in
+            // Green while it charges, the same green as the strap at the top of Today.
+            Dots([Int(pct ?? 0), charging ? 1 : 0]) { s in
                 (0..<288).map { i in
                     let on = Double(i / 8) < (pct ?? 0) * 0.36
-                    return Dot(x: CGFloat(i / 8) * s.width / 35, y: CGFloat(i % 8) * s.height / 7, r: on ? 3.5 : 1.3, c: on ? .white : .mid, delay: Double(i / 8) * 0.007)
+                    return Dot(x: CGFloat(i / 8) * s.width / 35, y: CGFloat(i % 8) * s.height / 7, r: on ? 3.5 : 1.3, c: on ? (charging ? RGB(0x8FD9A8) : .white) : .mid, delay: Double(i / 8) * 0.007)
                 }
             }
             .frame(height: 74).padding(.top, 22)
