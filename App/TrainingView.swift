@@ -203,14 +203,14 @@ struct WorkoutSquares: View {
         .font(.g(17)).frame(height: 44).dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
-    static func legend(_ ink: Color = C.grey) -> some View {
+    static func legend(_ ink: Color = C.grey, _ tone: [Color] = Squares.fills) -> some View {
         HStack(spacing: 0) {
-            key(1, "Under 30 min", ink); Spacer(minLength: 8); key(2, "30 to 59", ink); Spacer(minLength: 8); key(3, "60 to 89", ink); Spacer(minLength: 8); key(4, "90 and up", ink)
+            key(tone[1], "Under 30 min", ink); Spacer(minLength: 8); key(tone[2], "30 to 59", ink); Spacer(minLength: 8); key(tone[3], "60 to 89", ink); Spacer(minLength: 8); key(tone[4], "90 and up", ink)
         }
     }
-    private static func key(_ l: Int, _ t: String, _ ink: Color) -> some View {
+    private static func key(_ c: Color, _ t: String, _ ink: Color) -> some View {
         HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2).fill(Squares.fills[l]).frame(width: 10, height: 10)
+            RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 10, height: 10)
             Text(t).font(.g(13)).foregroundStyle(ink).lineLimit(1).fixedSize()
         }
     }

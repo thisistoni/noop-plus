@@ -7,6 +7,26 @@ enum Poster: Identifiable {
     case workout(Workout, WorkoutDetail), squares([Workout])
     var id: String { switch self { case .workout(let w, _): w.id; case .squares: "squares" } }
 
+    /// On black, or see-through to lay over a photo: in white for a dark photo, in dark for a bright one.
+    /// White can't be read on a bright photo, and a shadow big enough to help shows as a grey cloud.
+    enum Ink: String, CaseIterable {
+        case black, light, dark
+        var clear: Bool { self != .black }
+        var label: String { switch self { case .black: "Black"; case .light: "Dark photo"; case .dark: "Bright photo" } }
+        var file: String { switch self { case .black: ""; case .light: " see-through"; case .dark: " see-through dark" } }
+        private static let night = Color(hex: 0x0C0E12)
+        var main: Color { self == .dark ? Self.night : .white }
+        var soft: Color { switch self { case .black: C.sub; case .light: .white.opacity(0.92); case .dark: Self.night.opacity(0.7) } }
+        /// The squares: see-through ones let the photo through, less the more was done.
+        var tone: [Color] {
+            switch self {
+            case .black: Squares.fills
+            case .light: [0.16, 0.4, 0.6, 0.8, 1].map { Color.white.opacity($0) }
+            case .dark: [0.1, 0.32, 0.52, 0.74, 0.94].map { Self.night.opacity($0) }
+            }
+        }
+    }
+
     /// Drawn at a phone's size and three times as sharp.
     static let size = CGSize(width: 360, height: 640), scale: CGFloat = 3
 
@@ -27,31 +47,31 @@ enum Poster: Identifiable {
         }
     }
 
-    @MainActor @ViewBuilder func art(clear: Bool) -> some View {
+    @MainActor @ViewBuilder func art(_ ink: Ink) -> some View {
         Group {
             switch self {
-            case .workout(let w, let x): WorkoutArt(w: w, x: x, clear: clear)
-            case .squares(let all): SquaresArt(all: all, clear: clear)
+            case .workout(let w, let x): WorkoutArt(w: w, x: x, ink: ink)
+            case .squares(let all): SquaresArt(all: all, ink: ink)
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(clear ? Color.clear : .black)
-        .foregroundStyle(.white).environment(\.colorScheme, .dark).environment(\.displayScale, Self.scale).dynamicTypeSize(.large)
+        .background(ink.clear ? Color.clear : .black)
+        .foregroundStyle(ink.main).environment(\.colorScheme, .dark).environment(\.displayScale, Self.scale).dynamicTypeSize(.large)
     }
 
-    /// Exactly 1080 × 1920 sRGB pixels, with real transparency when `clear`.
-    @MainActor func image(clear: Bool) -> CGImage? {
+    /// Exactly 1080 × 1920 sRGB pixels, with real transparency when see-through.
+    @MainActor func image(_ ink: Ink) -> CGImage? {
         let w = Int(Self.size.width * Self.scale), h = Int(Self.size.height * Self.scale)
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: (clear ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue) else { return nil }
-        let r = ImageRenderer(content: art(clear: clear))
+                                bitmapInfo: (ink.clear ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue) else { return nil }
+        let r = ImageRenderer(content: art(ink))
         r.render(rasterizationScale: Self.scale) { _, draw in c.scaleBy(x: Self.scale, y: Self.scale); draw(c) }
         return c.makeImage()
     }
 
-    @MainActor func png(clear: Bool, to dir: URL = .temporaryDirectory) -> URL? {
-        guard let i = image(clear: clear) else { return nil }
-        let to = dir.appending(path: "Noop+ \(name)\(clear ? " see-through" : "").png")
+    @MainActor func png(_ ink: Ink, to dir: URL = .temporaryDirectory) -> URL? {
+        guard let i = image(ink) else { return nil }
+        let to = dir.appending(path: "Noop+ \(name)\(ink.file).png")
         guard let d = CGImageDestinationCreateWithURL(to as CFURL, UTType.png.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(d, i, nil)
         return CGImageDestinationFinalize(d) ? to : nil
@@ -79,59 +99,64 @@ extension View {
     func posterSheet(_ p: Binding<Poster?>) -> some View { sheet(item: p) { p in Sheet { PosterSheet(p: p) } } }
 }
 
-/// The picture as it will be shared, on black or see-through, and the button that shares it.
+/// The picture as it will be shared, on black or see-through for a dark or a bright photo, and the button that shares it.
 private struct PosterSheet: View {
     let p: Poster
-    @State private var clear = false
-    @State private var shots: [Bool: UIImage] = [:]
-    /// Stands in for someone's photo behind the see-through one: bright at the top, dark at the bottom.
-    private static let photo = LinearGradient(colors: [Color(hex: 0xD9D2C5), Color(hex: 0x8C8F86), Color(hex: 0x23262B)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    @State private var ink = Poster.Ink.black
+    @State private var shots: [Poster.Ink: UIImage] = [:]
+    /// Stand in for someone's photo behind the see-through ones.
+    private static let night = LinearGradient(colors: [Color(hex: 0x4A5568), Color(hex: 0x2B2F3A), Color(hex: 0x3A2F2A)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    private static let day = LinearGradient(colors: [Color(hex: 0xE9E4DA), Color(hex: 0xC9D6E6), Color(hex: 0xD8CFC2)], startPoint: .topLeading, endPoint: .bottomTrailing)
 
     var body: some View {
         Text("Share a picture").font(.g(20, .medium)).tracking(-0.2).accessibilityAddTraits(.isHeader)
-        shot(clear, height: 340).frame(maxWidth: .infinity).padding(.top, 18)
-            .accessibilityElement().accessibilityLabel("The picture\(clear ? ", see-through" : ""): \(p.say)").accessibilityAddTraits(.isImage)
-        HStack(spacing: 28) { choice(false, "On black"); choice(true, "See-through") }.frame(maxWidth: .infinity).padding(.top, 20)
-        ShareLink(item: PosterFile { [p, clear] in p.png(clear: clear) }, preview: SharePreview(p.name, image: Image(uiImage: shots[clear] ?? UIImage()))) { Text("Share") }
-            .buttonStyle(Big()).padding(.top, 24)
-            .task { for c in [false, true] where shots[c] == nil { if let i = p.image(clear: c) { shots[c] = UIImage(cgImage: i) } } }
+        shot(ink, height: 340).frame(maxWidth: .infinity).padding(.top, 18)
+            .accessibilityElement().accessibilityLabel("The picture\(ink == .black ? "" : ink == .light ? ", see-through, for a dark photo" : ", see-through, for a bright photo"): \(p.say)").accessibilityAddTraits(.isImage)
+        HStack(alignment: .top, spacing: 18) { ForEach(Poster.Ink.allCases, id: \.self) { choice($0) } }.frame(maxWidth: .infinity).padding(.top, 20)
+        Text(ink == .black ? "The picture as it is." : "See-through, to lay over your own photo.").font(.g(15)).foregroundStyle(C.grey).frame(maxWidth: .infinity).padding(.top, 12)
+        ShareLink(item: PosterFile { [p, ink] in p.png(ink) }, preview: SharePreview(p.name, image: Image(uiImage: shots[ink] ?? UIImage()))) { Text("Share") }
+            .buttonStyle(Big()).padding(.top, 20)
+            .task { for c in Poster.Ink.allCases where shots[c] == nil { if let i = p.image(c) { shots[c] = UIImage(cgImage: i) } } }
     }
 
-    private func shot(_ c: Bool, height: CGFloat) -> some View {
+    private func shot(_ c: Poster.Ink, height: CGFloat) -> some View {
         let r = RoundedRectangle(cornerRadius: height / 24)
         return ZStack {
-            if c { Self.photo } else { Color.black }
+            switch c { case .black: Color.black; case .light: Self.night; case .dark: Self.day }
             if let i = shots[c] { Image(uiImage: i).resizable().interpolation(.high) }
         }
         .frame(width: height * 9 / 16, height: height).clipShape(r).overlay(r.strokeBorder(C.sheetLine, lineWidth: 1))
     }
-    private func choice(_ c: Bool, _ t: String) -> some View {
-        Button { Haptic.tick(); clear = c } label: {
+    private func choice(_ c: Poster.Ink) -> some View {
+        Button { Haptic.tick(); ink = c } label: {
             VStack(spacing: 8) {
-                shot(c, height: 96).padding(3).overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(clear == c ? .white : .clear, lineWidth: 2))
-                Text(t).font(.g(15, clear == c ? .medium : .regular)).foregroundStyle(clear == c ? .white : C.grey)
+                shot(c, height: 96).padding(3).overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ink == c ? .white : .clear, lineWidth: 2))
+                Text(c.label).font(.g(15, ink == c ? .medium : .regular)).foregroundStyle(ink == c ? .white : C.grey).lineLimit(1).fixedSize()
             }
+            .frame(width: 96)
         }
-        .buttonStyle(Press()).accessibilityLabel(t).accessibilityAddTraits(clear == c ? .isSelected : [])
+        .buttonStyle(Press()).accessibilityLabel(c == .black ? "On black" : "See-through, for a \(c.label.lowercased())").accessibilityAddTraits(ink == c ? .isSelected : [])
     }
 }
 
-/// Over someone's photo, a soft dark shadow keeps text and line readable on bright and dark ones alike.
+/// White over someone's dark photo: one thin, tight shadow that gives letters and line an edge. Never more: a bigger one shows as a grey cloud.
 private extension View {
-    @ViewBuilder func lift(_ on: Bool) -> some View {
-        if on { shadow(color: .black.opacity(0.4), radius: 18).shadow(color: .black.opacity(0.45), radius: 6).shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5) } else { self }
+    @ViewBuilder func lift(_ ink: Poster.Ink) -> some View {
+        if ink == .light { shadow(color: .black.opacity(0.32), radius: 1.2, y: 0.5) } else { self }
     }
 }
 
 /// The small mark and the name at the bottom of each picture.
 private struct Signed: View {
+    let ink: Poster.Ink
     var body: some View {
-        HStack(spacing: 8) { MarkView().frame(width: 20, height: 20); Text("Noop+").font(.fixed(15, .medium)) }
+        // In colour its light dots would be lost on a bright photo, so there it's in the ink of the text.
+        HStack(spacing: 8) { MarkView(plain: ink == .dark).colorMultiply(ink == .dark ? ink.main : .white).frame(width: 20, height: 20); Text("Noop+").font(.fixed(15, .medium)) }
     }
 }
 
 private struct WorkoutArt: View {
-    let w: Workout, x: WorkoutDetail, clear: Bool
+    let w: Workout, x: WorkoutDetail, ink: Poster.Ink
 
     /// Time, strain, average and highest heart rate, leaving out what the workout doesn't have.
     static func numbers(_ w: Workout) -> [(value: String, unit: String, name: String)] {
@@ -143,7 +168,7 @@ private struct WorkoutArt: View {
     }
 
     var body: some View {
-        let soft = clear ? Color.white.opacity(0.92) : C.sub
+        let soft = ink.soft
         VStack(alignment: .leading, spacing: 0) {
             Text(Fmt.string(w.start, "EEEE d MMMM")).font(.fixed(17, .regular)).foregroundStyle(soft)
             Text(w.name).font(.fixed(52, .medium)).tracking(-1.6).lineLimit(2).minimumScaleFactor(0.5).lineSpacing(-6).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
@@ -167,30 +192,31 @@ private struct WorkoutArt: View {
                 }
             }
             Spacer(minLength: 32)
-            Signed()
+            Signed(ink: ink)
         }
-        .frame(maxHeight: .infinity, alignment: .top).lift(clear)
+        .frame(maxHeight: .infinity, alignment: .top).lift(ink)
         .padding(.horizontal, 28).padding(.top, 80).padding(.bottom, 44)
     }
 
     /// The heart rate in the colour of its zone, the same as on the workout's page, with a soft light under it.
     private var line: some View {
         let h = HeartLine(x), from = w.row.startTs, to = max(from + 1, w.row.endTs), pad: CGFloat = 24
+        let clear = ink.clear
         return Canvas { c, full in
             let s = CGSize(width: full.width - 2 * pad, height: full.height - 2 * pad)
             c.translateBy(x: pad, y: pad)
             let p = x.line.map { CGPoint(x: CGFloat($0.ts - from) / CGFloat(to - from) * s.width, y: h.y($0.bpm, s.height)) }
             let l = h.path(p), color = h.gradient(s.height)
             var f = l; f.addLine(to: CGPoint(x: p[p.count - 1].x, y: s.height)); f.addLine(to: CGPoint(x: p[0].x, y: s.height)); f.closeSubpath()
-            // Over a photo a dark shadow instead of the glow of colour under the line, which would only look like a smudge there.
-            if clear { c.drawLayer { k in k.opacity = 0.6; k.addFilter(.blur(radius: 9)); k.stroke(l, with: .color(.black), style: .init(lineWidth: 12, lineCap: .round, lineJoin: .round)) } } else {
+            // Over a photo no light under or around the line, which would only look like a smudge there: just the same thin edge the text has.
+            if clear { c.drawLayer { k in k.opacity = 0.32; k.addFilter(.blur(radius: 1.2)); k.translateBy(x: 0, y: 0.5); k.stroke(l, with: .color(.black), style: .init(lineWidth: 4, lineCap: .round, lineJoin: .round)) } } else {
                 c.drawLayer { k in
                     k.opacity = 0.22; k.fill(f, with: color)
                     k.blendMode = .destinationIn
                     k.fill(Path(CGRect(x: -pad, y: -pad, width: full.width, height: full.height)), with: .linearGradient(Gradient(colors: [.white, .white.opacity(0)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: s.height)))
                 }
             }
-            c.drawLayer { k in k.opacity = 0.55; k.addFilter(.blur(radius: 7)); k.stroke(l, with: color, style: .init(lineWidth: 7, lineCap: .round, lineJoin: .round)) }
+            if !clear { c.drawLayer { k in k.opacity = 0.55; k.addFilter(.blur(radius: 7)); k.stroke(l, with: color, style: .init(lineWidth: 7, lineCap: .round, lineJoin: .round)) } }
             c.stroke(l, with: color, style: .init(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
         }
         .padding(-pad)
@@ -198,22 +224,22 @@ private struct WorkoutArt: View {
 }
 
 private struct SquaresArt: View {
-    let all: [Workout], clear: Bool
+    let all: [Workout], ink: Poster.Ink
     var body: some View {
         let last = Repository.localDayKey(Date()), d = WorkoutSquares.days(all, last: last)
-        let soft = clear ? Color.white.opacity(0.92) : C.sub
+        let soft = ink.soft
         VStack(alignment: .leading, spacing: 0) {
             Text("26 weeks\nof training").font(.fixed(50, .medium)).tracking(-1.4).lineSpacing(-4).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 24)
-            Squares(levels: WorkoutSquares.levels(d.days), weeks: WorkoutSquares.weeks, last: last, appear: false, ink: soft)
-            WorkoutSquares.legend(soft).dynamicTypeSize(.small).padding(.top, 16)
+            Squares(levels: WorkoutSquares.levels(d.days), weeks: WorkoutSquares.weeks, last: last, appear: false, ink: soft, tone: ink.tone)
+            WorkoutSquares.legend(soft, ink.tone).dynamicTypeSize(.small).padding(.top, 16)
             Spacer(minLength: 24)
             Text(d.sum).font(.fixed(26, .medium)).tracking(-0.4).fixedSize(horizontal: false, vertical: true)
             Text("\(Fmt.span(d.days.values.joined().reduce(0) { $0 + $1.minutes })) of training in all").font(.fixed(17, .regular)).foregroundStyle(soft).padding(.top, 6)
             Spacer(minLength: 40)
-            Signed()
+            Signed(ink: ink)
         }
-        .frame(maxHeight: .infinity, alignment: .top).lift(clear)
+        .frame(maxHeight: .infinity, alignment: .top).lift(ink)
         .padding(.horizontal, 28).padding(.top, 80).padding(.bottom, 44)
     }
 }

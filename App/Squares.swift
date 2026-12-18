@@ -9,15 +9,15 @@ struct Squares: View {
     let levels: [String: Int]
     let weeks: Int, last: String
     let pick: Binding<String?>?
-    let ink: Color
+    let ink: Color, tone: [Color]
     @State private var shown: Bool
     @State private var seen = false
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.displayScale) private var scale
 
-    /// `appear`: the columns fade in from the left the first time. Off for a picture. `ink`: the month names and day letters.
-    init(levels: [String: Int], weeks: Int = 26, last: String = Repository.localDayKey(Date()), pick: Binding<String?>? = nil, appear: Bool = true, ink: Color = C.grey) {
-        self.levels = levels; self.weeks = weeks; self.last = last; self.pick = pick; self.ink = ink; _shown = State(initialValue: !appear)
+    /// `appear`: the columns fade in from the left the first time. Off for a picture. `ink`: the month names and day letters. `tone`: the five fills, for a picture that isn't on black.
+    init(levels: [String: Int], weeks: Int = 26, last: String = Repository.localDayKey(Date()), pick: Binding<String?>? = nil, appear: Bool = true, ink: Color = C.grey, tone: [Color] = Squares.fills) {
+        self.levels = levels; self.weeks = weeks; self.last = last; self.pick = pick; self.ink = ink; self.tone = tone; _shown = State(initialValue: !appear)
     }
 
     /// Empty, then the four levels: white at four strengths. Solid, so they look the same over a photo as on black.
@@ -36,7 +36,7 @@ struct Squares: View {
                     ZStack(alignment: .topLeading) {
                         ForEach(0..<7, id: \.self) { r in
                             if let k = cols[c][r] {
-                                RoundedRectangle(cornerRadius: round).fill(Self.fills[min(4, max(0, levels[k] ?? 0))]).frame(width: side, height: side).offset(y: CGFloat(r) * pitch)
+                                RoundedRectangle(cornerRadius: round).fill(tone[min(4, max(0, levels[k] ?? 0))]).frame(width: side, height: side).offset(y: CGFloat(r) * pitch)
                             }
                         }
                     }

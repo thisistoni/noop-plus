@@ -474,7 +474,7 @@ enum Debug {
                                  energyKcal: o.energyKcal, avgHr: o.avgHr, maxHr: o.maxHr, strain: plain ? nil : o.strain, distanceM: o.distanceM, zonesJSON: o.zonesJSON, notes: o.notes, steps: o.steps)
             o = row; all.append(.workout(Workout(row: o), x))
         }
-        for p in all { for c in [false, true] { print("POSTER", p.png(clear: c, to: dir)?.path ?? "failed") } }
+        for p in all { for i in Poster.Ink.allCases { print("POSTER", p.png(i, to: dir)?.path ?? "failed") } }
     }
     static var place: Place? { arg("--go").flatMap(Place.init) }
     static var draft: Draft? { arg("--draft") == "new" ? Draft(kind: .new, start: Date().addingTimeInterval(-11_400), end: Date().addingTimeInterval(-7_200), sport: "Strength") : nil }

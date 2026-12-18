@@ -20,7 +20,7 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 New on 18 Dec:
 
 - [ ] Tapping a notification no longer stops the app (two crash reports from TestFlight, build 2612172141). The answer to iOS is proven to come from the main thread; a real tap is still to be tried
-- [ ] Pictures to share: a workout (sport, heart rate line, time, strain, heart rates) and 26 weeks of training as squares, each on black or see-through for laying over a photo. The files were checked; the iOS share sheet was never opened
+- [ ] Pictures to share: a workout (sport, heart rate line, time, strain, heart rates) and 26 weeks of training as squares, each on black, or see-through for laying over a photo: in white for a dark photo, in dark for a bright one. The files were checked; the iOS share sheet was never opened
 - [ ] "Workouts by day" on Training: a square a day over 26 weeks, brighter for more minutes. Touching and dragging across it, and opening a workout from it, were never tried with a finger
 - [ ] The strap's picture on the pairing step, with rings spreading from it while it's looked for. Only seen in the simulator, where no strap can be found
 - [ ] Ask slides in from the right like a pushed page, and back out on leaving. Only seen in the simulator on iOS 26.5, never with a real tap
