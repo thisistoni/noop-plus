@@ -46,7 +46,8 @@ struct Glow: View {
     var big = true
     /// The point under the finger.
     var pick: Int?
-    /// Another line that crosses the field of dots, 0 to 1 like `at`. The dots step back from it, so two kinds of dots never mix.
+    /// Another line to measure this one against, 0 to 1 like `at`. The field of dots ends a little above it and never goes on
+    /// under it, so the dots show how far this line is ahead, and two kinds of dots never mix.
     var lane: [CGPoint] = []
     @State private var shown: CGFloat = 0
     /// The newest point lights up once the line has arrived there.
@@ -72,6 +73,12 @@ struct Glow: View {
         }
         return min(1, max(0, (best - 5) / 7))
     }
+    /// How high the lane is at `x`, as on the screen.
+    private static func height(of l: [CGPoint], at x: CGFloat) -> CGFloat? {
+        guard let a = l.first, let b = l.last, x >= a.x - 0.5, x <= b.x + 0.5 else { return nil }
+        guard let i = l.indices.dropFirst().first(where: { l[$0].x >= x }) else { return b.y }
+        let w = l[i].x - l[i - 1].x; return w > 0 ? l[i - 1].y + (l[i].y - l[i - 1].y) * min(1, max(0, (x - l[i - 1].x) / w)) : l[i].y
+    }
     private static func mix(_ a: RGB, _ b: RGB, _ t: CGFloat) -> Color {
         Color(.sRGB, red: (a.r + (b.r - a.r) * t) / 255, green: (a.g + (b.g - a.g) * t) / 255, blue: (a.b + (b.b - a.b) * t) / 255)
     }
@@ -93,10 +100,10 @@ struct Glow: View {
                 let g: CGFloat = big ? 7 : 5, r: CGFloat = big ? 1.5 : 1, n = Int(s.width / g), step = s.width / CGFloat(max(1, n)), deep = s.height * (big ? 0.95 : 1.15)
                 for i in 0...n {
                     let x = CGFloat(i) * step; guard let top = l.y(min(x, l.p.last?.x ?? 0)), x <= (l.p.last?.x ?? 0) + 0.5 else { continue }
-                    let hot = heat(top, s.height) * (reading ? 0.25 : 1), old = 0.45 + 0.55 * x / s.width
+                    let hot = heat(top, s.height) * (reading ? 0.25 : 1), old = 0.45 + 0.55 * x / s.width, floor = Self.height(of: other, at: x)
                     var y = (top / g).rounded(.up) * g + (big ? 2 : 1)
                     while y <= s.height + (big ? 0 : 4) {
-                        let d = max(0, 1 - (y - top) / deep), free = Self.clear(CGPoint(x: x, y: y), of: other)
+                        let d = max(0, 1 - (y - top) / deep), free = floor.map { $0 - y < 5 ? 0 : Self.clear(CGPoint(x: x, y: y), of: other) } ?? 1
                         if free > 0 { c.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Self.mix(tint.base, tint.hot, hot).opacity(max(0.2, pow(d, 1.6) * (big ? 0.95 : 0.8)) * old * free))) }
                         y += g
                     }
