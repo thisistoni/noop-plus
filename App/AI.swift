@@ -18,6 +18,14 @@ enum Brain: String, CaseIterable, Identifiable {
     }
 }
 
+/// How much an answer may think and say. Quick: a few sentences and little reasoning. Thorough: the answer
+/// grows with the question, and the model reasons more where its provider allows it.
+enum Depth: String, CaseIterable, Identifiable {
+    case quick, thorough
+    var id: String { rawValue }
+    var name: String { self == .quick ? "Quick" : "Thorough" }
+}
+
 struct AIModel: Codable, Hashable, Identifiable { let id: String, name: String }
 
 struct AIError: LocalizedError {
@@ -36,9 +44,27 @@ final class AISettings: ObservableObject {
     @Published private(set) var address = ""
     @Published private(set) var checking = false
     @Published var problem: String?
+    @Published var depth = Depth(rawValue: UserDefaults.standard.string(forKey: "ask.depth") ?? "") ?? .thorough {
+        didSet { d.set(depth.rawValue, forKey: "ask.depth") }
+    }
     private let d = UserDefaults.standard
 
-    init() { brain = Brain(rawValue: UserDefaults.standard.string(forKey: "ask.brain") ?? "") ?? .claude; load() }
+    init() {
+        brain = Brain(rawValue: UserDefaults.standard.string(forKey: "ask.brain") ?? "") ?? .claude; load()
+        #if DEBUG
+        // `--demo-ai`: Claude looks connected, with a made-up key and list, so Ask and the model sheet can be seen
+        // without one. Nothing is saved, and nothing is checked with Anthropic.
+        if CommandLine.arguments.contains("--demo-ai") {
+            demo = true; brain = .claude
+            key = "sk-ant-demo-0000000000000000000000004f2a"
+            models = [.init(id: "claude-opus-5-5", name: "Claude Opus 5.5"), .init(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5"), .init(id: "claude-haiku-5-5", name: "Claude Haiku 5.5")]
+            model = models[1]
+        }
+        #endif
+    }
+    #if DEBUG
+    private var demo = false
+    #endif
 
     var ready: Bool { model != nil && (brain == .own ? !address.isEmpty : !key.isEmpty) }
     /// "sk-ant-••••4f2a"
@@ -54,10 +80,19 @@ final class AISettings: ObservableObject {
     }
     private func put<T: Encodable>(_ v: T?, _ k: String) { d.set(v.flatMap { try? JSONEncoder().encode($0) }, forKey: "ask.\(k).\(brain.rawValue)") }
 
-    func pick(_ m: AIModel) { model = m; put(m, "model") }
+    func pick(_ m: AIModel) {
+        model = m
+        #if DEBUG
+        if demo { return }
+        #endif
+        put(m, "model")
+    }
 
     /// Tries the key by asking for the list of models. Only a key that works is kept.
     func check(key new: String? = nil, address to: String? = nil) async {
+        #if DEBUG
+        if demo { return }
+        #endif
         let k = (new ?? key).trimmingCharacters(in: .whitespacesAndNewlines), b = brain
         checking = true; problem = nil
         defer { checking = false }
@@ -214,12 +249,12 @@ enum Wire {
     }
 
     /// Streams the answer's text.
-    static func ask(_ b: Brain, key: String, address: String, model: String, system: String, _ msgs: [Message]) -> AsyncThrowingStream<String, Error> {
+    static func ask(_ b: Brain, key: String, address: String, model: String, depth: Depth, system: String, _ msgs: [Message]) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { out in
             let t = Task {
                 do {
-                    do { try await run(b, key, address, model, system, msgs, extras: true, out) }
-                    catch Retry.plain { try await run(b, key, address, model, system, msgs, extras: false, out) }
+                    do { try await run(b, key, address, model, depth, system, msgs, extras: true, out) }
+                    catch Retry.plain { try await run(b, key, address, model, depth, system, msgs, extras: false, out) }
                     out.finish()
                 } catch { out.finish(throwing: network(b, error)) }
             }
@@ -228,31 +263,65 @@ enum Wire {
     }
     private enum Retry: Error { case plain }
 
-    private static func run(_ b: Brain, _ key: String, _ address: String, _ model: String, _ system: String, _ msgs: [Message], extras: Bool,
+    /// What Quick and Thorough ask of a model, sent only to models whose provider documents the field. Anything else
+    /// gets the plain request. A request these fields make fail is sent once more without them (`Retry`).
+    static func reasoning(_ b: Brain, _ model: String, _ depth: Depth) -> [String: Any] {
+        let m = model.lowercased(), quick = depth == .quick
+        switch b {
+        case .claude:
+            // Effort and adaptive thinking: Claude 4.6 and later. Haiku 4.5 and older models take neither. Quick leaves
+            // thinking as the model has it (off on Opus 4.6 to 4.8, always on in the 5 family) and lowers effort.
+            let takes = ["claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5",
+                         "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6"].contains { m.hasPrefix($0) }
+            guard takes else { return [:] }
+            var x: [String: Any] = ["output_config": ["effort": quick ? "low" : "high"]]
+            if !quick { x["thinking"] = ["type": "adaptive"] }
+            return x
+        case .chatgpt:
+            // `reasoning_effort` is for reasoning models only: GPT-5 on, and the o series. Low and high are the values all of them take.
+            let reasons = (m.hasPrefix("gpt-5") || m.hasPrefix("gpt-6") || m.range(of: "^o[1-9]", options: .regularExpression) != nil)
+                && !m.contains("chat") && !["o1-mini", "o1-preview"].contains { m.hasPrefix($0) }
+            return reasons ? ["reasoning_effort": quick ? "low" : "high"] : [:]
+        case .gemini:
+            // `thinkingLevel` is for Gemini 3 and later; earlier models answer it with an error.
+            guard m.range(of: "^gemini-([3-9]|[1-9][0-9])", options: .regularExpression) != nil else { return [:] }
+            return ["generationConfig": ["thinkingConfig": ["thinkingLevel": quick ? "LOW" : "HIGH"]]]
+        case .own: return [:]
+        }
+    }
+
+    private static func run(_ b: Brain, _ key: String, _ address: String, _ model: String, _ depth: Depth, _ system: String, _ msgs: [Message], extras: Bool,
                             _ out: AsyncThrowingStream<String, Error>.Continuation) async throws {
         let h = host(b, address), chat = msgs.map { ["role": $0.mine ? "user" : "assistant", "content": $0.text] }
         var r: URLRequest
         // If Claude's safety filter wrongly stops a health question, let another Claude model answer it.
         let spare = b == .claude && extras && ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5"].contains(model)
+        let deep = extras ? reasoning(b, model, depth) : [:]
         switch b {
         case .claude:
-            var body: [String: Any] = ["model": model, "max_tokens": 16_000, "stream": true, "messages": chat,
+            // Room for the thinking as well as the answer. Sent once more without the extras, the request is the one it always was.
+            var body: [String: Any] = ["model": model, "max_tokens": deep.isEmpty ? 16_000 : 32_000, "stream": true, "messages": chat,
                                        "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]] as [String: Any]]]
             if spare { body["fallbacks"] = "default" }
+            body.merge(deep) { _, b in b }
             r = try request(b, h + "/v1/messages", key: key, body: body)
             if spare { r.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta") }
         case .gemini:
-            r = try request(b, h + "/models/\(model):streamGenerateContent?alt=sse", key: key, body: [
-                "systemInstruction": ["parts": [["text": system]]],
-                "contents": msgs.map { ["role": $0.mine ? "user" : "model", "parts": [["text": $0.text]]] as [String: Any] }])
+            var body: [String: Any] = ["systemInstruction": ["parts": [["text": system]]],
+                                       "contents": msgs.map { ["role": $0.mine ? "user" : "model", "parts": [["text": $0.text]]] as [String: Any] }]
+            body.merge(deep) { _, b in b }
+            r = try request(b, h + "/models/\(model):streamGenerateContent?alt=sse", key: key, body: body)
         default:
-            r = try request(b, h + "/chat/completions", key: key, body: ["model": model, "stream": true, "messages": [["role": "system", "content": system]] + chat])
+            var body: [String: Any] = ["model": model, "stream": true, "messages": [["role": "system", "content": system]] + chat]
+            body.merge(deep) { _, b in b }
+            r = try request(b, h + "/chat/completions", key: key, body: body)
         }
         let (bytes, resp) = try await URLSession.shared.bytes(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
             var data = Data(); for try await x in bytes { data.append(x); if data.count > 20_000 { break } }
-            if code == 400, spare { throw Retry.plain }
+            // Rejected as asked, perhaps for a field this model doesn't take: once more without the extras.
+            if code == 400 || code == 422, spare || !deep.isEmpty { throw Retry.plain }
             throw explain(b, code, data)
         }
         var got = false, stop = ""

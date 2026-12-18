@@ -317,7 +317,7 @@ final class ServerLink: ObservableObject {
             guard b <= now else { continue }
             let buckets = await model.repo.hrBuckets(from: a, to: b - 1, bucketSeconds: 60)
             // A day without a single reading came from somewhere else (an import), so there's nothing to say about the strap.
-            let unrecorded = buckets.isEmpty ? -1 : Double(max(0, (b - a) / 60 - Set(buckets.map { ($0.ts - a) / 60 }).count))
+            let unrecorded = buckets.isEmpty ? -1 : DayStore.unworn(buckets.map(\.ts), from: a, to: b).minutes
             e[d.key] = [await dayStress(d, a, b) ?? -1, unrecorded]
             done += 1
         }

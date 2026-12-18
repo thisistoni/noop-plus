@@ -153,6 +153,8 @@ struct RootView: View {
                 await server.checkAsks(); try? await Task.sleep(for: .seconds(2))
                 if let a = server.remote?.asks.first { await server.answer(a, yes: y == "yes"); print("ANSWERED", a.word, server.problem ?? "ok") }
             }
+            // `--ask-check`: what Ask would send for each made-up month, now and before, to Documents/askcheck.
+            if CommandLine.arguments.contains("--ask-check") { AskCheck.write() }
             if CommandLine.arguments.contains("--poster") { await Debug.poster(store) }
             if CommandLine.arguments.contains("--demo-day") { await Debug.day(model, store) }
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }

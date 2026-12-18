@@ -29,7 +29,9 @@ final class Chat: ObservableObject {
                      ("How did I sleep last night?", "Well. You were deeply asleep early on.\n\nMost of your deep sleep came in the first three hours.\nCHART night \(k(0))"),
                      ("What did my heart do yesterday?", "It went up once, during your workout.\n\nThe rest of the day was calm.\nCHART heart \(k(1))"),
                      ("How was my last run?", "Steady, mostly in zone 3.\n\nYour heart rate stayed even after the first ten minutes.\nCHART workout \(k(1)) 18:00"),
-                     ("Is my HRV getting better?", "It has stayed about the same.\n\nThe weekly average moved by only 4 ms in four months.\nCHART weeks hrv \(k(120)) \(k(0))")]
+                     ("Is my HRV getting better?", "It has stayed about the same.\n\nThe weekly average moved by only 4 ms in four months.\nCHART weeks hrv \(k(120)) \(k(0))"),
+                     // A Thorough answer: about 150 words in three paragraphs.
+                     ("Why is my recovery low today?", "The night you didn’t sleep is still in your body.\n\nTwo nights ago you were awake all night with the strap on. Lost sleep like that can keep HRV down for a day or two, and HRV carries more than half of your recovery. It was 41 ms this morning, just under your normal of 44 to 78 ms.\n\nLast night’s 7:20 h was good, and yesterday’s 1:35 h nap paid back part of the debt, but you still owe 4:05 h. Your resting heart rate of 56 bpm is inside your normal, so it isn’t the cause.\n\nKeep today light, under a strain of 40, and be in bed by 22:30. Tonight’s aim of 8:40 h pays back another hour.\nCHART days hrv \(k(6)) \(k(0)) MARK \(k(2)) \(k(0))\nNEXT: How long until my debt is gone?\nNEXT: Should I skip training today?")]
             talks = a.enumerated().map { Talk(at: Date().addingTimeInterval(Double(-$0) * 70_000), turns: [Turn(q: $1.0, a: $1.1, done: true)]) }
             if talks.indices.contains(n) { talk = talks[n].id; turns = talks[n].turns }
             return
@@ -68,11 +70,11 @@ final class Chat: ObservableObject {
         // Enough of the conversation to follow up on.
         let before = turns.suffix(8).filter { $0.done && !$0.a.isEmpty }.flatMap { [Wire.Message(mine: true, text: $0.q), .init(mine: false, text: $0.a)] }
         let t = Turn(q: q); turns.append(t); busy = true
-        let brain = ai.brain, key = ai.key, address = ai.address
+        let brain = ai.brain, key = ai.key, address = ai.address, depth = ai.depth
         job = Task {
-            if context.map({ Date().timeIntervalSince($0.made) > 1200 }) ?? true { context = (Date(), await AskContext.build(store, model)) }
+            if context.map({ Date().timeIntervalSince($0.made) > 1200 }) ?? true { context = (Date(), AskContext.context(await AskContext.facts(store, model))) }
             var all = "", ended = false, problem: String?
-            let s = Wire.ask(brain, key: key, address: address, model: m.id, system: context!.text, before + [.init(mine: true, text: q)])
+            let s = Wire.ask(brain, key: key, address: address, model: m.id, depth: depth, system: AskContext.system(depth, context!.text), before + [.init(mine: true, text: q)])
             let read = Task { @MainActor in
                 do { for try await x in s { all += x } } catch { if !(error is CancellationError) { problem = error.localizedDescription } }
                 ended = true
@@ -246,7 +248,10 @@ private struct TurnView: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 if !a.lead.isEmpty { Text(a.lead).font(.g(26, .medium)).tracking(-0.4).lineSpacing(2).padding(.top, 8) }
-                if !a.text.isEmpty { Text(a.text).font(.g(17)).foregroundStyle(C.sub).lineSpacing(3).padding(.top, 10) }
+                // Paragraphs clearly further apart than lines, so a long answer reads in steps, not as one block.
+                if !a.paragraphs.isEmpty {
+                    VStack(alignment: .leading, spacing: 18) { ForEach(Array(a.paragraphs.enumerated()), id: \.offset) { _, p in Text(p).font(.g(17)).foregroundStyle(C.sub).lineSpacing(4) } }.padding(.top, 12)
+                }
             }
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if let p = t.problem {
@@ -375,6 +380,9 @@ struct AIView: View {
             .padding(.top, 22)
         }
         .onAppear { address = ai.address }
+        #if DEBUG
+        .task { if CommandLine.arguments.contains("--ai-models") { try? await Task.sleep(for: .seconds(1)); picking = true } }
+        #endif
         .onChange(of: ai.brain) { key = ""; replacing = false; address = ai.address; typing = false }
         .sheet(isPresented: $picking) { Sheet { ModelList() } }
         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -409,8 +417,18 @@ private struct ModelList: View {
     var body: some View {
         Text("Model").font(.g(20, .medium)).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
         Text("Bigger models answer better, smaller ones faster and cheaper.").font(.g(15)).foregroundStyle(C.sub).padding(.bottom, 10)
-        ForEach(Array(ai.models.enumerated()), id: \.element.id) { i, m in
-            Row(title: m.name, first: i == 0, action: { ai.pick(m); dismiss() }) {
+        Row(title: "Depth", first: true) {
+            HStack(spacing: 4) {
+                ForEach(Depth.allCases) { d in
+                    Button(d.name) { Haptic.tick(); withAnimation(.snappy(duration: 0.25)) { ai.depth = d } }
+                        .font(.g(15, .medium)).padding(.horizontal, 14).frame(height: 36)
+                        .background(ai.depth == d ? .white : C.pill, in: Capsule()).foregroundStyle(ai.depth == d ? .black : .white).buttonStyle(Press())
+                        .accessibilityAddTraits(ai.depth == d ? .isSelected : [])
+                }
+            }
+        }
+        ForEach(ai.models) { m in
+            Row(title: m.name, action: { ai.pick(m); dismiss() }) {
                 if m.id == ai.model?.id { Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)) }
             }
         }

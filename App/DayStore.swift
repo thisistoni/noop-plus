@@ -470,6 +470,18 @@ final class DayStore: ObservableObject {
         }
         if found != awakeNights { awakeNights = found; workOutBook(); version += 1 }
     }
+    /// Minutes from `a` to `b` without a single heart rate reading, counted by the minute, and the longest such
+    /// stretch. The server gets the first for each day, Ask both, so "strap off" means the same everywhere.
+    nonisolated static func unworn(_ ts: [Int], from a: Int, to b: Int) -> (minutes: Double, longest: Range<Int>?) {
+        let seen = Set(ts.map { ($0 - a) / 60 }), n = (b - a) / 60
+        var best: Range<Int>?, run = 0
+        for m in 0...max(0, n) {
+            if m < n, !seen.contains(m) { run += 1; continue }
+            if run > (best?.count ?? 0) { best = (m - run)..<m }
+            run = 0
+        }
+        return (Double(max(0, n - seen.count)), best.map { (a + $0.lowerBound * 60)..<(a + $0.upperBound * 60) })
+    }
     /// Resting heart rate while awake, each day (`AwakeResting.day`). A finished day is worked out once and kept;
     /// today again each time. Half a year back, for the fitness age chart.
     private func loadAwakeRest() async {
