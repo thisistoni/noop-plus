@@ -9,18 +9,19 @@ struct Squares: View {
     let levels: [String: Int]
     let weeks: Int, last: String
     let pick: Binding<String?>?
+    let ink: Color
     @State private var shown: Bool
     @State private var seen = false
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.displayScale) private var scale
 
-    /// `appear`: the columns fade in from the left the first time. Off for a picture.
-    init(levels: [String: Int], weeks: Int = 26, last: String = Repository.localDayKey(Date()), pick: Binding<String?>? = nil, appear: Bool = true) {
-        self.levels = levels; self.weeks = weeks; self.last = last; self.pick = pick; _shown = State(initialValue: !appear)
+    /// `appear`: the columns fade in from the left the first time. Off for a picture. `ink`: the month names and day letters.
+    init(levels: [String: Int], weeks: Int = 26, last: String = Repository.localDayKey(Date()), pick: Binding<String?>? = nil, appear: Bool = true, ink: Color = C.grey) {
+        self.levels = levels; self.weeks = weeks; self.last = last; self.pick = pick; self.ink = ink; _shown = State(initialValue: !appear)
     }
 
-    /// Empty, then the four levels: white at four strengths.
-    static let fills = [C.card] + [0.3, 0.52, 0.76, 1].map { Color.white.opacity($0) }
+    /// Empty, then the four levels: white at four strengths. Solid, so they look the same over a photo as on black.
+    static let fills = [C.card] + [0.3, 0.52, 0.76, 1].map { Color(.sRGB, white: $0) }
     /// Room for the day letters at the left and the month names on top; the share of a step that is gap.
     private static let left: CGFloat = 18, top: CGFloat = 19, gap = 0.185
 
@@ -48,11 +49,11 @@ struct Squares: View {
                 }
                 ForEach(DaySquares.months(cols, room: Int((26 / pitch).rounded(.up))), id: \.column) { m in
                     Text(Fmt.string(Calendar.current.date(from: DateComponents(year: 2001, month: m.month, day: 1)) ?? Date(), "MMM"))
-                        .font(.g(12)).foregroundStyle(C.grey).lineLimit(1).fixedSize()
+                        .font(.g(12)).foregroundStyle(ink).lineLimit(1).fixedSize()
                         .offset(x: min(CGFloat(m.column) * pitch, g.size.width - 26), y: -Self.top)
                 }
                 ForEach([0, 2, 4], id: \.self) { r in
-                    Text(["M", "", "W", "", "F"][r]).font(.g(12)).foregroundStyle(C.grey).fixedSize()
+                    Text(["M", "", "W", "", "F"][r]).font(.g(12)).foregroundStyle(ink).fixedSize()
                         .frame(height: side).offset(x: -Self.left, y: CGFloat(r) * pitch)
                 }
             }

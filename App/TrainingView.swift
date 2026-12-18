@@ -53,6 +53,7 @@ struct TrainingView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: Session
     @State private var sheet: How?
+    @State private var poster: Poster?
 
     var body: some View {
         Page {
@@ -77,7 +78,8 @@ struct TrainingView: View {
                 ForEach(Array(store.workouts.prefix(5).enumerated()), id: \.element.id) { i, w in WorkoutLine(w: w, first: i == 0) { path.append(.workout(w)) } }
             }
             if !squared.isEmpty {
-                Section2("Workouts by day")
+                // On top of the title's line, so the title stays as it is.
+                Section2("Workouts by day").overlay(alignment: .bottomTrailing) { ShareIcon { poster = .squares(squared) }.offset(y: 3) }
                 WorkoutSquares(all: squared, path: $path)
             }
             if let l = store.load {
@@ -97,6 +99,10 @@ struct TrainingView: View {
             }
         }
         .formulaSheet($sheet)
+        .posterSheet($poster)
+        #if DEBUG
+        .task { if Debug.arg("--poster-sheet") == "squares" { try? await Task.sleep(for: .seconds(3)); poster = .squares(squared) } }
+        #endif
     }
 
     private var squared: [Workout] {
@@ -146,25 +152,28 @@ struct WorkoutLine: View {
 }
 
 /// Half a year of workouts, a square a day, brighter for more minutes. Touch a day to read it, then open its workout.
-private struct WorkoutSquares: View {
+struct WorkoutSquares: View {
     let all: [Workout]
     @Binding var path: [Route]
     @State private var pick: String?
-    private static let weeks = 26
+    static let weeks = 26
 
-    var body: some View {
-        let last = Repository.localDayKey(Date()), from = DaySquares.columns(last: last, weeks: Self.weeks).first?.first.flatMap { $0 } ?? last
+    /// The workouts of the last 26 weeks up to `last` by day, and in words what they add up to.
+    static func days(_ all: [Workout], last: String) -> (days: [String: [Workout]], sum: String) {
+        let from = DaySquares.columns(last: last, weeks: weeks).first?.first.flatMap { $0 } ?? last
         let days = Dictionary(grouping: all) { Repository.localDayKey($0.start) }.filter { $0.key >= from && $0.key <= last }
         let n = days.values.reduce(0) { $0 + $1.count }
-        let sum = n == 0 ? "None in the last half year" : "\(n == 1 ? "1 workout" : "\(n) workouts") on \(days.count == 1 ? "1 day" : "\(days.count) days")"
+        return (days, n == 0 ? "None in the last half year" : "\(n == 1 ? "1 workout" : "\(n) workouts") on \(days.count == 1 ? "1 day" : "\(days.count) days")")
+    }
+    static func levels(_ days: [String: [Workout]]) -> [String: Int] { days.mapValues { DaySquares.level(minutes: $0.reduce(0) { $0 + $1.minutes }) } }
+
+    var body: some View {
+        let last = Repository.localDayKey(Date()), (days, sum) = Self.days(all, last: last)
         VStack(alignment: .leading, spacing: 0) {
             readout(days, sum)
-            Squares(levels: days.mapValues { DaySquares.level(minutes: $0.reduce(0) { $0 + $1.minutes }) }, weeks: Self.weeks, last: last, pick: $pick)
+            Squares(levels: Self.levels(days), weeks: Self.weeks, last: last, pick: $pick)
                 .padding(.top, 8).accessibilityElement(children: .ignore).accessibilityLabel("Workouts by day, last 26 weeks: \(sum)")
-            HStack(spacing: 0) {
-                key(1, "Under 30 min"); Spacer(minLength: 8); key(2, "30 to 59"); Spacer(minLength: 8); key(3, "60 to 89"); Spacer(minLength: 8); key(4, "90 and up")
-            }
-            .padding(.top, 16).dynamicTypeSize(...DynamicTypeSize.xLarge).accessibilityElement(children: .combine)
+            Self.legend().padding(.top, 16).dynamicTypeSize(...DynamicTypeSize.xLarge).accessibilityElement(children: .combine)
         }
         #if DEBUG
         .onAppear { if pick == nil { pick = Debug.squaresPick } }
@@ -194,10 +203,15 @@ private struct WorkoutSquares: View {
         .font(.g(17)).frame(height: 44).dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
-    private func key(_ l: Int, _ t: String) -> some View {
+    static func legend(_ ink: Color = C.grey) -> some View {
+        HStack(spacing: 0) {
+            key(1, "Under 30 min", ink); Spacer(minLength: 8); key(2, "30 to 59", ink); Spacer(minLength: 8); key(3, "60 to 89", ink); Spacer(minLength: 8); key(4, "90 and up", ink)
+        }
+    }
+    private static func key(_ l: Int, _ t: String, _ ink: Color) -> some View {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 2).fill(Squares.fills[l]).frame(width: 10, height: 10)
-            Text(t).font(.g(13)).foregroundStyle(C.grey).lineLimit(1).fixedSize()
+            Text(t).font(.g(13)).foregroundStyle(ink).lineLimit(1).fixedSize()
         }
     }
 }

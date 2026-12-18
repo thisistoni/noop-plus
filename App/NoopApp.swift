@@ -152,6 +152,7 @@ struct RootView: View {
                 await server.checkAsks(); try? await Task.sleep(for: .seconds(2))
                 if let a = server.remote?.asks.first { await server.answer(a, yes: y == "yes"); print("ANSWERED", a.word, server.problem ?? "ok") }
             }
+            if CommandLine.arguments.contains("--poster") { await Debug.poster(store) }
             if CommandLine.arguments.contains("--demo-day") { await Debug.day(model, store) }
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
             if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
@@ -456,6 +457,25 @@ enum Debug {
         return out.sorted { $0.row.startTs > $1.row.startTs }
     }()
     static var squaresPick: String? { arg("--squares-pick").flatMap(Int.init).flatMap { Calendar.current.date(byAdding: .day, value: -$0, to: Date()) }.map(Repository.localDayKey) }
+    /// `--poster` writes both pictures, on black and see-through, to Documents/posters and prints where. The workout is `--workout N`
+    /// (else the newest); `--poster-sport Name`, `--poster-minutes 180` (with a made-up line) and `--poster-plain` (no line, no strain) change it.
+    @MainActor static func poster(_ store: DayStore) async {
+        while !store.loaded { try? await Task.sleep(for: .milliseconds(200)) }
+        let dir = URL.documentsDirectory.appending(path: "posters"); try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var all: [Poster] = [.squares(squares ?? store.workouts)]
+        if let w0 = store.workouts.indices.contains(workout ?? 0) ? store.workouts[workout ?? 0] : nil {
+            var x = await store.workoutDetail(w0), o = w0.row
+            let m = arg("--poster-minutes").flatMap(Int.init), plain = CommandLine.arguments.contains("--poster-plain")
+            if let m {
+                x.line = stride(from: 0, to: m * 60, by: 30).map { t in let p = Double(t); return HeartPoint(ts: o.startTs + t, bpm: 96 + 50 * min(1, p / 600) + 14 * sin(p / 700) + 6 * sin(p / 130)) }
+            }
+            if plain { x.line = [] }
+            let row = WorkoutRow(startTs: o.startTs, endTs: m.map { o.startTs + $0 * 60 } ?? o.endTs, sport: arg("--poster-sport") ?? o.sport, source: o.source, durationS: m.map { Double($0 * 60) } ?? o.durationS,
+                                 energyKcal: o.energyKcal, avgHr: o.avgHr, maxHr: o.maxHr, strain: plain ? nil : o.strain, distanceM: o.distanceM, zonesJSON: o.zonesJSON, notes: o.notes, steps: o.steps)
+            o = row; all.append(.workout(Workout(row: o), x))
+        }
+        for p in all { for c in [false, true] { print("POSTER", p.png(clear: c, to: dir)?.path ?? "failed") } }
+    }
     static var place: Place? { arg("--go").flatMap(Place.init) }
     static var draft: Draft? { arg("--draft") == "new" ? Draft(kind: .new, start: Date().addingTimeInterval(-11_400), end: Date().addingTimeInterval(-7_200), sport: "Strength") : nil }
     /// `--demo-live` pretends a strap is there and sends a heart rate.

@@ -11,7 +11,7 @@ struct HeartLine {
     func zone(_ bpm: Double) -> Int { (1...5).last { bpm >= edge($0) } ?? 0 }
     func y(_ v: Double, _ h: CGFloat) -> CGFloat { h - CGFloat((min(high, max(low, v)) - low) / (high - low)) * h }
 
-    private func gradient(_ h: CGFloat) -> GraphicsContext.Shading {
+    func gradient(_ h: CGFloat) -> GraphicsContext.Shading {
         var s: [Gradient.Stop] = []
         func at(_ v: Double, _ c: Color) { s.append(.init(color: c, location: min(1, max(0, y(v, h) / h)))) }
         at(high, C.zones[5])
@@ -20,11 +20,15 @@ struct HeartLine {
         return .linearGradient(Gradient(stops: s), startPoint: .zero, endPoint: CGPoint(x: 0, y: h))
     }
 
-    func draw(_ c: GraphicsContext, _ p: [CGPoint], _ h: CGFloat, on back: Color = .black) {
-        guard p.count > 1 else { return }
+    func path(_ p: [CGPoint]) -> Path {
         var l = Path(); l.move(to: p[0])
         for i in 1..<p.count - 1 { l.addQuadCurve(to: CGPoint(x: (p[i].x + p[i + 1].x) / 2, y: (p[i].y + p[i + 1].y) / 2), control: p[i]) }
-        l.addLine(to: p[p.count - 1])
+        l.addLine(to: p[p.count - 1]); return l
+    }
+
+    func draw(_ c: GraphicsContext, _ p: [CGPoint], _ h: CGFloat, on back: Color = .black) {
+        guard p.count > 1 else { return }
+        let l = path(p)
         var f = l; f.addLine(to: CGPoint(x: p[p.count - 1].x, y: h)); f.addLine(to: CGPoint(x: p[0].x, y: h)); f.closeSubpath()
         var g = c; g.opacity = 0.2; g.fill(f, with: gradient(h))
         c.fill(f, with: .linearGradient(Gradient(colors: [back.opacity(0), back]), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
@@ -38,6 +42,14 @@ struct HeartLine {
             c.fill(Path(CGRect(x: 0, y: v, width: s.width - 34, height: 1)), with: .color(C.line))
             c.draw(Text("\(Int(edge(i).rounded(.up)))").font(.fixed(13, .medium)).foregroundColor(C.grey), at: CGPoint(x: s.width, y: v), anchor: .trailing)
         }
+    }
+}
+
+extension HeartLine {
+    /// Fitted to a workout's line, with room above and below it.
+    init(_ x: WorkoutDetail) {
+        let bpm = x.line.map(\.bpm)
+        self.init(resting: x.resting, highest: x.highest, low: min(x.resting + 15, bpm.min()! - 4), high: max(bpm.max()! + 6, x.resting + (x.highest - x.resting) * 0.84))
     }
 }
 
@@ -72,11 +84,15 @@ struct WorkoutView: View {
     @State private var sheet: How?
     @State private var renaming = false
     @State private var deleting = false
+    @State private var poster: Poster?
 
     private var mine: Bool { let k = WorkoutSource.classify(w.row.source); return k == .manual || k == .detected }
 
     var body: some View {
-        Page { BackHeader("Back") } content: {
+        Page {
+            // There from the start, and usable once the heart rate line is in, so the header never changes.
+            HStack { BackButton("Back"); Spacer(); ShareIcon { if let x { poster = .workout(w, x) } }.opacity(x == nil ? 0.4 : 1).disabled(x == nil) }
+        } content: {
             let r = w.row
             Headline(value: r.strain.map { String(Int($0.rounded())) } ?? "–", name: "Strain",
                      line: "\(w.name), \(w.when.lowercasedDay), \(Fmt.clock(r.startTs)) to \(Fmt.clock(r.endTs))",
@@ -117,6 +133,10 @@ struct WorkoutView: View {
         .formulaSheet($sheet)
         .sheet(item: $moving) { d in Sheet { DraftSheet(d: d) { w = $0 } } }
         .sheet(isPresented: $renaming) { Sheet { SportPicker(title: "Change the sport") { change($0) } } }
+        .posterSheet($poster)
+        #if DEBUG
+        .task(id: x == nil) { if let x, Debug.arg("--poster-sheet") == "workout" { try? await Task.sleep(for: .seconds(1)); poster = .workout(w, x) } }
+        #endif
         .alert("Delete this workout?", isPresented: $deleting) {
             Button("Delete", role: .destructive) { Task { await model.repo.deleteWorkout(w.row); dismiss(); await store.workoutsChanged() } }
             Button("Cancel", role: .cancel) {}
@@ -149,8 +169,7 @@ struct WorkoutChart: View {
     @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
-        let bpm = x.line.map(\.bpm)
-        let h = HeartLine(resting: x.resting, highest: x.highest, low: min(x.resting + 15, bpm.min()! - 4), high: max(bpm.max()! + 6, x.resting + (x.highest - x.resting) * 0.84))
+        let h = HeartLine(x)
         VStack(alignment: .leading, spacing: 0) {
         Text(read(h)).font(.g(17)).monospacedDigit().foregroundStyle(C.sub).frame(minHeight: 24, alignment: .leading)
         GeometryReader { g in
