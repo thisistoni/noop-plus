@@ -232,14 +232,25 @@ enum Alert: String, CaseIterable, Identifiable {
 
     // MARK: Taps
 
-    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
-    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
-        let id = r.notification.request.identifier, act = r.actionIdentifier
-        let i = r.notification.request.content.userInfo
-        if id == "habit" { await habit(act, i["tag"] as? String, i["day"] as? String, i["usual"] as? Int); return }
-        var w: Draft?
-        if let a = i["from"] as? Double, let b = i["to"] as? Double, let s = i["sport"] as? String { w = Draft(kind: .found, start: Date(timeIntervalSince1970: a), end: Date(timeIntervalSince1970: b), sport: s) }
-        await tapped(id, act, w)         // iOS may stop the app as soon as this returns
+    // Both answer iOS on the main thread. Written as `async` they answered from a background thread, and iOS stops the app for that
+    // the moment a notification is tapped.
+    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        Task { @MainActor in done([.banner, .list, .sound]) }
+    }
+    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let q = r.notification.request
+        answer(q.identifier, r.actionIdentifier, q.content.userInfo, done)
+    }
+    /// What a tap or a button on a notification does. `done` is iOS's, and it's called on the main thread, whatever thread this came in on.
+    nonisolated func answer(_ id: String, _ act: String, _ i: [AnyHashable: Any], _ done: @escaping () -> Void) {
+        Task { @MainActor in
+            if id == "habit" { habit(act, i["tag"] as? String, i["day"] as? String, i["usual"] as? Int) } else {
+                var w: Draft?
+                if let a = i["from"] as? Double, let b = i["to"] as? Double, let s = i["sport"] as? String { w = Draft(kind: .found, start: Date(timeIntervalSince1970: a), end: Date(timeIntervalSince1970: b), sport: s) }
+                await tapped(id, act, w)
+            }
+            done()         // iOS may stop the app as soon as this is called
+        }
     }
     /// "Not today" counts for that day only. "Log it" and a tap open Today at the log; "Log it" asks when, from the usual time.
     private func habit(_ act: String, _ tag: String?, _ day: String?, _ usual: Int?) {

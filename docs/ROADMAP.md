@@ -18,6 +18,7 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 New on 18 Dec:
 
+- [ ] Tapping a notification no longer stops the app (two crash reports from TestFlight, build 2612172141). The answer to iOS is proven to come from the main thread; a real tap is still to be tried
 - [ ] Ask slides in from the right like a pushed page, and back out on leaving. Only seen in the simulator on iOS 26.5, never with a real tap
 - [ ] "I wasn't asleep" for a night the strap found wrongly: the night goes, and its sleep score and recovery with it
 

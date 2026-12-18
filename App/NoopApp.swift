@@ -138,6 +138,7 @@ struct RootView: View {
                 for t in [Tab.sleep, .training, .body, .today] { withAnimation(.snappy(duration: 0.35)) { tab = t }; try? await Task.sleep(for: .seconds(1.9)) }
             }
             if CommandLine.arguments.contains("--edit-check") { await Debug.editCheck(store) }
+            if CommandLine.arguments.contains("--tap-check") { await Debug.tapCheck() }
             // `--film-ask` opens Ask and leaves it again; with `--film-quick` it leaves while Ask is still coming in.
             if CommandLine.arguments.contains("--film-ask") { tab = .ask; try? await Task.sleep(for: .seconds(CommandLine.arguments.contains("--film-quick") ? 0.45 : 2.5)); NotificationCenter.default.post(name: Debug.film, object: -1)
                 // `--film-again`: and a second time, as the first opening builds the page.
@@ -549,6 +550,25 @@ enum Debug {
             day = next
         }
         return (out, totals)
+    }
+    /// `--tap-check` answers a notification's tap, its buttons and a reminder's, each from the main thread and from a background one,
+    /// and prints the thread iOS is answered on. Anything but the main thread stops the app on a real tap.
+    @MainActor static func tapCheck() async {
+        let taps: [(String, String, [AnyHashable: Any])] = [
+            ("morning", UNNotificationDefaultActionIdentifier, [:]), ("battery-low", UNNotificationDefaultActionIdentifier, [:]),
+            ("workout", "save", [:]), ("workout", UNNotificationDismissActionIdentifier, [:]),
+            ("habit", "skip", ["tag": "Sauna", "day": "2026-01-01", "usual": 600]), ("habit", "log", ["tag": "Sauna", "day": "2026-01-01", "usual": 600]),
+        ]
+        for (id, act, info) in taps {
+            for back in [false, true] {
+                let main: Bool = await withCheckedContinuation { c in
+                    let go = { Alerts.shared.answer(id, act, info) { c.resume(returning: Thread.isMainThread) } }
+                    if back { DispatchQueue.global().async(execute: go) } else { go() }
+                }
+                print("TAPCHECK \(id) \(act) from \(back ? "background" : "main"): answered on \(main ? "main" : "BACKGROUND")")
+            }
+        }
+        print("TAPCHECK done")
     }
     /// `--edit-check` changes the latest night and nap that can be changed, takes it all back, and prints the day each time.
     @MainActor static func editCheck(_ store: DayStore) async {
