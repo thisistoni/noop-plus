@@ -419,13 +419,19 @@ private struct StepsRow: View {
                 let w = g.size.width - Self.axis, h = g.size.height
                 let pt = { (x: Double, v: Double) in CGPoint(x: CGFloat(x) * w, y: h - CGFloat(v / p.top) * h) }
                 let usual = p.usual.map { u in u.enumerated().map { pt(Double($0) / 96, $1) } }
-                if !p.line.isEmpty {
-                    Glow(token: "\(d.key) \(p.line.count) \(Int(p.top))", at: p.line.map { CGPoint(x: $0.x, y: $0.y / CGFloat(p.top)) }, tint: Signal.steps.tint, big: true)
-                        .frame(width: w)
-                }
+                // Where both lie on each other (a morning with no steps yet) only the day's own line shows: the usual one's dots would bead it.
                 if let usual {
+                    let own = Curve(p.line.map { pt(Double($0.x), Double($0.y)) }).path
                     UsualLine(p: usual).trim(from: 0, to: drawn).stroke(RGB.mid.color(0.75), style: .init(lineWidth: 2, lineCap: .round, dash: [0.01, 5]))
                         .frame(width: w)
+                        .mask { Rectangle().padding(-6).overlay { own.stroke(style: .init(lineWidth: 9, lineCap: .round, lineJoin: .round)).blendMode(.destinationOut) }.compositingGroup() }
+                }
+                if !p.line.isEmpty {
+                    Glow(token: "\(d.key) \(p.line.count) \(Int(p.top))", at: p.line.map { CGPoint(x: $0.x, y: $0.y / CGFloat(p.top)) }, tint: Signal.steps.tint, big: true,
+                         lane: (p.usual ?? []).enumerated().map { CGPoint(x: CGFloat($0) / 96, y: CGFloat($1 / p.top)) })
+                        .frame(width: w)
+                }
+                if p.usual != nil {
                     if let u = p.usualThen, let n = p.now, n < 1 {
                         Circle().fill(RGB.slate.color).frame(width: 5.4, height: 5.4).position(pt(n, u)).opacity(drawn)
                     }

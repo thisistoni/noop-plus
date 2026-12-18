@@ -46,6 +46,8 @@ struct Glow: View {
     var big = true
     /// The point under the finger.
     var pick: Int?
+    /// Another line that crosses the field of dots, 0 to 1 like `at`. The dots step back from it, so two kinds of dots never mix.
+    var lane: [CGPoint] = []
     @State private var shown: CGFloat = 0
     /// The newest point lights up once the line has arrived there.
     @State private var lit = false
@@ -58,6 +60,17 @@ struct Glow: View {
         guard let u = usual else { return 0 }
         let v = 1 - y / h, out = max(v - u.upperBound, u.lowerBound - v)
         return min(1, max(0, out * h / (big ? 5 : 2.5)))
+    }
+    /// 0 on the lane, 1 from 12 points away, soft in between.
+    private static func clear(_ q: CGPoint, of l: [CGPoint]) -> CGFloat {
+        guard l.count > 1 else { return 1 }
+        var best = CGFloat.infinity
+        for i in 1..<l.count where q.x > l[i - 1].x - 12 && q.x < l[i].x + 12 {
+            let a = l[i - 1], b = l[i], dx = b.x - a.x, dy = b.y - a.y, len = dx * dx + dy * dy
+            let t = len > 0 ? min(1, max(0, ((q.x - a.x) * dx + (q.y - a.y) * dy) / len)) : 0
+            best = min(best, hypot(q.x - a.x - t * dx, q.y - a.y - t * dy))
+        }
+        return min(1, max(0, (best - 5) / 7))
     }
     private static func mix(_ a: RGB, _ b: RGB, _ t: CGFloat) -> Color {
         Color(.sRGB, red: (a.r + (b.r - a.r) * t) / 255, green: (a.g + (b.g - a.g) * t) / 255, blue: (a.b + (b.b - a.b) * t) / 255)
@@ -75,7 +88,7 @@ struct Glow: View {
             Canvas { c, full in
                 let s = CGSize(width: full.width - 2 * pad, height: full.height - 2 * pad)
                 c.translateBy(x: pad, y: pad)
-                let l = Curve(place(s)), line = l.path
+                let l = Curve(place(s)), line = l.path, other = lane.map { CGPoint(x: $0.x * s.width, y: (1 - $0.y) * s.height) }
                 // The field of dots, brightest right under the line.
                 let g: CGFloat = big ? 7 : 5, r: CGFloat = big ? 1.5 : 1, n = Int(s.width / g), step = s.width / CGFloat(max(1, n)), deep = s.height * (big ? 0.95 : 1.15)
                 for i in 0...n {
@@ -83,8 +96,8 @@ struct Glow: View {
                     let hot = heat(top, s.height) * (reading ? 0.25 : 1), old = 0.45 + 0.55 * x / s.width
                     var y = (top / g).rounded(.up) * g + (big ? 2 : 1)
                     while y <= s.height + (big ? 0 : 4) {
-                        let d = max(0, 1 - (y - top) / deep)
-                        c.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Self.mix(tint.base, tint.hot, hot).opacity(max(0.2, pow(d, 1.6) * (big ? 0.95 : 0.8)) * old)))
+                        let d = max(0, 1 - (y - top) / deep), free = Self.clear(CGPoint(x: x, y: y), of: other)
+                        if free > 0 { c.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Self.mix(tint.base, tint.hot, hot).opacity(max(0.2, pow(d, 1.6) * (big ? 0.95 : 0.8)) * old * free))) }
                         y += g
                     }
                 }
