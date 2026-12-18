@@ -80,12 +80,11 @@ struct NoopApp: App {
 struct RootView: View {
     enum Tab: String, CaseIterable { case today, sleep, training, body, ask }
     @State private var tab = Tab.today
-    @State private var before = Tab.today          // where Ask goes back to
     @State private var path: [Route] = []
     @State private var training: [Route] = []
     @State private var sleepPath: [Route] = []
     @State private var bodyPath: [Route] = []
-    @State private var askPath: [Route] = []
+    @State private var barBack = false
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: Session
@@ -96,10 +95,10 @@ struct RootView: View {
 
     @State private var welcome = false
     @ObservedObject private var door = Door.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        content.slidesUnderAsk()
-            .overlay { SlideOver { AskView(path: .constant([]), ghost: true) } }
+        content
             .overlay { Opening() }
         #if DEBUG
             .overlay { if CommandLine.arguments.contains("--faces") { Faces() } }
@@ -114,10 +113,10 @@ struct RootView: View {
         .sheet(isPresented: $session.choosing, onDismiss: { if model.activeWorkout != nil { session.live = true } }) { Sheet { StartSheet() } }
         .fullScreenCover(isPresented: $session.live, onDismiss: finished) { LiveView() }
         .sheet(item: $session.draft) { d in Sheet { DraftSheet(d: d) { w in if d.kind != .edit { withAnimation(.snappy(duration: 0.35)) { tab = .training }; training = [.workout(w)] } } } }
-        .onChange(of: tab) { old, new in
-            if old != .ask { before = old }
-            if old == .ask || new == .ask { Slide.shared.run(opening: new == .ask) }
-        }
+        // Ask isn't a tab (`AskButton`). Should the tab bar get there all the same, it goes back and Ask opens.
+        .onChange(of: tab) { old, new in if new == .ask { tab = old; openAsk(in: old) } }
+        .task { AskButton.shared.open = { Haptic.tick(); openAsk() }; for _ in 0..<40 where !AskButton.shared.hold() { try? await Task.sleep(for: .milliseconds(150)) } }
+        .onChange(of: scenePhase) { if scenePhase == .active { AskButton.shared.hold() } }
         .onOpenURL { door.go($0) }
         // A sign-in from an AI app, noticed when Noop+ comes to the front.
         .sheet(item: Binding(get: { server.watching ? nil : server.knock }, set: { if $0 == nil { server.knock = nil } })) { a in
@@ -140,9 +139,11 @@ struct RootView: View {
             if CommandLine.arguments.contains("--edit-check") { await Debug.editCheck(store) }
             if CommandLine.arguments.contains("--tap-check") { await Debug.tapCheck() }
             // `--film-ask` opens Ask and leaves it again; with `--film-quick` it leaves while Ask is still coming in.
-            if CommandLine.arguments.contains("--film-ask") { tab = .ask; try? await Task.sleep(for: .seconds(CommandLine.arguments.contains("--film-quick") ? 0.45 : 2.5)); NotificationCenter.default.post(name: Debug.film, object: -1)
+            if CommandLine.arguments.contains("--film-ask") { openAsk(); try? await Task.sleep(for: .seconds(CommandLine.arguments.contains("--film-quick") ? 0.45 : 2.5)); NotificationCenter.default.post(name: Debug.film, object: -1)
                 // `--film-again`: and a second time, as the first opening builds the page.
-                if CommandLine.arguments.contains("--film-again") { try? await Task.sleep(for: .seconds(1.5)); tab = .ask; try? await Task.sleep(for: .seconds(2)); NotificationCenter.default.post(name: Debug.film, object: -1) } }
+                if CommandLine.arguments.contains("--film-again") { try? await Task.sleep(for: .seconds(1.5)); openAsk(); try? await Task.sleep(for: .seconds(2)); NotificationCenter.default.post(name: Debug.film, object: -1) } }
+            // `--film-push`: a page pushed by the system, to set Ask's own move beside it.
+            if CommandLine.arguments.contains("--film-push") { try? await Task.sleep(for: .seconds(1.5)); path = [.history]; try? await Task.sleep(for: .seconds(2)); path = [] }
             if CommandLine.arguments.contains("--server-actions") { await Debug.actions(server) }
             if let l = Debug.link { await server.link(l.0, code: l.1) }
             // `--spell ill|shift`: starts an ill spell or a night shift, if none is on.
@@ -158,6 +159,8 @@ struct RootView: View {
             if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
             if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
             if let b = Debug.arg("--demo-battery").flatMap(Double.init) { model.live.batteryPct = b; model.live.charging = CommandLine.arguments.contains("--demo-charging") }
+            // `--demo-pack 64`: a battery pack on the strap, that full.
+            if let b = Debug.arg("--demo-pack").flatMap(Double.init) { model.live.packSocPct = b }
             if CommandLine.arguments.contains("--demo-log") || CommandLine.arguments.contains("--demo-habit") { Debug.log(model) }
             // `--take-off "Sauna,Night shift"` and `--put-back …`: the list of things to log, without tapping.
             for t in (Debug.arg("--take-off") ?? "").split(separator: ",") { Tags.shared.remove(String(t)) }
@@ -196,7 +199,7 @@ struct RootView: View {
                 SwiftUI.Tab(value: Tab.sleep) { sleepPage } label: { Label { Text("Sleep") } icon: { Icon.sleep.image(tab == .sleep) } }
                 SwiftUI.Tab(value: Tab.training) { trainingPages } label: { Label { Text("Training") } icon: { Icon.training.image(tab == .training) } }
                 SwiftUI.Tab(value: Tab.body) { bodyPage } label: { Label { Text("Body") } icon: { Icon.body.image(tab == .body) } }
-                SwiftUI.Tab(value: Tab.ask, role: .search) { askPage } label: { Label { Text("Ask") } icon: { Image(uiImage: AskGlyph.image) } }
+                SwiftUI.Tab(value: Tab.ask, role: .search) { Color.black.ignoresSafeArea() } label: { Label { Text("Ask") } icon: { Image(uiImage: AskGlyph.image) } }
             }
             .tabViewBottomAccessory(isEnabled: model.activeWorkout != nil && !session.live) {
                 if let w = model.activeWorkout { LivePill(w: w, glass: true) { session.live = true } }
@@ -209,14 +212,15 @@ struct RootView: View {
                 page(.sleep) { sleepPage }
                 page(.training) { trainingPages }
                 page(.body) { bodyPage }
-                page(.ask) { askPage }
+                // Like the system's bar, ours is away while Ask, or a page opened from it, is showing.
+                let asking = stack(tab).wrappedValue.contains(.ask)
                 VStack(spacing: 10) {
-                    if let w = model.activeWorkout, !session.live, tab != .ask {
+                    if let w = model.activeWorkout, !session.live, !asking {
                         LivePill(w: w) { session.live = true }.transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    if tab != .ask { TabBar(tab: $tab) { if tab == .today { path = [] }; if tab == .sleep { sleepPath = [] }; if tab == .training { training = [] }; if tab == .body { bodyPath = [] } }.transition(.move(edge: .bottom).combined(with: .opacity)) }
+                    if !asking { TabBar(tab: $tab, ask: { openAsk() }) { if tab == .today { path = [] }; if tab == .sleep { sleepPath = [] }; if tab == .training { training = [] }; if tab == .body { bodyPath = [] } }.transition(.move(edge: .bottom).combined(with: .opacity)) }
                 }
-                .animation(.snappy(duration: 0.3), value: model.activeWorkout == nil).ignoresSafeArea(edges: .bottom)
+                .animation(.snappy(duration: 0.3), value: model.activeWorkout == nil).animation(.snappy(duration: 0.3), value: asking).ignoresSafeArea(edges: .bottom)
             }
         }
     }
@@ -236,11 +240,9 @@ struct RootView: View {
     private var bodyPage: some View {
         NavigationStack(path: $bodyPath) { BodyView(path: $bodyPath).navigationDestination(for: Route.self) { go($0, $bodyPath) } }
     }
-    private var askPage: some View {
-        NavigationStack(path: $askPath) { AskView(path: $askPath, active: tab == .ask, close: { tab = before }).navigationDestination(for: Route.self) { go($0, $askPath).toolbar(.hidden, for: .tabBar) } }
-    }
 
-    @ViewBuilder private func go(_ r: Route, _ path: Binding<[Route]>) -> some View {
+    private func go(_ r: Route, _ path: Binding<[Route]>) -> some View { screen(r, path).modifier(BarAway(path: path, back: $barBack, r: r)) }
+    @ViewBuilder private func screen(_ r: Route, _ path: Binding<[Route]>) -> some View {
         switch r {
         case .history: HistoryView(path: path)
         case .day(let o): DayView(offset: o, fromHistory: true, path: path)
@@ -276,7 +278,20 @@ struct RootView: View {
         case .alarm: AlarmView()
         case .workoutSettings: WorkoutSettings(path: path)
         case .debt: DebtView()
+        case .ask: AskView(path: path, close: {
+            // The bar comes back as Ask starts to go, as it went when Ask came. Left alone, SwiftUI shows it half a second after it's gone.
+            barBack = true
+            if let i = path.wrappedValue.firstIndex(of: .ask) { path.wrappedValue.removeSubrange(i...) }
+        })
         }
+    }
+    /// The pages open in a tab.
+    private func stack(_ t: Tab) -> Binding<[Route]> { switch t { case .sleep: $sleepPath; case .training: $training; case .body: $bodyPath; default: $path } }
+    /// Ask is a page pushed onto whatever is open, so the system moves it in, takes the tab bar with it and it can be swiped back.
+    /// Its button in the tab bar only opens it. Open already, it goes back to its first page.
+    private func openAsk(in t: Tab? = nil) {
+        let p = stack(t ?? tab); barBack = false
+        if let i = p.wrappedValue.firstIndex(of: .ask) { p.wrappedValue.removeSubrange((i + 1)...) } else { p.wrappedValue.append(.ask) }
     }
     private func enter(_ p: Place) {
         if p != .workout { session.live = false }
@@ -286,7 +301,7 @@ struct RootView: View {
             case .sleep: tab = .sleep; sleepPath = []
             case .training, .workout: tab = .training; training = []
             case .body, .ecg, .breathe: tab = .body; bodyPath = p == .ecg ? [.ecg] : p == .breathe ? [.breathe] : []
-            case .ask: tab = .ask
+            case .ask: openAsk()
             default: tab = .today; path = [.recovery: [.recovery(0)], .week: [.week(1)], .strap: [.strap], .moments: [.moments], .notifications: [.settings, .alerts]][p] ?? []
             }
         }
@@ -313,9 +328,22 @@ struct RootView: View {
     }
 }
 
+/// The tab bar is away on Ask and on pages opened from it, and there on pages under it, where Ask goes back to.
+/// It's worked out from the path as it is now: a page's closure can still hold the path from before it was pushed,
+/// and with that the bar stayed over Ask the first time it opened. `back`: Ask is being closed, and the bar comes along.
+private struct BarAway: ViewModifier {
+    @Binding var path: [Route]
+    @Binding var back: Bool
+    let r: Route
+    func body(content: Content) -> some View {
+        let away = r == .ask ? !back : path.firstIndex(of: .ask).map { (path.lastIndex(of: r) ?? 0) > $0 } == true
+        content.toolbar(away ? .hidden : .automatic, for: .tabBar)
+    }
+}
+
 private struct TabBar: View {
     @Binding var tab: RootView.Tab
-    let again: () -> Void
+    let ask: () -> Void, again: () -> Void
     @Namespace private var ns
     var body: some View {
         HStack(spacing: 8) {
@@ -324,8 +352,8 @@ private struct TabBar: View {
                 item(.training, "Training", .training); item(.body, "Body", .body)
             }
             .padding(5).background(C.card, in: Capsule())
-            Button { go(.ask) } label: {
-                label("Ask", tab == .ask) { AskGlyph() }.frame(width: 64, height: 64).background(tab == .ask ? C.pill : C.card, in: Circle())
+            Button { Haptic.tick(); ask() } label: {
+                label("Ask", false) { AskGlyph() }.frame(width: 64, height: 64).background(C.card, in: Circle())
             }
             .buttonStyle(Press()).foregroundStyle(.white)
         }

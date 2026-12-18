@@ -163,6 +163,9 @@ struct StrapView: View {
     private var status: String {
         if live.connected {
             if !live.encryptedBond { return "Connected, but not paired yet." }
+            // The strap tells how full its battery pack is every couple of minutes while the pack is on it.
+            // Kept to one line, so nothing below moves when the reading comes in.
+            if let p = live.packSocPct { return (live.charging == true ? "Charging." : "Connected.") + " Battery pack at \(Int(p.rounded()))%." }
             if live.charging == true { return "Connected and charging." }
             let d = live.batteryEstimate.map(\.daysRemaining)
             return "Connected." + (d.map { $0 < 1 ? " Less than a day left." : " About \(Int($0.rounded())) day\(Int($0.rounded()) == 1 ? "" : "s") left." } ?? "")

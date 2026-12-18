@@ -98,20 +98,15 @@ final class Chat: ObservableObject {
 
 struct AskView: View {
     @Binding var path: [Route]
-    var active = true
     var close: () -> Void = {}
-    /// The page as a picture of itself, for sliding in (`Slide`): whole from the start, and it does nothing.
-    var ghost = false
     @EnvironmentObject private var ai: AISettings
     @EnvironmentObject private var chat: Chat
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var model: AppModel
     @State private var text = ""
     @State private var tall: CGFloat = 600
-    @State private var ready = false         // the text field, which waits until the tab bar with its Ask button is gone
     @FocusState private var typing: Bool
     @ObservedObject private var door = Door.shared
-    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -137,25 +132,15 @@ struct AskView: View {
             .safeAreaInset(edge: .top, spacing: 0) { header.frame(height: 52).padding(.horizontal, 24).background(Color.black.ignoresSafeArea(edges: .top)) }
             .safeAreaInset(edge: .bottom, spacing: 0) { if ai.ready { field } }
         }
-        .background(.black).foregroundStyle(.white).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
-        .overlay(alignment: .leading) {
-            // The same swipe from the edge that goes back everywhere else.
-            Color.clear.frame(width: 18).contentShape(Rectangle()).padding(.top, 60).padding(.bottom, 110).gesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.width > 60 { leave() } }).accessibilityHidden(true)
-        }
-        .task(id: active) {
-            guard active, !ghost else { ready = false; return }
-            try? await Task.sleep(for: .milliseconds(340))
-            // While the page slides in, its picture lies over this one, so the field is simply there once that's gone.
-            if !Task.isCancelled { withAnimation(calm ? .easeOut(duration: 0.22) : nil) { ready = true } }
-        }
+        .background(.black).foregroundStyle(.white).toolbar(.hidden, for: .navigationBar)
         .onChange(of: door.question, initial: true) { asked() }.onChange(of: ai.ready) { asked() }
         #if DEBUG
-        .onReceive(NotificationCenter.default.publisher(for: Debug.film)) { if $0.object as? Int == -1, !ghost { leave() } }
+        .onReceive(NotificationCenter.default.publisher(for: Debug.film)) { if $0.object as? Int == -1 { leave() } }
         // `--film-type`: the keyboard is up when Ask is left.
-        .task(id: ready) { if ready, !ghost, CommandLine.arguments.contains("--film-type") { try? await Task.sleep(for: .milliseconds(400)); typing = true } }
-        .task { if ghost { return }; if let b = UserDefaults.standard.string(forKey: "ask.testBrain").flatMap(Brain.init) { ai.brain = b }
+        .task { if CommandLine.arguments.contains("--film-type") { try? await Task.sleep(for: .milliseconds(900)); typing = true } }
+        .task { if let b = UserDefaults.standard.string(forKey: "ask.testBrain").flatMap(Brain.init) { ai.brain = b }
             if let k = UserDefaults.standard.string(forKey: "ask.testKey") { await ai.check(key: k, address: UserDefaults.standard.string(forKey: "ask.testAddress")) } }
-        .task { if let q = UserDefaults.standard.string(forKey: "ask.testQuestion"), !q.isEmpty, !ghost { try? await Task.sleep(for: .seconds(3)); send(q) } }
+        .task { if let q = UserDefaults.standard.string(forKey: "ask.testQuestion"), !q.isEmpty { try? await Task.sleep(for: .seconds(3)); send(q) } }
         #endif
     }
 
@@ -182,7 +167,7 @@ struct AskView: View {
             .buttonStyle(Press()).foregroundStyle(on ? .white : C.pill).disabled(!on).accessibilityLabel(l)
     }
     private func leave() { Haptic.tick(); typing = false; close() }
-    private func asked() { if !ghost, ai.ready, let q = door.question, !chat.busy { door.question = nil; if !q.isEmpty { chat.new(); send(q) } } }
+    private func asked() { if ai.ready, let q = door.question, !chat.busy { door.question = nil; if !q.isEmpty { chat.new(); send(q) } } }
 
     private var connect: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -195,7 +180,7 @@ struct AskView: View {
     private var start: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitle("What do you want to know?")
-            Ring(twin: ghost).frame(height: 250).padding(.vertical, 24)
+            Ring().frame(height: 250).padding(.vertical, 24)
             ForEach(Array(ideas.enumerated()), id: \.element) { i, q in Row(q, first: i == 0) { send(q) } }
         }
         .padding(.bottom, 20)
@@ -230,7 +215,6 @@ struct AskView: View {
         }
         .background(C.card, in: RoundedRectangle(cornerRadius: 28)).overlay { RoundedRectangle(cornerRadius: 28).stroke(.white.opacity(typing ? 0.16 : 0.07), lineWidth: 1) }
         .contentShape(Rectangle()).onTapGesture { typing = true }
-        .opacity(ready || ghost ? 1 : 0).allowsHitTesting(ready)
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 14).padding(.top, 8).padding(.bottom, typing ? 10 : 4)
         .background(LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .center).ignoresSafeArea())
         .animation(.easeOut(duration: 0.2), value: empty)
@@ -282,10 +266,6 @@ private struct TurnView: View {
 /// Our sign, alive: it breathes and turns slowly, a tap ripples through it, and it speeds up while an answer is on its way.
 struct Ring: View {
     var thinking = false
-    /// On Ask's first page, which also slides in as a picture of itself (`Slide`): true in the picture, false in the real one.
-    /// The picture keeps the real one's time, so nothing jumps when it's taken away.
-    var twin: Bool?
-    private static var real = Date.distantPast
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.scenePhase) private var phase
     @State private var born = Date.now
@@ -304,13 +284,13 @@ struct Ring: View {
                 taps = taps.suffix(3) + [(.now, (p.x - g.size.width / 2) / R, (p.y - g.size.height / 2) / R)]
             }
         }
-        .onAppear { born = .now; shown = true; if twin == false { Self.real = born } }
+        .onAppear { born = .now; shown = true }
         .onDisappear { shown = false }
     }
 
     private func draw(_ c: GraphicsContext, _ s: CGSize, _ now: Date) {
         let n = thinking ? 150 : 260, R = min(s.width, s.height) / 2 - 7
-        let t = calm ? 0 : now.timeIntervalSinceReferenceDate, age = calm ? 9 : now.timeIntervalSince(twin == true ? Self.real : born)
+        let t = calm ? 0 : now.timeIntervalSinceReferenceDate, age = calm ? 9 : now.timeIntervalSince(born)
         let full = 1.05 * R / Double(n).squareRoot()
         for i in 0..<n {
             let (a0, d) = Mark.seed(i, n)

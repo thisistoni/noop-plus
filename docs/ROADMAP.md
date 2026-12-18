@@ -27,7 +27,8 @@ New on 18 Dec:
 - [ ] The same map for each thing in the log: a square a day, brighter the more often, and the line above reads a picked day with its times. Never tried with a finger
 - [ ] "Workouts by day" on Training: a square a day over 26 weeks, brighter for more minutes. Touching and dragging across it, and opening a workout from it, were never tried with a finger
 - [ ] The strap's picture on the pairing step, with rings spreading from it while it's looked for. Only seen in the simulator, where no strap can be found
-- [ ] Ask slides in from the right like a pushed page, and back out on leaving. Only seen in the simulator on iOS 26.5, never with a real tap
+- [ ] Ask is a page pushed by the system, not a tab: the tab bar is gone in the first frame, the page comes in at the system's pace, and the system's swipe from the left edge goes back. Its button stays the search button of the tab bar and only opens the page (`AskButton`). Proven in the simulator on iOS 26.5 with touches sent by a test; a finger on the phone is still to come. Ways in that were only read, not run: the question from Shortcuts, the notification, the icon's menu
+- [ ] The strap page says how full the battery pack is while it's on the strap ("Charging. Battery pack at 64%."). The engine reads it from what the strap sends every couple of minutes; seen only with a pretend pack, and whether the number matches WHOOP's own app is to be checked on the strap
 - [ ] "I wasn't asleep" for a night the strap found wrongly: the night goes, and its sleep score and recovery with it
 
 New on 17 Dec:
