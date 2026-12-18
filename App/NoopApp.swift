@@ -457,7 +457,16 @@ enum Debug {
         return out.sorted { $0.row.startTs > $1.row.startTs }
     }()
     static var squaresPick: String? { arg("--squares-pick").flatMap(Int.init).flatMap { Calendar.current.date(byAdding: .day, value: -$0, to: Date()) }.map(Repository.localDayKey) }
-    /// `--poster` writes both pictures, on black and see-through, to Documents/posters and prints where. The workout is `--workout N`
+    /// The picture's sheet and `--poster`: `--poster-photo <file>` lays that photo behind, `--poster-shift -1…1` moves it sideways,
+    /// `--poster-ink black|light|dark` picks the version, `--poster-off strain,average` leaves numbers off, `--poster-taps` outlines where a tap leaves one off.
+    static var posterInk: Poster.Ink? { arg("--poster-ink").flatMap(Poster.Ink.init) }
+    static var posterOff: Set<Poster.Num> { Set((arg("--poster-off") ?? "").split(separator: ",").compactMap { Poster.Num(rawValue: String($0)) }) }
+    static var posterTaps: Bool { CommandLine.arguments.contains("--poster-taps") }
+    static var posterPhoto: Poster.Photo? {
+        guard let f = arg("--poster-photo"), let d = try? Data(contentsOf: URL(fileURLWithPath: f)), var p = Poster.Photo(d) else { return nil }
+        p.shift = arg("--poster-shift").flatMap(Double.init).map { CGFloat($0) } ?? 0; return p
+    }
+    /// `--poster` writes both pictures, on black and see-through (and on the photo of `--poster-photo`), to Documents/posters and prints where. The workout is `--workout N`
     /// (else the newest); `--poster-sport Name`, `--poster-minutes 180` (with a made-up line) and `--poster-plain` (no line, no strain) change it.
     @MainActor static func poster(_ store: DayStore) async {
         while !store.loaded { try? await Task.sleep(for: .milliseconds(200)) }
@@ -474,7 +483,12 @@ enum Debug {
                                  energyKcal: o.energyKcal, avgHr: o.avgHr, maxHr: o.maxHr, strain: plain ? nil : o.strain, distanceM: o.distanceM, zonesJSON: o.zonesJSON, notes: o.notes, steps: o.steps)
             o = row; all.append(.workout(Workout(row: o), x))
         }
-        for p in all { for i in Poster.Ink.allCases { print("POSTER", p.png(i, to: dir)?.path ?? "failed") } }
+        let photo = posterPhoto, off = posterOff
+        if let photo { print("POSTER photo", photo.image.size, photo.light ? "white text" : "dark text", "veils", photo.veil, "contrasts", photo.contrasts, "busy", photo.busy) }
+        for p in all {
+            for i in Poster.Ink.allCases { print("POSTER", p.png(i, .init(off: off), to: dir)?.path ?? "failed") }
+            if let photo { for i in [Poster.Ink.light, .dark] { print("POSTER", p.png(i, .init(photo: photo, off: off), to: dir)?.path ?? "failed") } }
+        }
     }
     static var place: Place? { arg("--go").flatMap(Place.init) }
     static var draft: Draft? { arg("--draft") == "new" ? Draft(kind: .new, start: Date().addingTimeInterval(-11_400), end: Date().addingTimeInterval(-7_200), sport: "Strength") : nil }

@@ -11,12 +11,12 @@ struct HeartLine {
     func zone(_ bpm: Double) -> Int { (1...5).last { bpm >= edge($0) } ?? 0 }
     func y(_ v: Double, _ h: CGFloat) -> CGFloat { h - CGFloat((min(high, max(low, v)) - low) / (high - low)) * h }
 
-    func gradient(_ h: CGFloat) -> GraphicsContext.Shading {
+    func gradient(_ h: CGFloat, zones z: [Color] = C.zones) -> GraphicsContext.Shading {
         var s: [Gradient.Stop] = []
         func at(_ v: Double, _ c: Color) { s.append(.init(color: c, location: min(1, max(0, y(v, h) / h)))) }
-        at(high, C.zones[5])
-        for i in (1...5).reversed() { at(edge(i) + 2, C.zones[i]); at(edge(i) - 2, C.zones[i - 1]) }
-        at(low, C.zones[0])
+        at(high, z[5])
+        for i in (1...5).reversed() { at(edge(i) + 2, z[i]); at(edge(i) - 2, z[i - 1]) }
+        at(low, z[0])
         return .linearGradient(Gradient(stops: s), startPoint: .zero, endPoint: CGPoint(x: 0, y: h))
     }
 
