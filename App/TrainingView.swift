@@ -1,3 +1,4 @@
+import StrandAnalytics
 import SwiftUI
 import WhoopStore
 
@@ -75,6 +76,10 @@ struct TrainingView: View {
                 Section2("Recent")
                 ForEach(Array(store.workouts.prefix(5).enumerated()), id: \.element.id) { i, w in WorkoutLine(w: w, first: i == 0) { path.append(.workout(w)) } }
             }
+            if !squared.isEmpty {
+                Section2("Workouts by day")
+                WorkoutSquares(all: squared, path: $path)
+            }
             if let l = store.load {
                 Section2("Training load")
                 Button { Haptic.tick(); path.append(.load) } label: {
@@ -92,6 +97,13 @@ struct TrainingView: View {
             }
         }
         .formulaSheet($sheet)
+    }
+
+    private var squared: [Workout] {
+        #if DEBUG
+        if let d = Debug.squares { return d }
+        #endif
+        return store.workouts
     }
 
     private func line(_ d: Day, _ s: Double) -> String {
@@ -130,6 +142,63 @@ struct WorkoutLine: View {
     var body: some View {
         Row(w.name, "\(w.when), \(Fmt.span(w.minutes).replacingOccurrences(of: " minutes", with: " min"))",
             value: w.row.strain.map { String(Int($0.rounded())) } ?? "", glyph: (.sport(w.row.sport), C.amber), first: first, action: open)
+    }
+}
+
+/// Half a year of workouts, a square a day, brighter for more minutes. Touch a day to read it, then open its workout.
+private struct WorkoutSquares: View {
+    let all: [Workout]
+    @Binding var path: [Route]
+    @State private var pick: String?
+    private static let weeks = 26
+
+    var body: some View {
+        let last = Repository.localDayKey(Date()), from = DaySquares.columns(last: last, weeks: Self.weeks).first?.first.flatMap { $0 } ?? last
+        let days = Dictionary(grouping: all) { Repository.localDayKey($0.start) }.filter { $0.key >= from && $0.key <= last }
+        let n = days.values.reduce(0) { $0 + $1.count }
+        let sum = n == 0 ? "None in the last half year" : "\(n == 1 ? "1 workout" : "\(n) workouts") on \(days.count == 1 ? "1 day" : "\(days.count) days")"
+        VStack(alignment: .leading, spacing: 0) {
+            readout(days, sum)
+            Squares(levels: days.mapValues { DaySquares.level(minutes: $0.reduce(0) { $0 + $1.minutes }) }, weeks: Self.weeks, last: last, pick: $pick)
+                .padding(.top, 8).accessibilityElement(children: .ignore).accessibilityLabel("Workouts by day, last 26 weeks: \(sum)")
+            HStack(spacing: 0) {
+                key(1, "Under 30 min"); Spacer(minLength: 8); key(2, "30 to 59"); Spacer(minLength: 8); key(3, "60 to 89"); Spacer(minLength: 8); key(4, "90 and up")
+            }
+            .padding(.top, 16).dynamicTypeSize(...DynamicTypeSize.xLarge).accessibilityElement(children: .combine)
+        }
+        #if DEBUG
+        .onAppear { if pick == nil { pick = Debug.squaresPick } }
+        #endif
+    }
+
+    /// The day picked, or all of it while none is.
+    @ViewBuilder private func readout(_ days: [String: [Workout]], _ sum: String) -> some View {
+        let ws = pick.flatMap { days[$0] }?.sorted { $0.minutes > $1.minutes } ?? []
+        let date = pick.flatMap { k in DayStore.date(k) }.map { Fmt.string($0, "EEE d MMM") }
+        Group {
+            if let w = ws.first, let date {
+                let m = Fmt.span(ws.reduce(0) { $0 + $1.minutes }).replacingOccurrences(of: " minutes", with: " min")
+                Button { Haptic.tick(); path.append(.workout(w)) } label: {
+                    HStack(spacing: 10) {
+                        (Text(date) + Text(" · \(w.name)\(ws.count > 1 ? " and \(ws.count - 1) more" : ""), \(m)").foregroundColor(C.sub)).lineLimit(1).minimumScaleFactor(0.7)
+                        Spacer(minLength: 0); Chevron(flip: true).foregroundStyle(C.faint)
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+                .buttonStyle(Press()).accessibilityHint("Opens the workout")
+            } else {
+                (date.map { Text($0) + Text(" · No workout").foregroundColor(C.sub) } ?? Text(sum).foregroundColor(C.sub)).lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }
+        }
+        .font(.g(17)).frame(height: 44).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    private func key(_ l: Int, _ t: String) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(Squares.fills[l]).frame(width: 10, height: 10)
+            Text(t).font(.g(13)).foregroundStyle(C.grey).lineLimit(1).fixedSize()
+        }
     }
 }
 

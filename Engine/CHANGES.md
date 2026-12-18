@@ -79,3 +79,4 @@ Changed here:
 - `StrandAnalytics/ChargeNotice`: at most one notice about charging a day; the evening one is planned again until its time has come, and `BatteryNotifier`'s "Charge it tonight" and low one stay away on its day (and it on theirs).
 - `StrandAnalytics/NoScore.allIn`, `Facts.dayOver`: no "strap was off" or "recorded nothing" while history is coming in or before a full sync since that night or day, also for past days; strain never says it while the day goes on.
 - `StrandAnalytics/PeriodImport`: an end only from two days of flow or more, so start-only logs make no one-day periods. `LogReminder.title` keeps names like "HIIT" as typed.
+- `StrandAnalytics/DaySquares`: the map of squares a day (weeks as columns, newest at the right, Monday on top, no square for days still ahead), where the month names go, workout minutes to four levels (under 30, 30 to 59, 60 to 89, 90 and more), and the square under a finger.

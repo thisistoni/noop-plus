@@ -90,8 +90,10 @@ struct Dots: View {
 }
 
 /// Sideways drags read the chart, up and down still scrolls the page. A tap reads it too, or does `tap` when given.
+/// `spot` gets the point itself, for a chart read in two directions; `move` then only hears when the finger lifts.
 struct Scrub: UIViewRepresentable {
     var tap: (() -> Void)?
+    var spot: ((CGPoint) -> Void)?
     let move: (CGFloat?) -> Void
     func makeCoordinator() -> Co { Co(move) }
     func makeUIView(context: Context) -> UIView {
@@ -101,20 +103,21 @@ struct Scrub: UIViewRepresentable {
         v.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Co.tap)))
         return v
     }
-    func updateUIView(_ v: UIView, context: Context) { context.coordinator.move = move; context.coordinator.onTap = tap }
+    func updateUIView(_ v: UIView, context: Context) { context.coordinator.move = move; context.coordinator.onTap = tap; context.coordinator.spot = spot }
 
     final class Co: NSObject, UIGestureRecognizerDelegate {
         var move: (CGFloat?) -> Void
         var onTap: (() -> Void)?
+        var spot: ((CGPoint) -> Void)?
         init(_ m: @escaping (CGFloat?) -> Void) { move = m }
         @objc func pan(_ g: UIPanGestureRecognizer) {
             switch g.state {
-            case .began, .changed: move(g.location(in: g.view).x / max(1, g.view?.bounds.width ?? 1))
+            case .began, .changed: if let spot { spot(g.location(in: g.view)) } else { move(g.location(in: g.view).x / max(1, g.view?.bounds.width ?? 1)) }
             default: move(nil)
             }
         }
         @objc func tap(_ g: UITapGestureRecognizer) {
-            if let onTap { onTap() } else { move(g.location(in: g.view).x / max(1, g.view?.bounds.width ?? 1)) }
+            if let onTap { onTap() } else if let spot { spot(g.location(in: g.view)) } else { move(g.location(in: g.view).x / max(1, g.view?.bounds.width ?? 1)) }
         }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let p = g as? UIPanGestureRecognizer else { return true }

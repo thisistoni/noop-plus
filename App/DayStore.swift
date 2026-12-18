@@ -500,7 +500,7 @@ final class DayStore: ObservableObject {
         if s != settled { settled = s }
     }
 
-    private static func date(_ key: String) -> Date? {
+    static func date(_ key: String) -> Date? {
         let p = key.split(separator: "-").compactMap { Int($0) }
         return p.count == 3 ? Calendar.current.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) : nil
     }

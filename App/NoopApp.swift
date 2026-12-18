@@ -434,6 +434,28 @@ enum Debug {
         if a.last == "done" { session.live = true; Task { try? await Task.sleep(for: .seconds(4)); session.finish(model) } }
         Task { var t = m; while model.activeWorkout != nil { model.live.heartRate = bpm(t); t += 1; try? await Task.sleep(for: .seconds(1)) } }
     }
+    /// `--demo-squares half|two`: made-up workouts for the map of squares on Training only, over half a year or the last two
+    /// weeks. Never saved. `--squares-pick 3` picks the day three days ago on it.
+    static let squares: [Workout]? = {
+        guard let a = arg("--demo-squares") else { return nil }
+        let cal = Calendar.current, today = cal.startOfDay(for: Date()), sports = ["Running", "Strength", "Cycling", "Walking", "Yoga", "Swimming"]
+        var seed: UInt64 = 7
+        func next() -> Double { seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return Double(seed >> 33) / Double(1 << 31) }
+        var out: [Workout] = []
+        for o in 0..<(a == "two" ? 14 : 182) {
+            let d = cal.date(byAdding: .day, value: -o, to: today)!, wd = cal.component(.weekday, from: d)
+            // A holiday in late summer, a slow start, and busier lately.
+            if (95...104).contains(o) || next() > (o > 150 ? 0.35 : wd == 2 || wd == 4 || wd == 7 ? 0.8 : 0.45) { continue }
+            for k in 0..<(next() < 0.1 ? 2 : 1) {
+                let r = next(), m = r < 0.2 ? 15 + r * 70 : r < 0.55 ? 30 + (r - 0.2) * 85 : r < 0.85 ? 60 + (r - 0.55) * 98 : 90 + (r - 0.85) * 260
+                let s = Int(d.timeIntervalSince1970) + (wd == 1 || wd == 7 ? 9 : 7) * 3600 + k * 9 * 3600, e = s + Int(m * 60)
+                out.append(Workout(row: WorkoutRow(startTs: s, endTs: e, sport: sports[Int(next() * 6) % 6], source: "debug", durationS: m * 60, energyKcal: m * 8, avgHr: 130,
+                                                   maxHr: 160, strain: 30 + m / 4, distanceM: nil, zonesJSON: nil, notes: nil, steps: nil)))
+            }
+        }
+        return out.sorted { $0.row.startTs > $1.row.startTs }
+    }()
+    static var squaresPick: String? { arg("--squares-pick").flatMap(Int.init).flatMap { Calendar.current.date(byAdding: .day, value: -$0, to: Date()) }.map(Repository.localDayKey) }
     static var place: Place? { arg("--go").flatMap(Place.init) }
     static var draft: Draft? { arg("--draft") == "new" ? Draft(kind: .new, start: Date().addingTimeInterval(-11_400), end: Date().addingTimeInterval(-7_200), sport: "Strength") : nil }
     /// `--demo-live` pretends a strap is there and sends a heart rate.
