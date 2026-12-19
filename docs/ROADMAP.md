@@ -37,6 +37,11 @@ New on 18 Dec:
 - [ ] A night counts as awake when the strap has heart rate for most of 22:00 to 08:00 and found no sleep. A night the strap was worn and missed real sleep looks the same and adds a full night of debt: check that heart rate stayed at waking level, or ask on the Sleep page, before counting it
 - [ ] "I wasn't asleep" for a night the strap found wrongly: the night goes, and its sleep score and recovery with it
 
+New on 19 Dec:
+
+- [ ] A sleep or nap no longer ends at the minute the app is opened when the person was already up: the few waking minutes at the end of the data are no longer folded into the sleep, so the end is where the waking began. Before, it only moved back once about 13 minutes of waking had arrived. Shown with made-up data in the engine's tests; to be seen on the phone after the next nap or night
+- [ ] Still open there: up for three minutes or less before opening (the end can sit up to a couple of minutes late until the next sync), waking minutes with the wrist held still, getting up and taking the strap off right away, and straps that send no movement
+
 New on 17 Dec:
 
 - [ ] Nights with a smart alarm that teach the sleep need, when someone was up before it could buzz

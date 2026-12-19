@@ -736,7 +736,8 @@ public enum SleepStager {
     /// then more than half HR gap, so the off-wrist backstop dropped the whole night, including the hours
     /// that were worn. A short run with no reachable neighbour is kept as it is, and the gates downstream
     /// decide on it (a short sleep run still fails `minSleepMin`).
-    static func mergePeriods(_ periods: [Period], mergeMinutes: Int = mergeMin) -> [Period] {
+    static func mergePeriods(_ periods: [Period], mergeMinutes: Int = mergeMin,
+                             keepTrailingActive: Bool = false) -> [Period] {
         if periods.isEmpty { return [] }
         var pending = periods
         let thresholdS = mergeMinutes * 60
@@ -753,6 +754,19 @@ public enum SleepStager {
             let prevReachable = hasPrev && current.start - merged[merged.count - 1].end <= maxGapS
             let nextReachable = hasNext && pending[i + 1].start - current.end <= maxGapS
             if (hasPrev || hasNext) && !prevReachable && !nextReachable {
+                merged.append(current)
+                i += 1
+                continue
+            }
+            // Noop+: a short active run at the very end of the data is the start of waking, not a stir.
+            // Folding it into the sleep before it ran the sleep on to the last sample, which is the
+            // moment the app was opened, and the end only moved back once enough waking had arrived
+            // to make the run longer than `mergeMin`. Inside a night a stir has a sleep run after it,
+            // so it is still absorbed by the `bridgesSame` branch below. Only the motion spine asks for
+            // this: the HR-only spine's runs are heart-rate threshold crossings, and its fixtures are
+            // shared with the Kotlin twin.
+            if keepTrailingActive && !hasNext && current.stage == "active" && prevReachable
+                && merged[merged.count - 1].stage == "sleep" {
                 merged.append(current)
                 i += 1
                 continue
@@ -1424,7 +1438,7 @@ public enum SleepStager {
         let deltas = gravityDeltas(grav)
         let flags = classifyStill(grav, deltas)
         var runs = buildRuns(grav, flags, sparse: sparse, hr: hrS, baseline: baseline)
-        runs = mergePeriods(runs)
+        runs = mergePeriods(runs, keepTrailingActive: true)
         let minSleepS = minSleepMin * 60
         // #1937: a night whose sleep runs are ALL shorter than minSleepMin yields NO session at all,
         // however much sleep they add up to. A real capture: five runs, 298 minutes of detected sleep,
