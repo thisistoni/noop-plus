@@ -146,8 +146,14 @@ struct RootView: View {
             if CommandLine.arguments.contains("--film-push") { try? await Task.sleep(for: .seconds(1.5)); path = [.history]; try? await Task.sleep(for: .seconds(2)); path = [] }
             if CommandLine.arguments.contains("--server-actions") { await Debug.actions(server) }
             if let l = Debug.link { await server.link(l.0, code: l.1) }
-            // `--spell ill|shift`: starts an ill spell or a night shift, if none is on.
-            if let k = Debug.arg("--spell") { SpellStore.shared.start(named: k) }
+            // `--add-log "Matcha,Late screen"` and `--add-lasting "On holiday,Injured"`: things to log, usual or lasting, without typing.
+            for t in (Debug.arg("--add-log") ?? "").split(separator: ",") { Tags.shared.add(String(t)) }
+            for t in (Debug.arg("--add-lasting") ?? "").split(separator: ",") { Tags.shared.add(String(t), lasting: true) }
+            // `--spell ill|shift`: starts an ill spell or a night shift, if none is on. `--spell ill:1` starts it a day ago, at this time; several with commas, `--spell "ill:1,On holiday:2"`, also one's own.
+            for x in (Debug.arg("--spell") ?? "").split(separator: ",") {
+                let k = x.split(separator: ":")
+                SpellStore.shared.start(named: String(k[0]), at: Calendar.current.date(byAdding: .day, value: -(k.count > 1 ? Int(k[1]) ?? 0 : 0), to: Date()) ?? Date())
+            }
             // `--answer-ask yes|no`: answers the newest waiting sign-in, to test it without tapping.
             if let y = Debug.arg("--answer-ask") {
                 await server.checkAsks(); try? await Task.sleep(for: .seconds(2))

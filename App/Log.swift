@@ -3,28 +3,38 @@ import SwiftUI
 
 /// The things someone logs, in their order. A log entry is a moment with one of these as its note,
 /// so a double tap on the strap, a Shortcut and a tap on Today all end up in the same list.
+/// Two groups (`LogList`): the usual ones, and the lasting ones that stay on until they're tapped again (`SpellStore`).
 @MainActor final class Tags: ObservableObject {
     static let shared = Tags()
-    static let start = ["Coffee", "Alcohol", "Big meal", "Sauna", "Cold shower", "Stress"]
-    @Published private(set) var list: [String] = UserDefaults.standard.stringArray(forKey: "log.tags") ?? Tags.start
-    /// The ones that stay on until they're tapped again. They come after the others, and can be taken off too.
-    static let spells = ["Ill", "Night shift"]
-    @Published private(set) var noSpells: [String] = UserDefaults.standard.stringArray(forKey: "log.spells.off") ?? []
-    private func keep() { UserDefaults.standard.set(list, forKey: "log.tags"); UserDefaults.standard.set(noSpells, forKey: "log.spells.off") }
-    /// What came with Noop+ and was taken off, to put it back.
-    var off: [String] { Self.start.filter { s in !list.contains { $0.lowercased() == s.lowercased() } } + noSpells }
-    func back(_ t: String) { if Self.spells.contains(t) { noSpells.removeAll { $0 == t }; keep() } else { add(t) } }
-    static func clean(_ t: String) -> String { String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(30)) }
-    /// Returns the name as it's kept, also when it was there already in other letters.
-    @discardableResult func add(_ t: String) -> String? {
-        let t = Self.clean(t); guard !t.isEmpty else { return nil }
-        if let e = list.first(where: { $0.lowercased() == t.lowercased() }) { return e }
-        list.append(t); keep(); return t
+    @Published private(set) var all = LogList.load()
+    var list: [String] { all.list }
+    /// The ones that stay on until they're tapped again: Ill, Night shift and one's own. They come after the others on Today.
+    var lasting: [String] { all.lasting }
+    /// What came with Noop+ or was lasting, and was taken off, to put it back.
+    var off: [String] { all.off }
+    func isLasting(_ t: String) -> Bool { all.isLasting(t) }
+    /// Everything with an effect card's order: the usual ones, then the lasting ones.
+    var order: [String] { all.list + all.lasting + all.lastingOff }
+    private func change(_ f: (inout LogList) -> Void) { var a = all; f(&a); a.save(); all = a }
+
+    func back(_ t: String) { change { $0.back(t) } }
+    static func clean(_ t: String) -> String { LogList.clean(t) }
+    /// Returns the name as it's kept, also when it was there already in other letters. Typed into the other group's
+    /// field it moves there; a lasting one that becomes a usual one ends its stretch, so nothing stays on unseen.
+    @discardableResult func add(_ t: String, lasting: Bool = false) -> String? {
+        var r: LogList.Added?
+        change { r = $0.add(t, lasting: lasting) }
+        if let r, r.wasLasting, !all.isLasting(r.name) { SpellStore.shared.end(named: r.name) }
+        return r?.name
     }
-    func remove(_ t: String) { if Self.spells.contains(t) { noSpells.append(t) } else { list.removeAll { $0 == t } }; keep() }
-    func move(_ from: IndexSet, _ to: Int) { list.move(fromOffsets: from, toOffset: to); keep() }
+    /// A lasting one of their own that was never on goes for good; one with stretches waits under "Not on Today".
+    func remove(_ t: String) {
+        let never = all.isLasting(t) && !LogList.isBuiltIn(t) && Spells.load(named: t).isEmpty
+        change { $0.remove(t); if never { $0.forget(t) } }
+    }
+    func move(_ from: IndexSet, _ to: Int) { change { $0.move(from, to) } }
     /// "coffee" and "Coffee" are one thing.
-    func tag(_ note: String) -> String { list.first { $0.lowercased() == note.lowercased() } ?? note }
+    func tag(_ note: String) -> String { all.tag(note) }
 }
 
 struct Entry: Identifiable { let at: Date, tag: String; var id: Double { at.timeIntervalSince1970 } }
@@ -78,12 +88,12 @@ struct LogChips: View {
                         Button("Take \(t) off the list", systemImage: "trash", role: .destructive) { Haptic.tick(); withAnimation(.snappy) { tags.remove(t) } }
                     }
             }
-            if d.offset == 0 { SpellChips() }
+            SpellChips(day: d.offset == 0 ? nil : d)
             Button { Haptic.tick(); withAnimation(.snappy(duration: 0.2)) { adding = .init(tag: "", day: d.offset == 0 ? nil : d.date) } } label: { AddPlace() }
                 .buttonStyle(Press()).accessibilityLabel("Log something else")
         }
         .padding(.top, 12)
-        Row("What it does", "To your heart, stress, sleep and recovery") { path.append(.journal) }.padding(.top, 16)
+        Row("Your log", "What each thing does, all entries, the list") { path.append(.journal) }.padding(.top, 16)
             .sheet(item: $adding) { s in Sheet { AddLog(start: s, edit: { adding = nil; path.append(.habits) }) { last = $0 } } }
             // From the evening reminder: to the log, and for "Log it" the question when.
             .onChange(of: door.log, initial: true) {
@@ -164,6 +174,12 @@ struct AddLog: View {
         if start.tag.isEmpty, let edit { Row("Change the list", "Put it in order, or take things off", first: true) { edit() }.padding(.top, 6) }
     }
     private func save() {
+        // A lasting one typed here starts at that time, and stays lasting.
+        if tags.isLasting(Tags.clean(text)) {
+            let n = tags.tag(Tags.clean(text))
+            if SpellStore.shared.current(named: n) == nil { SpellStore.shared.toggle(named: n, at: at) }
+            Haptic.tick(); dismiss(); return
+        }
         guard let t = tags.add(text) else { return }
         Haptic.tick(); Moments.shared.log(t, at: at, model)
         done(model.moments.filter { Moments.shared.note($0) == t }.min { abs($0.timeIntervalSince(at)) < abs($1.timeIntervalSince(at)) } ?? at)
@@ -178,11 +194,22 @@ struct LogView: View {
     @EnvironmentObject private var store: DayStore
     @ObservedObject private var notes = Moments.shared
     @ObservedObject private var tags = Tags.shared
+    @ObservedObject private var spells = SpellStore.shared
     @State private var cards: [LogCard]? = LogCard.shown
     @State private var answers = false
 
     var body: some View {
-        Page { BackHeader("Back") } content: {
+        Page {
+            HStack(spacing: 0) {
+                BackButton("Back"); Spacer()
+                Button { Haptic.tick(); path.append(.habits) } label: {
+                    HStack(spacing: 6) { Image(systemName: "list.bullet").font(.system(size: 14, weight: .medium)); Text("Things to log").font(.g(15, .medium)).lineLimit(1) }
+                        .padding(.horizontal, 14).frame(height: 36).background(C.card, in: Capsule()).frame(height: 44)
+                }
+                .buttonStyle(Press())
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        } content: {
             PageTitle("Your log", "What each thing does to your heart, your stress, your sleep and your recovery.").padding(.bottom, 6)
             if let c = cards {
                 if c.isEmpty { Text("Nothing logged yet. Tap Coffee or anything else on Today when it happens, and it builds up here.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 10) }
@@ -194,10 +221,9 @@ struct LogView: View {
             }
             Section2("More")
             Row("All entries", "Also the moments you marked on the strap", first: true) { path.append(.moments) }
-            Row("Things to log", tags.list.prefix(3).joined(separator: ", ") + (tags.list.count > 3 ? " and \(tags.list.count - 3) more" : "")) { path.append(.habits) }
             if answers { Row("Your daily answers", "From earlier answers and imports") { path.append(.answers) } }
         }
-        .task(id: "\(store.version) \(model.moments.count)") {
+        .task(id: "\(store.version) \(model.moments.count) \(spells.version) \(tags.order.count)") {
             guard store.loaded else { return }
             answers = !(await model.repo.journalEntries()).isEmpty
             let all = notes.entries(model), t0 = Date()
@@ -206,14 +232,15 @@ struct LogView: View {
             // background, and the page changes once, when they're all in.
             let keys = LogCard.stressKeys(all, store), heart = await LogCard.hearts(all, model.repo)
             var s = await store.stressLevels(keys, most: 3)
-            if cards == nil || s.owed == 0 { show(await LogCard.make(all, store, heart: heart, stress: s.days)) }
+            let stretches = spells.stretches(ill: false)
+            if cards == nil || s.owed == 0 { show(await LogCard.make(all, store, heart: heart, stress: s.days, stretches: stretches)) }
             #if DEBUG
             print("LOG shown in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress, \(s.owed) to read")
             #endif
             guard s.owed > 0 else { return }
             while s.owed > 0, !Task.isCancelled { s = await store.stressLevels(keys, most: 20) }
             guard !Task.isCancelled else { return }
-            show(await LogCard.make(all, store, heart: heart, stress: s.days))
+            show(await LogCard.make(all, store, heart: heart, stress: s.days, stretches: stretches))
             #if DEBUG
             print("LOG done in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress")
             #endif
@@ -233,7 +260,12 @@ struct LogCard: Identifiable {
     var lines: [Line] = []        // only the measures with a clear effect
     var quiet: String?            // the others, folded into one line
     var missing = 0               // days with it still needed before the morning after says anything
+    var days: Set<String> = []    // a lasting one: the days it was on (`yyyy-MM-dd`)
+    var onNow = false
     var id: String { tag }
+
+    /// A lasting one's days, when it was last on, and whether it's on now.
+    struct Stretch: Sendable { let days: Set<String>, last: Date, on: Bool }
 
     static let need = BehaviorInsights.minGroupForSignificance
     /// How far back stress is read for the log: years of days would take too long, and old days say little about now.
@@ -270,7 +302,8 @@ struct LogCard: Identifiable {
     }
 
     /// What's needed is gathered here; the tests and the words are worked out off the main thread (`build`).
-    @MainActor static func make(_ all: [Entry], _ store: DayStore, heart: [String: [Double]], stress: [String: [Double?]]) async -> [LogCard] {
+    /// `stretches`: the lasting ones other than Ill, whose days count as days with them.
+    @MainActor static func make(_ all: [Entry], _ store: DayStore, heart: [String: [Double]], stress: [String: [Double?]], stretches: [(name: String, spells: [Spell])] = []) async -> [LogCard] {
         // Each entry belongs to the next night that starts within 18 hours, and so to the morning that night ends in.
         let nights = store.days.compactMap { d in d.night.map { (start: Double($0.start), key: d.key) } }.sorted { $0.start < $1.start }
         // Like with like: each morning by the day before it, weekend or not and how hard (`LogEffects.groups`).
@@ -281,9 +314,12 @@ struct LogCard: Identifiable {
             let w = Calendar.current.component(.weekday, from: d.date); weekend[d.key] = w == 1 || w == 7
         }
         let values = outcomes.map { o in Dictionary(store.days.compactMap { d in o.1(d).map { (d.key, $0) } }, uniquingKeysWith: { a, _ in a }) }
-        let days = store.days.map { (key: $0.key, date: $0.date) }, ill = store.illDays, order = Tags.shared.list
+        let days = store.days.map { (key: $0.key, date: $0.date) }, ill = store.illDays, order = Tags.shared.order, now = Date()
+        let lasting = Dictionary(stretches.map { s in
+            (s.name, Stretch(days: Spells.days(s.spells, now: now), last: s.spells.contains(where: \.open) ? now : Date(timeIntervalSince1970: s.spells.compactMap(\.end).max() ?? now.timeIntervalSince1970), on: s.spells.contains(where: \.open)))
+        }, uniquingKeysWith: { a, _ in a })
         return await Task.detached(priority: .userInitiated) {
-            build(all, nights: nights, days: days, values: values, groups: LogEffects.groups(previousStrain: before, weekend: weekend), ill: ill, heart: heart, stress: stress, order: order)
+            build(all, nights: nights, days: days, values: values, groups: LogEffects.groups(previousStrain: before, weekend: weekend), ill: ill, heart: heart, stress: stress, order: order, lasting: lasting)
         }.value
     }
 
@@ -295,27 +331,33 @@ struct LogCard: Identifiable {
     ]
 
     nonisolated private static func build(_ all: [Entry], nights: [(start: Double, key: String)], days: [(key: String, date: Date)], values: [[String: Double]],
-                                          groups: [String: String], ill: Set<String>, heart: [String: [Double]], stress: [String: [Double?]], order: [String]) -> [LogCard] {
+                                          groups: [String: String], ill: Set<String>, heart: [String: [Double]], stress: [String: [Double?]], order: [String],
+                                          lasting: [String: Stretch] = [:]) -> [LogCard] {
         func morning(_ t: Date) -> String? {
             let s = t.timeIntervalSince1970
             return nights.first { $0.start > s && $0.start - s < 18 * 3600 }?.key
         }
         var tests: [LogEffects.Test] = [], changes: [LogEffects.Changes] = [], cards: [LogCard] = []
-        for (tag, e) in Dictionary(grouping: all, by: \.tag) {
-            let e = e.sorted { $0.at < $1.at }
-            var c = LogCard(tag: tag, count: e.count, last: e.last!.at)
-            c.at = e.map(\.at)
+        // A lasting one counts each day it was on as a day with it, also when it was once tapped as a usual one.
+        let grouped = Dictionary(grouping: all, by: \.tag)
+        for tag in Set(grouped.keys).union(lasting.keys) {
+            let e = (grouped[tag] ?? []).sorted { $0.at < $1.at }, on = lasting[tag]?.days ?? []
+            guard !e.isEmpty || !on.isEmpty else { continue }
+            var c = LogCard(tag: tag, count: e.count, last: max(e.last?.at ?? .distantPast, lasting[tag]?.last ?? .distantPast))
+            c.at = e.map(\.at); c.days = on; c.onNow = lasting[tag]?.on ?? false
             if let d = heart[tag], d.count >= 3 { changes.append(.init(tag: tag, outcome: "Heart rate", values: d, worth: 3)) }
             // The hours after: from the first time each day, against the same hours on days without it (`LogStress`).
             var at: [String: Int] = [:]
             for x in e { let k = Repository.localDayKey(x.at); if at[k] == nil, stress[k] != nil, !ill.contains(k) { at[k] = LogStress.slot(x.at) } }
-            let on = Set(e.map { Repository.localDayKey($0.at) }), from = Repository.localDayKey(e[0].at)
-            let free = Set(stress.keys.filter { $0 >= from && !on.contains($0) && !ill.contains($0) })
-            if let s = LogStress.changes(tag: tag, at: at, days: stress, without: free, group: groups) { changes.append(s) }
-            // The morning after, against mornings without it since it was first logged.
-            let with = Set(e.compactMap { morning($0.at) }).subtracting(ill)
-            let first = Calendar.current.startOfDay(for: e[0].at)
-            let since = Set(days.filter { $0.date >= first && !with.contains($0.key) && !ill.contains($0.key) }.map(\.key))
+            if !e.isEmpty {
+                let tapped = Set(e.map { Repository.localDayKey($0.at) }).union(on), from = Repository.localDayKey(e[0].at)
+                let free = Set(stress.keys.filter { $0 >= from && !tapped.contains($0) && !ill.contains($0) })
+                if let s = LogStress.changes(tag: tag, at: at, days: stress, without: free, group: groups) { changes.append(s) }
+            }
+            // The morning after, against mornings without it since it was first logged. A lasting one: the days it was on.
+            let with = Set(e.compactMap { morning($0.at) }).union(on).subtracting(ill)
+            let first = ([e.first.map { Repository.localDayKey($0.at) }].compactMap { $0 } + [on.min()].compactMap { $0 }).min() ?? ""
+            let since = Set(days.filter { $0.key >= first && !with.contains($0.key) && !ill.contains($0.key) }.map(\.key))
             c.missing = max(0, need - with.count)
             if c.missing == 0 {
                 for (i, o) in outcomes.enumerated() { tests.append(.init(tag: tag, outcome: o.0, with: with, without: since, values: values[i], group: groups)) }
@@ -370,13 +412,14 @@ private struct LogCardView: View {
     @State private var pick: String?
     var body: some View {
         let days = Dictionary(grouping: c.at) { Repository.localDayKey($0) }
+        let levels = days.mapValues { min(4, $0.count) }.merging(c.days.map { ($0, 1) }) { a, b in max(a, b) }
         VStack(alignment: .leading, spacing: 0) {
             Section2(c.tag)
             // The same line reads a day while one is picked on the map, so nothing moves.
-            Text(pick.map { said($0, days[$0] ?? []) } ?? "\(c.count) time\(c.count == 1 ? "" : "s"), last on \(Fmt.string(c.last, "EEE d MMM 'at' HH:mm"))")
+            Text(pick.map { said($0, days[$0] ?? []) } ?? summary)
                 .font(.g(15)).foregroundStyle(pick == nil ? C.grey : .white).lineLimit(1).minimumScaleFactor(0.7)
-            Squares(levels: days.mapValues { min(4, $0.count) }, pick: $pick).padding(.top, 14).padding(.bottom, 6)
-                .accessibilityElement(children: .ignore).accessibilityLabel("\(c.tag) by day, last 26 weeks: on \(days.count) day\(days.count == 1 ? "" : "s")")
+            Squares(levels: levels, pick: $pick).padding(.top, 14).padding(.bottom, 6)
+                .accessibilityElement(children: .ignore).accessibilityLabel("\(c.tag) by day, last 26 weeks: on \(levels.count) day\(levels.count == 1 ? "" : "s")")
             ForEach(Array(c.lines.enumerated()), id: \.offset) { i, l in
                 Row(title: l.name, sub: l.text, first: i == 0) {
                     Text(l.short).foregroundStyle(!l.sure ? C.grey : l.good == false ? C.runDownText : .white).fixedSize()
@@ -386,7 +429,8 @@ private struct LogCardView: View {
                 Text(q).font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, c.lines.isEmpty ? 10 : 12)
             }
             if c.missing > 0 {
-                Text("Log it on \(c.missing) more \(c.missing == 1 ? "day" : "days") to see what it does to your sleep and recovery. Days you don’t log it count as days without it.")
+                Text(c.count == 0 ? "\(c.missing) more \(c.missing == 1 ? "day" : "days") with it to see what it does to your sleep and recovery."
+                     : "Log it on \(c.missing) more \(c.missing == 1 ? "day" : "days") to see what it does to your sleep and recovery. Days you don’t log it count as days without it.")
                     .font(.g(15)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, c.lines.isEmpty ? 10 : 4)
             }
         }
@@ -397,11 +441,16 @@ private struct LogCardView: View {
 }
 
 extension LogCardView {
+    /// "12 times, last on Tue 3 Dec at 08:10"; a lasting one "9 days, on now" or "9 days, last on Tue 3 Dec".
+    fileprivate var summary: String {
+        guard c.count == 0 else { return "\(c.count) time\(c.count == 1 ? "" : "s"), last on \(Fmt.string(c.last, "EEE d MMM 'at' HH:mm"))" }
+        return "\(c.days.count) day\(c.days.count == 1 ? "" : "s"), " + (c.onNow ? "on now" : "last on \(Fmt.string(c.last, "EEE d MMM"))")
+    }
     /// "Tue 3 Dec · twice, at 08:10 and 14:30"
     fileprivate func said(_ key: String, _ at: [Date]) -> String {
         let day = DayStore.date(key).map { Fmt.string($0, "EEE d MMM") } ?? key, t = at.sorted().map { Fmt.string($0, "HH:mm") }
         switch t.count {
-        case 0: return "\(day) · not logged"
+        case 0: return c.days.contains(key) ? "\(day) · on" : "\(day) · not logged"
         case 1: return "\(day) · once, at \(t[0])"
         case 2: return "\(day) · twice, at \(t[0]) and \(t[1])"
         default: return "\(day) · \(t.count) times, from \(t[0]) to \(t[t.count - 1])"
@@ -425,18 +474,15 @@ private struct LogKey: View {
     }
 }
 
-/// Which things are on Today, in which order.
+/// Which things are on Today, in which order: the usual ones, then the ones that stay on until they're tapped again.
 struct TagsView: View {
     @ObservedObject private var tags = Tags.shared
     @State private var text = ""
+    @State private var lastingText = ""
     var body: some View {
         Page { BackHeader("Back") } content: {
             PageTitle("Things to log", "They’re on Today, in this order. Take one off and what you logged stays.").padding(.bottom, 14)
-            HStack(spacing: 10) {
-                TextField("Add something", text: $text).font(.g(17)).submitLabel(.done).onSubmit(add).padding(.horizontal, 18).frame(height: 56).background(C.card, in: RoundedRectangle(cornerRadius: 18))
-                if !text.isEmpty { Button("Add", action: add).font(.g(17, .semi)).frame(height: 56).padding(.horizontal, 8).buttonStyle(Press()) }
-            }
-            .padding(.bottom, 8)
+            field($text, lasting: false)
             ForEach(Array(tags.list.enumerated()), id: \.element) { i, t in
                 Row(title: t, first: i == 0) {
                     HStack(spacing: 18) {
@@ -447,8 +493,11 @@ struct TagsView: View {
                     .foregroundStyle(C.sub).buttonStyle(Press())
                 }
             }
-            ForEach(Tags.spells.filter { !tags.noSpells.contains($0) }, id: \.self) { t in
-                Row(title: t, sub: "Stays on until you tap it again") { takeOff(t).foregroundStyle(C.sub).buttonStyle(Press()) }
+            // Its own field, so the field still shows when they're all taken off.
+            Section2("Stays on until you tap it again")
+            field($lastingText, lasting: true)
+            ForEach(Array(tags.lasting.enumerated()), id: \.element) { i, t in
+                Row(title: t, first: i == 0) { takeOff(t).foregroundStyle(C.sub).buttonStyle(Press()) }
             }
             if !tags.off.isEmpty {
                 Section2("Not on Today")
@@ -461,13 +510,22 @@ struct TagsView: View {
             }
         }
     }
+    private func field(_ t: Binding<String>, lasting: Bool) -> some View {
+        HStack(spacing: 10) {
+            TextField("Add something", text: t).font(.g(17)).submitLabel(.done).onSubmit { add(t, lasting) }
+                .padding(.horizontal, 18).frame(height: 56).background(C.card, in: RoundedRectangle(cornerRadius: 18))
+                .accessibilityLabel(lasting ? "Add something that stays on" : "Add something")
+            if !t.wrappedValue.isEmpty { Button("Add") { add(t, lasting) }.font(.g(17, .semi)).frame(height: 56).padding(.horizontal, 8).buttonStyle(Press()) }
+        }
+        .padding(.bottom, 8)
+    }
     private func takeOff(_ t: String) -> some View {
         Button { Haptic.tick(); withAnimation(.snappy) { tags.remove(t) } } label: { Image(systemName: "xmark").frame(width: 32, height: 44).contentShape(Rectangle()) }
             .padding(.trailing, -8).accessibilityLabel("Take \(t) off the list")
     }
-    private func add() {
+    /// Typed into the other group's field, a name moves to this group (`LogList.add`).
+    private func add(_ t: Binding<String>, _ lasting: Bool) {
         Haptic.tick()
-        let t = Tags.clean(text), s = Tags.spells.first { $0.lowercased() == t.lowercased() }
-        withAnimation(.snappy) { if let s { tags.back(s) } else { tags.add(t) }; text = "" }
+        withAnimation(.snappy) { tags.add(t.wrappedValue, lasting: lasting); t.wrappedValue = "" }
     }
 }

@@ -1,3 +1,4 @@
+import StrandAnalytics
 import SwiftUI
 
 /// Marks on the day. The engine keeps the times, this keeps what they were about.
@@ -51,17 +52,27 @@ struct MomentSheet: View {
 struct MomentsView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var notes = Moments.shared
+    @ObservedObject private var spells = SpellStore.shared
     @State private var open: Marked?
+    /// A moment, or a stretch of a lasting thing (in the month it started).
+    private enum Item: Hashable { case moment(Date), stretch(String, Spell); var at: Date { switch self { case .moment(let d): d; case .stretch(_, let s): Date(timeIntervalSince1970: s.start) } } }
     var body: some View {
-        let months = Dictionary(grouping: model.moments) { Fmt.string($0, "yyyy-MM") }.sorted { $0.key > $1.key }
+        let _ = spells.version
+        let items = model.moments.map(Item.moment) + spells.stretches().flatMap { n, s in s.map { Item.stretch(n, $0) } }
+        let months = Dictionary(grouping: items) { Fmt.string($0.at, "yyyy-MM") }.sorted { $0.key > $1.key }
         Page { BackHeader("Back") } content: {
             PageTitle("Everything you logged", "And the moments you marked. Tap one to name it or change its time.").padding(.bottom, 14)
             Button("Mark this moment") { Haptic.tick(); model.markMoment(); open = model.moments.last.map(Marked.init) }.buttonStyle(Big())
             Toggle2("Double tap your strap", "Marks a moment without your phone", on: model.behavior.doubleTapAction == .markMoment) { model.behavior.doubleTapAction = $0 ? .markMoment : .none; model.objectWillChange.send() }.padding(.top, 14)
             LazyVStack(spacing: 0) {
                 ForEach(months, id: \.key) { m in
-                    Section2(Fmt.string(m.value[0], "MMMM yyyy"))
-                    ForEach(Array(m.value.sorted(by: >).enumerated()), id: \.element) { i, d in MomentRow(at: d, day: true, first: i == 0) { open = Marked(at: d) } }
+                    Section2(Fmt.string(m.value[0].at, "MMMM yyyy"))
+                    ForEach(Array(m.value.sorted { $0.at > $1.at }.enumerated()), id: \.element) { i, x in
+                        switch x {
+                        case .moment(let d): MomentRow(at: d, day: true, first: i == 0) { open = Marked(at: d) }
+                        case .stretch(let n, let s): Row(n, s.end.map { "\(Fmt.string(x.at, "EEE d MMM, HH:mm")) to \(Fmt.string(Date(timeIntervalSince1970: $0), "EEE d MMM, HH:mm"))" } ?? "Since \(Fmt.string(x.at, "EEE d MMM, HH:mm"))", first: i == 0)
+                        }
+                    }
                 }
             }
         }

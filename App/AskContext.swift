@@ -26,13 +26,14 @@ enum AskContext {
             func value(_ s: Signal) -> Double? { switch s { case .hrv: hrv; case .rhr: rhr; case .resp: resp; case .temp: temp; case .ox: spo2; case .steps: steps } }
         }
         struct Tonight { var need: Double, source: String, owed: Double, aim: Double, catchUp: Double, debt: Double, naps: Double, bedtime: Int? }
-        struct Spell { var ill: Bool, from: Date, to: Date? }
+        struct Spell { var what: String, from: Date, to: Date?; var ill: Bool { Spells.kind(what) == .ill }; var shift: Bool { Spells.kind(what) == .shift } }
         struct Workout { var start: Date, name: String, minutes: Double, strain: Double?, avg: Int?, top: Int? }
 
         var now = Date(), appDay: String?
         var age = 0, sex = "", heightCm = 0.0, weightKg = 0.0, highest = 190.0
         var recoveryNow: Int?, strainRange: ClosedRange<Int>?
         var illNow = false, shiftNow = false
+        var onNow: [String] = []                                     // their own lasting things that are on now ("On holiday")
         var spells: [Spell] = []
         var usualWake: Int?
         var tonight: Tonight?
@@ -58,10 +59,12 @@ enum AskContext {
         f.recoveryNow = store.today?.recovery; f.strainRange = store.target(store.today)?.range
         f.illNow = SpellStore.shared.ill != nil; f.shiftNow = SpellStore.shared.shift != nil
         let since = now.addingTimeInterval(-14 * 86_400).timeIntervalSince1970
-        for k in Spells.Kind.allCases {
-            for s in Spells.load(k) where (s.end ?? .infinity) > since {
-                f.spells.append(.init(ill: k == .ill, from: Date(timeIntervalSince1970: s.start), to: s.end.map { Date(timeIntervalSince1970: $0) }))
+        // Ill, night shift and their own lasting things, by the names on their list.
+        for (name, all) in SpellStore.shared.stretches() {
+            for s in all where (s.end ?? .infinity) > since {
+                f.spells.append(.init(what: name, from: Date(timeIntervalSince1970: s.start), to: s.end.map { Date(timeIntervalSince1970: $0) }))
             }
+            if Spells.kind(name) == nil, all.contains(where: \.open) { f.onNow.append(name) }
         }
         f.usualWake = store.usualWake
         if let n = store.tonight {
@@ -170,6 +173,7 @@ enum AskContext {
         if let r = f.recoveryNow, let a = f.strainRange { t += "Strain that suits today, from their own last four weeks and recovery: \(r < 34 ? "under \(a.upperBound)" : "\(a.lowerBound) to \(a.upperBound)").\n" }
         if f.illNow { t += "They marked themselves ill, so training advice is paused.\n" }
         if f.shiftNow { t += "They are working night shifts.\n" }
+        if !f.onNow.isEmpty { t += "Marked as on now, until they end it: \(f.onNow.map { "\"\($0)\"" }.joined(separator: ", ")).\n" }
         if let w = f.usualWake { t += "Usually gets up at \(Fmt.clock(minutes: w)).\n" }
         if let n = f.tonight {
             t += "Sleep need, what they usually need: \(Fmt.hours(n.need)) (\(n.source)).\n"
@@ -262,7 +266,8 @@ enum AskContext {
         for s in f.spells {
             let from = Fmt.string(s.from, "EEE yyyy-MM-dd HH:mm")
             out.append(s.ill ? "Marked ill \(s.to.map { "from \(from) to \(Fmt.string($0, "EEE yyyy-MM-dd HH:mm"))" } ?? "since \(from), still ill")."
-                             : "Working night shifts \(s.to.map { "from \(from) to \(Fmt.string($0, "EEE yyyy-MM-dd"))" } ?? "since \(from)").")
+                     : s.shift ? "Working night shifts \(s.to.map { "from \(from) to \(Fmt.string($0, "EEE yyyy-MM-dd"))" } ?? "since \(from)")."
+                     : "Marked \"\(s.what)\" \(s.to.map { "from \(from) to \(Fmt.string($0, "EEE yyyy-MM-dd HH:mm"))" } ?? "since \(from), still on").")
         }
         let off = window.compactMap { r -> String? in
             guard let m = r.offMin, m >= 180, let l = r.offLongest, l.to.timeIntervalSince(l.from) >= 7200 else { return nil }

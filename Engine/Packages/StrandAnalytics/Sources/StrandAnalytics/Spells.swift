@@ -1,7 +1,8 @@
 import Foundation
 import WhoopStore
 
-/// Noop+: stretches of days someone marks with one tap and ends with another: being ill, and working nights.
+/// Noop+: stretches of days someone marks with one tap and ends with another: being ill, working nights, and any
+/// lasting thing of their own ("On holiday", stored by name). Only Ill and Night shift change how the app works out a day.
 ///
 /// **Ill.** While someone is ill the training advice pauses, and the nights it covers stay out of the normal
 /// recovery is measured against (`dropIll`), so a week with a fever doesn't become the new normal. The night
@@ -9,7 +10,7 @@ import WhoopStore
 ///
 /// **Night shift.** The coming main sleep is expected after the shift, in the day, so bedtime and the wake-up
 /// move (`shiftWake`).
-public struct Spell: Codable, Equatable, Sendable {
+public struct Spell: Codable, Hashable, Sendable {
     public var start: Double
     public var end: Double?
     public init(start: Double, end: Double? = nil) { self.start = start; self.end = end }
@@ -46,6 +47,42 @@ public enum Spells {
             }
         }
         return out
+    }
+
+    // MARK: By name
+
+    /// Ill and Night shift by the names they have on the list; any other name is one of their own.
+    public static func kind(_ name: String) -> Kind? {
+        switch name.lowercased() { case "ill": .ill; case "night shift": .shift; default: nil }
+    }
+    /// Lasting things of one's own ("On holiday"), by name in small letters, each with its stretches.
+    static let ownKey = "spells.own.v1"
+    public static func loadOwn(_ d: UserDefaults = .standard) -> [String: [Spell]] {
+        d.data(forKey: ownKey).flatMap { try? JSONDecoder().decode([String: [Spell]].self, from: $0) } ?? [:]
+    }
+    public static func load(named n: String, _ d: UserDefaults = .standard) -> [Spell] {
+        if let k = kind(n) { return load(k, d) }
+        return loadOwn(d)[n.lowercased()] ?? []
+    }
+    public static func save(_ s: [Spell], named n: String, _ d: UserDefaults = .standard) {
+        if let k = kind(n) { save(s, k, d); return }
+        var all = loadOwn(d); all[n.lowercased()] = s.isEmpty ? nil : Array(s.suffix(200))
+        if let x = try? JSONEncoder().encode(all) { d.set(x, forKey: ownKey) }
+    }
+    public static func current(named n: String, _ d: UserDefaults = .standard) -> Spell? { load(named: n, d).last(where: \.open) }
+
+    /// Starts one now, or ends the one that's on. Returns when the change reaches back to: the start of the one ended, or now.
+    @discardableResult public static func toggle(named n: String, at now: Date = Date(), _ d: UserDefaults = .standard) -> Date {
+        var all = load(named: n, d), from = now
+        if let i = all.lastIndex(where: \.open) { from = Date(timeIntervalSince1970: all[i].start); all[i].end = max(all[i].start, now.timeIntervalSince1970) }
+        else { all.append(Spell(start: now.timeIntervalSince1970)) }
+        save(all, named: n, d)
+        return from
+    }
+    /// Ends the one that's on, if one is. True when one was.
+    @discardableResult public static func end(named n: String, at now: Date = Date(), _ d: UserDefaults = .standard) -> Bool {
+        guard current(named: n, d) != nil else { return false }
+        toggle(named: n, at: now, d); return true
     }
 
     /// The days someone was ill, from what's saved.

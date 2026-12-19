@@ -23,13 +23,13 @@ struct Habit: Identifiable, Hashable, Codable {
     }
 }
 
-/// Puts views next to each other and starts a new line when one is full.
+/// Puts views next to each other and starts a new line when one is full. None is wider than a line: a long name is cut short.
 struct Wrap: Layout {
     var spacing: CGFloat
     private func lay(_ w: CGFloat, _ s: Subviews) -> ([CGPoint], CGSize) {
         var p: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, h: CGFloat = 0
         for v in s {
-            let z = v.sizeThatFits(.unspecified)
+            let z = v.sizeThatFits(.init(width: w, height: nil))
             if x > 0, x + z.width > w { x = 0; y += h + spacing; h = 0 }
             p.append(.init(x: x, y: y)); x += z.width + spacing; h = max(h, z.height)
         }
@@ -37,7 +37,7 @@ struct Wrap: Layout {
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { lay(proposal.width ?? 340, subviews).1 }
     func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (v, p) in zip(subviews, lay(b.width, subviews).0) { v.place(at: .init(x: b.minX + p.x, y: b.minY + p.y), proposal: .unspecified) }
+        for (v, p) in zip(subviews, lay(b.width, subviews).0) { v.place(at: .init(x: b.minX + p.x, y: b.minY + p.y), proposal: .init(width: b.width, height: nil)) }
     }
 }
 

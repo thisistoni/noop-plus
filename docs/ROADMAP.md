@@ -44,6 +44,10 @@ New on 19 Dec:
 - [ ] The strap's battery can drain two to three times faster with "Share your heart rate" on: the setting is stored on the strap, so it keeps broadcasting heart rate with the app closed. Seen on one MG strap from the strap's own battery log; to be proven by switching it off for a day or two and comparing. If it holds: say so on the sharing page, or switch sharing on only for a workout
 - [ ] The ECG unlock setting (`enable_raw_data_w_ecg`) is written to the strap on the first ECG and never taken back. Whether it costs battery is unknown; test after the sharing test, then take it back after a recording if it does
 - [ ] The strap page could show the drain itself: percent per day of this charge against earlier charges (the strap's battery log is already stored, `batterySamples`, `BatteryEstimator`), and say when it is well above the usual
+- [ ] Things to log of your own can stay on until tapped again, like Ill and Night shift: the lasting ones are their own section on "Things to log" with their own field. They show on Today's chips, lit on the earlier days they covered, in "All entries", as a card in "Your log" (each day inside counts as a day with it), in what Ask is told, and as `marked` in what goes to the server. Only Ill and Night shift change how a day is worked out. Seen in the simulator with made-up things; never typed or tapped on a phone
+- [ ] The row on Today is "Your log" (was "What it does"), and "Things to log" is a button at the top of that page
+- [ ] Server: `marked` (the lasting things on a day) is passed through by `get_days` only; `get_habit_effect` and `list_options` don't know it yet
+- [ ] Lasting things can't be reordered on "Things to log" (the usual ones can)
 
 New on 17 Dec:
 

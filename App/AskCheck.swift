@@ -179,7 +179,7 @@ enum AskCheck {
         f.recoveryNow = f.rows[0].recovery
         if let ill {
             f.illNow = true
-            f.spells = [.init(ill: true, from: clock(ill, 10.5), to: nil)]
+            f.spells = [.init(what: "Ill", from: clock(ill, 10.5), to: nil)]
         } else if let rec = f.recoveryNow {
             f.strainRange = StrainTarget.make(recovery: rec, recent: f.rows.dropFirst().prefix(StrainTarget.windowDays).compactMap(\.strain), ratio: load == nil ? nil : 1.41).range
         }

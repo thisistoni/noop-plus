@@ -239,6 +239,10 @@ final class ServerLink: ObservableObject {
         let extras = Self.extras
         let logs = Dictionary(grouping: Moments.shared.entries(model), by: { Fmt.string($0.at, "yyyy-MM-dd") })
         func at(_ t: Int) -> String { Fmt.string(Date(timeIntervalSince1970: TimeInterval(t)), "yyyy-MM-dd'T'HH:mm") }
+        // The lasting things (Ill, Night shift, their own) that were on each day, by name. Left out on days without any,
+        // so those days aren't sent again.
+        var marked: [String: [String]] = [:]
+        for (name, s) in SpellStore.shared.stretches() { for k in Spells.days(s) { marked[k, default: []].append(name) } }
         for d in store.days where !d.isEmpty {
             let m = d.metric
             var x: [String: Any?] = ["date": d.key, "recovery": d.recovery, "sleep_score": r(d.sleepScore), "strain": r(store.strain(d))]
@@ -251,6 +255,7 @@ final class ServerLink: ObservableObject {
             if d.night != nil || d.sleepMin != nil, let b = d.book { x["sleep_need_min"] = Int(b.aim.rounded()); x["sleep_debt_min"] = Int(b.debtBefore.rounded()) }
             if let e = extras[d.key], e.count == 2 { x["stress"] = e[0] >= 0 ? r(e[0], 10) : nil; x["unrecorded_min"] = e[1] >= 0 ? Int(e[1]) : nil }
             x["logs"] = (logs[d.key] ?? []).sorted { $0.at < $1.at }.prefix(60).map { ["at": Fmt.string($0.at, "yyyy-MM-dd'T'HH:mm"), "what": $0.tag] }
+            x["marked"] = marked[d.key]
             out.append(record("day", d.key, x))
         }
         for w in store.workouts {
