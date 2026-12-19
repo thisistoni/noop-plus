@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
 import { webhook } from './hook.mjs'
+import { ALG_NAMES, ASSERTION, assertions, peek } from './jwt.mjs'
 import { handle } from './mcp.mjs'
 import { fetchJson, peer, TUNNEL, trustOk, tunnelUnset } from './net.mjs'
 import * as pages from './pages.mjs'
@@ -186,6 +187,37 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
   const clip = s => String(s ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 60)
   const clientId = app => app.client ?? app.id
   const docs = new Map()      // apps' own descriptions, kept as long as they say, at most a day
+  const WAYS = ['none', 'private_key_jwt']
+  /**
+   * How an app may prove itself at /token, out of what its document offers and what we can check: PKCE alone (none),
+   * or a note signed with a key it publishes (private_key_jwt). The list in token_endpoint_auth_methods_supported is
+   * the set, the older singular field one more; neither means none. Null when nothing is left, as with
+   * client_secret_basic, which needs a secret this server never hands out.
+   */
+  const ways = m => {
+    const many = Array.isArray(m.token_endpoint_auth_methods_supported) ? m.token_endpoint_auth_methods_supported : []
+    const one = m.token_endpoint_auth_method ?? (many.length ? null : 'none')
+    const keys = Array.isArray(m.jwks?.keys) ? { jwks: m.jwks.keys.slice(0, 20) } : typeof m.jwks_uri === 'string' && /^https:\/\//i.test(m.jwks_uri) && m.jwks_uri.length < 500 ? { jwks_uri: m.jwks_uri } : null
+    const w = WAYS.filter(x => (x === one || many.includes(x)) && (x === 'none' || keys))
+    return w.length ? { ways: w, ...w.includes('private_key_jwt') && keys } : null
+  }
+  const signedBy = assertions(fetchClient)
+  /**
+   * Whether the app asking at /token is who it says. With a signed note, its own keys must have signed it; without
+   * one, its document must allow PKCE alone. Apps that registered here, and ones from before this was stored, only
+   * ever could do the latter.
+   */
+  const authentic = async (q, app, id, p) => {
+    const auth = JSON.parse(app?.auth ?? 'null') ?? { ways: ['none'] }
+    // The reason goes to the log: an AI app only shows its user that signing in failed.
+    const no = x => { console.error(new Date().toISOString(), 'POST /token', 'invalid_client:', x); return false }
+    if (!app) return no('unknown app')
+    if (p.client_assertion == null && p.client_assertion_type == null) return auth.ways.includes('none') || no('the app sent no signed note, and its document allows nothing else')
+    if (p.client_assertion_type !== ASSERTION) return no('client_assertion_type is not jwt-bearer')
+    if (!auth.ways.includes('private_key_jwt')) return no('the app sent a signed note, but its document offers no keys')
+    const b = base(q)
+    return signedBy(p.client_assertion, { client: id, auth, audiences: [b, b + '/token'], why: x => no('the signed note was refused, ' + x) })
+  }
   /**
    * The app behind a client_id. Either it registered here, or the client_id is an https address of a document that
    * describes the app (a Client ID Metadata Document), which is read from a public address only.
@@ -201,9 +233,10 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
       let got; try { got = await fetchClient(id) } catch { return { problem: ['Noop+ couldn’t check this app.', `It couldn’t read the app’s details from ${u.hostname}. Try again in a minute.`] } }
       const m = got?.body
       if (!m || typeof m !== 'object' || m.client_id !== id || !Array.isArray(m.redirect_uris) || !m.redirect_uris.length || m.redirect_uris.length > 10 || !m.redirect_uris.every(returnOk)) return { problem: wrongDoc }
-      if (m.token_endpoint_auth_method && m.token_endpoint_auth_method !== 'none') return { problem: ['This app signs in a way Noop+ doesn’t offer.', 'Remove the connection in your AI app and add it again. If it asks, choose automatic registration.'] }
+      const auth = ways(m)
+      if (!auth) return { problem: ['This app signs in a way Noop+ doesn’t offer.', 'Remove the connection in your AI app and add it again. If it asks, choose automatic registration.'] }
       const age = Number(/max-age=(\d+)/.exec(got.cache ?? '')?.[1] ?? HOUR)
-      d = { name: clip(m.client_name) || u.hostname, redirects: JSON.stringify(m.redirect_uris), until: now() + Math.min(DAY, Math.max(60, age)) }
+      d = { name: clip(m.client_name) || u.hostname, redirects: JSON.stringify(m.redirect_uris), auth: JSON.stringify(auth), until: now() + Math.min(DAY, Math.max(60, age)) }
       if (docs.size > 100) docs.delete(docs.keys().next().value)
       docs.set(id, d)
     }
@@ -211,8 +244,8 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
     if (!app) {
       store.sweep()
       if (store.get('SELECT COUNT(*) n FROM app WHERE approved = 0').n > 200) return { problem: ['Too many sign-ins are waiting.', 'Try again in an hour.'] }
-      store.run('INSERT INTO app (id, name, redirects, created, client) VALUES (?, ?, ?, ?, ?)', code() + code(), d.name, d.redirects, now(), id)
-    } else if (app.name !== d.name || app.redirects !== d.redirects) store.run('UPDATE app SET name = ?, redirects = ? WHERE id = ?', d.name, d.redirects, app.id)
+      store.run('INSERT INTO app (id, name, redirects, created, client, auth) VALUES (?, ?, ?, ?, ?, ?)', code() + code(), d.name, d.redirects, now(), id, d.auth)
+    } else if (app.name !== d.name || app.redirects !== d.redirects || app.auth !== d.auth) store.run('UPDATE app SET name = ?, redirects = ?, auth = ? WHERE id = ?', d.name, d.redirects, d.auth, app.id)
     return { app: store.get('SELECT * FROM app WHERE client = ?', id) }
   }
   const redirectOk = (app, u) => {
@@ -255,7 +288,7 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
   const issuer = (q, r) => {
     const b = base(q)
     json(r, 200, { issuer: b, authorization_endpoint: b + '/authorize', token_endpoint: b + '/token', registration_endpoint: b + '/register', scopes_supported: ['read'], response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code', 'refresh_token'], token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'], authorization_response_iss_parameter_supported: true,
+      grant_types_supported: ['authorization_code', 'refresh_token'], token_endpoint_auth_methods_supported: WAYS, token_endpoint_auth_signing_alg_values_supported: ALG_NAMES, code_challenge_methods_supported: ['S256'], authorization_response_iss_parameter_supported: true,
       client_id_metadata_document_supported: true })
   }
   const calls = new Map()      // app → times of its requests in the last minute
@@ -323,6 +356,11 @@ export function makeServer(store, { publicUrl = process.env.PUBLIC_URL, trustPro
       const p = Object.fromEntries(new URLSearchParams(await read(q))), no = () => json(r, 400, { error: 'invalid_grant' })
       if (p.resource && !sameUrl(p.resource, base(q) + '/mcp')) return json(r, 400, { error: 'invalid_target' })
       const owner = id => store.get('SELECT * FROM app WHERE id = ?', id)
+      // The app proves itself before its code is spent, so a bad note can't burn a good code. A note may stand in for client_id.
+      const id = p.client_id ?? (p.client_assertion ? peek(p.client_assertion) : undefined)
+      const app = typeof id === 'string' && id ? store.get(/^https:\/\//i.test(id) ? 'SELECT * FROM app WHERE client = ?' : 'SELECT * FROM app WHERE id = ? AND client IS NULL', id) : null
+      if ((app || p.client_assertion != null || p.client_assertion_type != null) && !await authentic(q, app, id, p)) return json(r, 401, { error: 'invalid_client' })
+      p.client_id = id
       if (p.grant_type === 'authorization_code') {
         const g = store.token('grant', p.code)
         if (!g) return no()

@@ -48,6 +48,7 @@ New on 19 Dec:
 - [ ] The row on Today is "Your log" (was "What it does"), and "Things to log" is a button at the top of that page
 - [ ] Server: `marked` (the lasting things on a day) is passed through by `get_days` only; `get_habit_effect` and `list_options` don't know it yet
 - [ ] Lasting things can't be reordered on "Things to log" (the usual ones can)
+- [ ] Server: ChatGPT's sign-in is accepted. Its client ID document asks for `private_key_jwt`, which the server refused with "This app signs in a way Noop+ doesn't offer"; now it checks ChatGPT's signed note against the keys it publishes, or takes PKCE alone when ChatGPT sends no note, and says it offers both. Proven only with the server's tests and a made-up ChatGPT-shaped app; not yet seen working with the real ChatGPT
 
 New on 17 Dec:
 

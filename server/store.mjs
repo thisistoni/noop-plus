@@ -33,6 +33,8 @@ export function openStore(dir) {
   const cols = db.prepare('PRAGMA table_info(app)').all().map(c => c.name)
   if (!cols.includes('client')) db.exec('ALTER TABLE app ADD COLUMN client TEXT')
   if (!cols.includes('host')) db.exec('ALTER TABLE app ADD COLUMN host TEXT')
+  // How an app with a client ID document may prove itself at /token, so a refresh needn't read the document again.
+  if (!cols.includes('auth')) db.exec('ALTER TABLE app ADD COLUMN auth TEXT')
   const q = {}
   const run = (sql, ...a) => (q[sql] ??= db.prepare(sql)).run(...a)
   const get = (sql, ...a) => (q[sql] ??= db.prepare(sql)).get(...a)

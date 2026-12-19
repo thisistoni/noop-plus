@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomUUID, sign as signWith } from 'node:crypto'
 import { createServer } from 'node:http'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
@@ -115,7 +115,8 @@ test('AI access is off until it’s switched on', async () => {
   const meta = /resource_metadata="([^"]+)"/.exec(r.h.get('www-authenticate'))[1]
   assert.equal((await (await fetch(meta)).json()).resource, B + '/mcp')
   const as = await (await fetch(B + '/.well-known/oauth-authorization-server')).json()
-  assert.equal(as.client_id_metadata_document_supported, true); assert.deepEqual(as.token_endpoint_auth_methods_supported, ['none'])
+  assert.equal(as.client_id_metadata_document_supported, true); assert.deepEqual(as.token_endpoint_auth_methods_supported, ['none', 'private_key_jwt'])
+  assert.deepEqual(as.token_endpoint_auth_signing_alg_values_supported, ['RS256', 'ES256'])
   assert.equal((await call('GET', '/mcp')).status, 405)
   assert.equal((await call('DELETE', '/mcp')).status, 405)
   const bad = await call('POST', '/mcp', { token: 'nope', body: {} })
@@ -209,6 +210,72 @@ test('apps that name themselves with a client ID document', async () => {
   assert.equal((await call('GET', '/authorize?' + new URLSearchParams(params('https://evil.example/doc2', 'javascript:alert(1)')))).status, 400)
   const gone = await call('GET', '/authorize?' + new URLSearchParams(params('https://nowhere.example/doc', to)))
   assert.equal(gone.status, 400); assert.ok(gone.t.includes('couldn’t check this app'))
+})
+
+// Shaped like ChatGPT's document: it prefers a signed note (private_key_jwt) and also offers PKCE alone.
+const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }), ec = generateKeyPairSync('ec', { namedCurve: 'P-256' }), other = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const jwk = (k, kid, alg) => ({ ...k.publicKey.export({ format: 'jwk' }), kid, alg, use: 'sig' })
+const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url')
+const note = (claims, { k = rsa, kid = 'r1', alg = 'RS256' } = {}) => {
+  const data = b64({ alg, kid, typ: 'JWT' }) + '.' + b64(claims)
+  return data + '.' + signWith('sha256', Buffer.from(data), alg === 'ES256' ? { key: k.privateKey, dsaEncoding: 'ieee-p1363' } : k.privateKey).toString('base64url')
+}
+const chat = 'https://chat.example/oauth/client.json', back = 'https://chat.example/connector_platform_oauth_redirect'
+const chatDoc = (o = {}) => ({ client_id: chat, client_uri: 'https://chat.example/', redirect_uris: [back], client_name: 'Chat Example', token_endpoint_auth_method: 'private_key_jwt',
+  token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'], grant_types: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'], response_types: ['code'],
+  token_endpoint_auth_signing_alg: 'RS256', jwks_uri: 'https://chat.example/oauth/jwks.json', ...o })
+docs['https://chat.example/oauth/jwks.json'] = { keys: [jwk(rsa, 'r1', 'RS256'), jwk(ec, 'e1', 'ES256')] }
+const claimsFor = (client, o = {}) => ({ iss: client, sub: client, aud: B + '/token', exp: Math.floor(Date.now() / 1000) + 300, iat: Math.floor(Date.now() / 1000), jti: randomUUID(), ...o })
+const signed = (client_assertion, o = {}) => ({ client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion, ...o })
+/** Through /authorize, Approve on the phone, and back with a code. */
+async function approved(p, name) {
+  const { wait } = await open(p), ask = (await call('GET', '/api/asks', { token: phone })).j.asks.find(a => a.name === name)
+  await call('POST', `/api/asks/${ask.id}`, { token: phone, body: { approve: true } })
+  const u = new URL((await call('GET', wait)).h.get('location')); assert.equal(u.searchParams.get('iss'), B)
+  return u.searchParams.get('code')
+}
+const swapAs = (p, grant, extra) => form('/token', { grant_type: 'authorization_code', code: grant, client_id: p.client_id, redirect_uri: p.redirect_uri, code_verifier: verifier, resource: B + '/mcp', ...extra })
+
+test('an app that proves itself with a signed note, like ChatGPT', async () => {
+  docs[chat] = chatDoc()
+  const p = { ...params(chat, back), scope: 'read' }, grant = await approved(p, 'Chat Example')
+  const refused = { 'another key': note(claimsFor(chat), { k: other }), 'another audience': note(claimsFor(chat, { aud: 'https://elsewhere.example/token' })),
+    'run out': note(claimsFor(chat, { exp: Math.floor(Date.now() / 1000) - 5 })), 'good for days': note(claimsFor(chat, { exp: Math.floor(Date.now() / 1000) + 3 * 86400 })),
+    'another sender': note(claimsFor(chat, { iss: 'https://evil.example/client.json' })), 'another subject': note(claimsFor(chat, { sub: 'someone' })),
+    'no signature': note(claimsFor(chat)).replace(/\.[^.]+$/, '.'), 'alg none': b64({ alg: 'none' }) + '.' + b64(claimsFor(chat)) + '.x' }
+  for (const [why, jwt] of Object.entries(refused)) {
+    const r = await swapAs(p, grant, signed(jwt)); assert.equal(r.status, 401, why); assert.equal(r.j.error, 'invalid_client', why)
+  }
+  assert.equal((await swapAs(p, grant, signed(note(claimsFor(chat)), { client_assertion_type: 'urn:other' }))).status, 401, 'another kind of assertion')
+  const first = note(claimsFor(chat)), t = await swapAs(p, grant, signed(first))
+  assert.equal(t.status, 200, 'a refused note doesn’t spend the code'); assert.equal(t.j.scope, 'read')
+  assert.equal((await rpc(t.j.access_token, 'tools/list')).status, 200)
+  const again = await form('/token', { grant_type: 'refresh_token', refresh_token: t.j.refresh_token, client_id: chat, ...signed(first) })
+  assert.equal(again.status, 401, 'a note works once')
+  const es = note(claimsFor(chat, { aud: B }), { k: ec, kid: 'e1', alg: 'ES256' })
+  const n = await form('/token', { grant_type: 'refresh_token', refresh_token: t.j.refresh_token, ...signed(es) })
+  assert.equal(n.status, 200, 'ES256, our issuer as audience, and the note standing in for client_id')
+  // The same app without a note: its document offers none, so PKCE alone is enough.
+  const plain = await swapAs(p, await approved(p, 'Chat Example')); assert.equal(plain.status, 200)
+  assert.equal((await form('/token', { grant_type: 'refresh_token', refresh_token: plain.j.refresh_token, client_id: chat })).status, 200)
+  assert.equal((await call('GET', '/api/state', { token: phone })).j.apps.filter(a => a.name === 'Chat Example').length, 1)
+})
+
+test('an app whose document allows only a signed note needs one, and secrets are never offered', async () => {
+  const id = 'https://strict.example/client.json', to2 = 'https://strict.example/back'
+  docs[id] = chatDoc({ client_id: id, client_name: 'Strict', redirect_uris: [to2], token_endpoint_auth_methods_supported: ['private_key_jwt'] })
+  const p = params(id, to2), grant = await approved(p, 'Strict')
+  assert.equal((await swapAs(p, grant)).j.error, 'invalid_client', 'no note')
+  assert.equal((await swapAs(p, grant, signed(note(claimsFor(id))))).status, 200)
+  const page = async (m, i) => { docs[i] = { client_id: i, client_name: 'X', redirect_uris: [to2], ...m }; return call('GET', '/authorize?' + new URLSearchParams(params(i, to2))) }
+  for (const [m, i] of [[{ token_endpoint_auth_method: 'client_secret_basic' }, 'https://secret.example/a'], [{ token_endpoint_auth_method: 'client_secret_post', token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic'] }, 'https://secret.example/b'],
+    [{ token_endpoint_auth_method: 'private_key_jwt' }, 'https://secret.example/no-keys']]) {
+    const r = await page(m, i); assert.equal(r.status, 400, i); assert.ok(r.t.includes('signs in a way Noop+ doesn’t offer'), i)
+  }
+  // Claude's document says none, so a note from it is refused rather than taken on trust.
+  const claudeId = 'https://claude.ai/oauth/claude-code-client-metadata'
+  assert.equal((await form('/token', { grant_type: 'refresh_token', refresh_token: 'x', client_id: claudeId, ...signed(note(claimsFor(claudeId))) })).status, 401)
+  assert.equal((await form('/token', { grant_type: 'refresh_token', refresh_token: 'x', ...signed(note(claimsFor('https://unknown.example/c'))) })).j.error, 'invalid_client')
 })
 
 test('client ID documents are only read from public https addresses', async () => {
