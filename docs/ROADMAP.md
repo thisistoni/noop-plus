@@ -41,6 +41,9 @@ New on 19 Dec:
 
 - [ ] A sleep or nap no longer ends at the minute the app is opened when the person was already up: the few waking minutes at the end of the data are no longer folded into the sleep, so the end is where the waking began. Before, it only moved back once about 13 minutes of waking had arrived. Shown with made-up data in the engine's tests; to be seen on the phone after the next nap or night
 - [ ] Still open there: up for three minutes or less before opening (the end can sit up to a couple of minutes late until the next sync), waking minutes with the wrist held still, getting up and taking the strap off right away, and straps that send no movement
+- [ ] The strap's battery can drain two to three times faster with "Share your heart rate" on: the setting is stored on the strap, so it keeps broadcasting heart rate with the app closed. Seen on one MG strap from the strap's own battery log; to be proven by switching it off for a day or two and comparing. If it holds: say so on the sharing page, or switch sharing on only for a workout
+- [ ] The ECG unlock setting (`enable_raw_data_w_ecg`) is written to the strap on the first ECG and never taken back. Whether it costs battery is unknown; test after the sharing test, then take it back after a recording if it does
+- [ ] The strap page could show the drain itself: percent per day of this charge against earlier charges (the strap's battery log is already stored, `batterySamples`, `BatteryEstimator`), and say when it is well above the usual
 
 New on 17 Dec:
 
