@@ -165,7 +165,7 @@ struct RootView: View {
             if CommandLine.arguments.contains("--demo-day") { await Debug.day(model, store) }
             if CommandLine.arguments.contains("--demo-heart") { await Debug.heart(model, store) }
             if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
-            if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
+            if CommandLine.arguments.contains("--demo-live"), !CommandLine.arguments.contains("--tour") { Debug.connected(model) }
             if let b = Debug.arg("--demo-battery").flatMap(Double.init) { model.live.batteryPct = b; model.live.charging = CommandLine.arguments.contains("--demo-charging") }
             // `--demo-pack 64`: a battery pack on the strap, that full.
             if let b = Debug.arg("--demo-pack").flatMap(Double.init) { model.live.packSocPct = b }
@@ -187,6 +187,7 @@ struct RootView: View {
             }
             if Debug.scroll > 0 { try? await Task.sleep(for: .seconds(1.5)); Debug.scrollAll(Debug.scroll) }
         }
+        .task { if CommandLine.arguments.contains("--tour") { await tour() } }
         .formulaSheet($sheet)
         #endif
     }
@@ -439,6 +440,29 @@ struct AskGlyph: View {
 }
 
 #if DEBUG
+extension RootView {
+    /// `--tour`: one calm walk through the app for a screen film, from the opening on. Moves by itself, taps nothing.
+    @MainActor fileprivate func tour() async {
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func go(_ t: Tab) { withAnimation(.snappy(duration: 0.35)) { tab = t } }
+        func day(_ o: Int) { NotificationCenter.default.post(name: Debug.film, object: o) }
+        // A live heart rate from the first frame, not two seconds in.
+        if CommandLine.arguments.contains("--demo-live") { Debug.connected(model) }
+        while !store.loaded || !Curtain.shared.open { try? await Task.sleep(for: .milliseconds(30)) }
+        await wait(Debug.tourWait("open", 3.6))
+        await Debug.glide(Debug.tourWait("today", 630), 3.6); await wait(4.2)
+        await Debug.glide(0, 1.6); await wait(1.0)
+        day(1); await wait(2.4); day(2); await wait(2.4); day(0); await wait(1.8)
+        go(.sleep); await wait(2.4)
+        await Debug.glide(Debug.tourWait("sleep", 300), 1.8); await wait(2.4)
+        go(.body); await wait(4.6)
+        go(.today); await wait(1.4)
+        if let d = store.day(0) { sheet = .recovery(d) }; await wait(5.5)
+        sheet = nil; await wait(3)
+        print("TOUR done")
+    }
+}
+
 /// `--faces` shows the widgets in their real sizes.
 /// `--rings`: every state a score ring can be in, side by side.
 private struct RingStates: View {
@@ -791,6 +815,28 @@ enum Debug {
         guard let a = arg("--bring")?.split(separator: ":", maxSplits: 1), a.count == 2, let s = ImportSource(rawValue: String(a[0])) else { return }
         await Importer.shared.start(s, URL(fileURLWithPath: String(a[1])), model)
         print("BRING", Importer.shared.done as Any)
+    }
+    /// `--tour-open 3`, `--tour-today1 600` …: the tour's waits and scroll points, to tune it without building again.
+    static func tourWait(_ k: String, _ v: Double) -> Double { arg("--tour-\(k)").flatMap(Double.init) ?? v }
+    /// The page in front scrolled to `y` over `s` seconds, eased in and out, a frame at a time, as a slow finger would.
+    @MainActor static func glide(_ y: Double, _ s: Double) async {
+        var all: [UIScrollView] = []
+        func walk(_ v: UIView) { if let x = v as? UIScrollView, x.contentSize.height > x.bounds.height + 40, x.bounds.width > 300 { all.append(x) }; v.subviews.forEach(walk) }
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).filter { !$0.isHidden }.forEach(walk)
+        // The one showing: on screen, not hidden, the biggest.
+        guard let sv = all.filter({ v in
+            guard let w = v.window else { return false }
+            var p: UIView? = v; while let q = p { if q.isHidden || q.alpha < 0.01 { return false }; p = q.superview }
+            return v.convert(v.bounds, to: w).intersects(w.bounds.insetBy(dx: 10, dy: 10)) && abs(v.convert(v.bounds, to: w).minX) < 5
+        }).max(by: { $0.bounds.height < $1.bounds.height }) else { return }
+        let top = -sv.adjustedContentInset.top, end = max(top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
+        let from = sv.contentOffset.y, to = min(end, top + y), start = CACurrentMediaTime()
+        while true {
+            let f = min(1, (CACurrentMediaTime() - start) / s), e = f < 0.5 ? 4 * f * f * f : 1 - pow(-2 * f + 2, 3) / 2
+            sv.contentOffset = CGPoint(x: sv.contentOffset.x, y: from + (to - from) * e)
+            if f >= 1 { break }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
     }
     @MainActor static func scrollAll(_ y: CGFloat) {
         func walk(_ v: UIView) { if let s = v as? UIScrollView { let end = max(0, s.contentSize.height + s.adjustedContentInset.bottom + s.adjustedContentInset.top - s.bounds.height); s.setContentOffset(CGPoint(x: 0, y: min(y, end) - s.adjustedContentInset.top), animated: true) }; v.subviews.forEach(walk) }
