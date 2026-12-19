@@ -104,7 +104,7 @@ The log shows a code. Enter it in the app under Settings, Your server. The [serv
 
 You need an iPhone with iOS 17 or later and a **WHOOP 4.0, 5.0 or MG**. Noop+ is developed on an MG.
 
-**With Feather, Sideloadly, AltStore or a similar app.** Take `Noop+.ipa` from [Releases](https://github.com/thisistoni/noop-plus/releases) once there is one, or build it yourself. You need Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+**With Feather, Sideloadly, AltStore or a similar app.** Take `Noop+.ipa` from [Releases](https://github.com/thisistoni/noop-plus/releases/latest), or build it yourself. You need Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```sh
 git clone https://github.com/thisistoni/noop-plus && cd noop-plus

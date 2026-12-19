@@ -104,7 +104,9 @@ From before:
 ## Before the first release
 
 - [ ] Everything under "not yet proven" tried at least once
-- [ ] Publish the release with the .ipa
+- [x] Publish the release with the .ipa: 0.1.0 went out on 19 Dec, ahead of the line above, with what is unproven said in the release notes
+- [ ] Install that .ipa once through Feather, Sideloadly or AltStore and see that widgets and Apple Health work when the tool signs it; so far the app only went onto a phone from Xcode and TestFlight
+- [ ] Have someone pair a WHOOP 4.0 or 5.0; only an MG has been tried
 
 ## Decided against
 
