@@ -54,6 +54,7 @@ struct MomentsView: View {
     @ObservedObject private var notes = Moments.shared
     @ObservedObject private var spells = SpellStore.shared
     @State private var open: Marked?
+    @State private var lasting: Lasting?
     /// A moment, or a stretch of a lasting thing (in the month it started).
     private enum Item: Hashable { case moment(Date), stretch(String, Spell); var at: Date { switch self { case .moment(let d): d; case .stretch(_, let s): Date(timeIntervalSince1970: s.start) } } }
     var body: some View {
@@ -70,13 +71,35 @@ struct MomentsView: View {
                     ForEach(Array(m.value.sorted { $0.at > $1.at }.enumerated()), id: \.element) { i, x in
                         switch x {
                         case .moment(let d): MomentRow(at: d, day: true, first: i == 0) { open = Marked(at: d) }
-                        case .stretch(let n, let s): Row(n, s.end.map { "\(Fmt.string(x.at, "EEE d MMM, HH:mm")) to \(Fmt.string(Date(timeIntervalSince1970: $0), "EEE d MMM, HH:mm"))" } ?? "Since \(Fmt.string(x.at, "EEE d MMM, HH:mm"))", first: i == 0)
+                        case .stretch(let n, let s): Row(n, Lasting(name: n, s: s).span, first: i == 0) { lasting = Lasting(name: n, s: s) }
                         }
                     }
                 }
             }
         }
         .sheet(item: $open) { m in Sheet { MomentSheet(mark: m) } }
+        .sheet(item: $lasting) { l in Sheet { LastingSheet(l: l) } }
+    }
+}
+
+/// One stretch of a lasting thing, from "All entries".
+struct Lasting: Identifiable {
+    let name: String, s: Spell
+    var id: String { "\(name) \(s.start)" }
+    var span: String {
+        let f = { (t: Double) in Fmt.string(Date(timeIntervalSince1970: t), "EEE d MMM, HH:mm") }
+        return s.end.map { "\(f(s.start)) to \(f($0))" } ?? "Since \(f(s.start))"
+    }
+}
+
+/// A stretch logged by mistake goes from here; one that's on ends with it.
+struct LastingSheet: View {
+    let l: Lasting
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        Text(l.name).font(.g(20, .medium)).tracking(-0.2).accessibilityAddTraits(.isHeader)
+        Text(l.span).font(.g(15)).monospacedDigit().foregroundStyle(C.sub).padding(.top, 4)
+        Button("Delete") { Haptic.tick(); SpellStore.shared.remove(named: l.name, l.s); dismiss() }.font(.g(17, .medium)).foregroundStyle(C.runDownText).frame(maxWidth: .infinity, minHeight: 52).buttonStyle(Press()).padding(.top, 14)
     }
 }
 

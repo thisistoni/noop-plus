@@ -136,6 +136,62 @@ final class SpellsAndDebtTests: XCTestCase {
         XCTAssertEqual(Spells.shiftWake(sleepEnds: [end, 500], spells: [s], calendar: c), ((comps.hour! * 60 + comps.minute!) / 5) * 5)
     }
 
+    // A day taken out or put in on an earlier day: `days` loses or gains exactly that day.
+    private var vienna: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Vienna")!; return c }
+    private func t(_ d: Int, _ h: Int, month: Int = 12) -> Double { vienna.date(from: DateComponents(year: 2026, month: month, day: d, hour: h))!.timeIntervalSince1970 }
+    private func day(_ d: Int, month: Int = 12) -> Date { vienna.date(from: DateComponents(year: 2026, month: month, day: d, hour: 12))! }
+    private let now = Date(timeIntervalSince1970: 1_797_760_000)   // the morning of 20 Dec 2026 in Vienna
+    private func days(_ s: [Spell]) -> [String] { Spells.days(s, now: now, calendar: vienna).sorted() }
+
+    func testCutInsideTheDayLeavesNothing() {
+        XCTAssertEqual(Spells.cut([Spell(start: t(11, 9), end: t(11, 20))], day: day(11), now: now, calendar: vienna), [])
+    }
+    func testCutAtTheStartMiddleAndEnd() {
+        let s = [Spell(start: t(10, 9), end: t(12, 20))]
+        let first = Spells.cut(s, day: day(10), now: now, calendar: vienna)
+        XCTAssertEqual(days(first), ["2026-12-11", "2026-12-12"]); XCTAssertEqual(first.last?.end, t(12, 20))
+        let middle = Spells.cut(s, day: day(11), now: now, calendar: vienna)
+        XCTAssertEqual(middle.count, 2); XCTAssertEqual(days(middle), ["2026-12-10", "2026-12-12"])
+        XCTAssertEqual(middle[0].start, t(10, 9)); XCTAssertEqual(middle[1].end, t(12, 20))
+        let last = Spells.cut(s, day: day(12), now: now, calendar: vienna)
+        XCTAssertEqual(days(last), ["2026-12-10", "2026-12-11"]); XCTAssertEqual(last[0].start, t(10, 9))
+    }
+    func testCutAnOpenOneOnItsFirstDayStaysOn() {
+        let cut = Spells.cut([Spell(start: t(18, 14))], day: day(18), now: now, calendar: vienna)
+        XCTAssertEqual(cut, [Spell(start: t(19, 0))]); XCTAssertTrue(cut[0].open)
+        XCTAssertEqual(days(cut), ["2026-12-19", "2026-12-20"])
+    }
+    func testCutLeavesOthersAlone() {
+        let s = [Spell(start: t(1, 9), end: t(3, 9)), Spell(start: t(10, 9), end: t(12, 20))]
+        XCTAssertEqual(Spells.cut(s, day: day(2), now: now, calendar: vienna)[2], s[1])
+    }
+    func testAddNextToOneJoinsIt() {
+        let s = [Spell(start: t(10, 9), end: t(12, 20))]
+        let after = Spells.add(s, day: day(13), now: now, calendar: vienna)
+        XCTAssertEqual(after, [Spell(start: t(10, 9), end: t(14, 0) - 1)])
+        let before = Spells.add(s, day: day(9), now: now, calendar: vienna)
+        XCTAssertEqual(before, [Spell(start: t(9, 0), end: t(12, 20))])
+        // A gap of one day filled joins both sides, and an open one stays open.
+        let gap = Spells.add([Spell(start: t(5, 9), end: t(7, 9)), Spell(start: t(9, 9))], day: day(8), now: now, calendar: vienna)
+        XCTAssertEqual(gap, [Spell(start: t(5, 9))])
+        // Far from any: a day on its own.
+        let alone = Spells.add(s, day: day(1), now: now, calendar: vienna)
+        XCTAssertEqual(days(alone), ["2026-12-01", "2026-12-10", "2026-12-11", "2026-12-12"])
+    }
+    func testOnADSTDay() {
+        // 29 March 2026 has 23 hours in Vienna, 25 October 2026 has 25.
+        for (d, m) in [(29, 3), (25, 10)] {
+            let s = [Spell(start: t(d - 1, 9, month: m), end: t(d + 1, 9, month: m))]
+            let key = String(format: "2026-%02d-%02d", m, d)
+            let cut = Spells.cut(s, day: day(d, month: m), now: now, calendar: vienna)
+            XCTAssertEqual(Set(days(cut)), Set(days(s)).subtracting([key]))
+            XCTAssertEqual(cut[1].start, vienna.date(byAdding: .day, value: 1, to: vienna.startOfDay(for: day(d, month: m)))!.timeIntervalSince1970)
+            let back = Spells.add(cut, day: day(d, month: m), now: now, calendar: vienna)
+            XCTAssertEqual(days(back), days(s)); XCTAssertEqual(back.count, 1)
+            XCTAssertEqual(days(Spells.add([], day: day(d, month: m), now: now, calendar: vienna)), [key])
+        }
+    }
+
     func testDebtStopsAtOneNightsNeed() {
         var d = 0.0
         for _ in 0..<10 { d = SleepBook.debt(after: d, need: 480, slept: 0) }

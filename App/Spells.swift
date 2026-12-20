@@ -35,6 +35,18 @@ import WhoopStore
     }
     /// Ends it, if it's on: for a lasting one that became a usual one.
     func end(named n: String) { if current(named: n) != nil { toggle(named: n) } }
+    /// An earlier day: takes it out of the stretches, or puts it in (`Spells.cut`, `Spells.add`).
+    func flip(named n: String, day: Date) {
+        let all = Spells.load(named: n), d = Calendar.current.startOfDay(for: day)
+        save(all, Spells.days(all).contains(Repository.localDayKey(d)) ? Spells.cut(all, day: d) : Spells.add(all, day: d), named: n, from: d)
+    }
+    /// Takes one stretch away; one that's on ends with it.
+    func remove(named n: String, _ s: Spell) { let all = Spells.load(named: n); save(all, all.filter { $0 != s }, named: n, from: Date(timeIntervalSince1970: s.start)) }
+    private func save(_ old: [Spell], _ new: [Spell], named n: String, from: Date) {
+        guard new != old else { return }
+        Spells.save(new, named: n); reload()
+        if let k = Spells.kind(n) { changed?(k, from) }
+    }
     private func reload() { ill = Spells.current(.ill); shift = Spells.current(.shift); own = Self.openOwn(); version += 1 }
 
     /// The stretches of each lasting thing on the list or taken off, by its name on the list. Ill left out with `ill: false`.
@@ -71,18 +83,24 @@ import WhoopStore
     }
 }
 
-/// The lasting ones after the things to log. On Today one tap starts it and another ends it; on an earlier day the
-/// ones that were on that day show, lit, and nothing else.
+/// The lasting ones after the things to log. On Today one tap starts it and another ends it; on an earlier day they're
+/// lit when they were on that day, and a tap takes the day out of it or puts it in, so a wrong one can be put right.
 struct SpellChips: View {
     var day: Day?                           // an earlier day; nil for today
     @ObservedObject private var spells = SpellStore.shared
     @ObservedObject private var tags = Tags.shared
     var body: some View {
         if let day {
-            ForEach(spells.on(day.key), id: \.self) { name in
-                Text(name).font(.g(15, .medium)).lineLimit(1).truncationMode(.middle).padding(.horizontal, 16).frame(minWidth: 44).frame(height: 44)
-                    .background(.white, in: Capsule()).foregroundStyle(.black)
-                    .accessibilityLabel("\(name) on this day")
+            let on = spells.on(day.key)
+            // One taken off the list stays here on the days it was on, so they can be taken out.
+            ForEach(tags.lasting + tags.off.filter { tags.isLasting($0) && on.contains($0) }, id: \.self) { name in
+                let lit = on.contains(name)
+                Button { Haptic.tick(); withAnimation(.snappy(duration: 0.2)) { spells.flip(named: name, day: day.date) } } label: {
+                    Text(name).font(.g(15, .medium)).lineLimit(1).truncationMode(.middle).padding(.horizontal, 16).frame(minWidth: 44).frame(height: 44)
+                        .background(lit ? .white : C.card, in: Capsule()).foregroundStyle(lit ? .black : .white).contentTransition(.opacity)
+                }
+                .buttonStyle(Press())
+                .accessibilityLabel(lit ? "\(name), on this day" : name).accessibilityHint(lit ? "Takes this day out of it" : "Puts this day in it")
             }
         } else {
             // One that's on stays here, also when it was taken off the list, so it can be ended.

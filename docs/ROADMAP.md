@@ -48,6 +48,7 @@ New on 19 Dec:
 - [ ] The row on Today is "Your log" (was "What it does"), and "Things to log" is a button at the top of that page
 - [ ] Server: `marked` (the lasting things on a day) is passed through by `get_days` only; `get_habit_effect` and `list_options` don't know it yet
 - [ ] Lasting things can't be reordered on "Things to log" (the usual ones can)
+- [ ] A lasting thing logged by mistake can be put right: on an earlier day Today shows the lasting chips as buttons (lit when on that day), and a tap takes that day out of it or puts it in; in "All entries" a tap on a stretch opens it with Delete. Ill changes rebuild the scores and the normal. The cutting and joining are proven in the engine's tests (also on DST days); in the simulator the results were seen through launch switches, not a tap, and nothing yet on the phone
 - [ ] Server: ChatGPT's sign-in is accepted. Its client ID document asks for `private_key_jwt`, which the server refused with "This app signs in a way Noop+ doesn't offer"; now it checks ChatGPT's signed note against the keys it publishes, or takes PKCE alone when ChatGPT sends no note, and says it offers both. Proven only with the server's tests and a made-up ChatGPT-shaped app; not yet seen working with the real ChatGPT
 
 New on 17 Dec:

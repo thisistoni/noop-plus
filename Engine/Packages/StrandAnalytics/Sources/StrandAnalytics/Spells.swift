@@ -49,6 +49,32 @@ public enum Spells {
         return out
     }
 
+    /// Takes one day out of a set of spells, as `days` counts days: one inside it goes, one across it is cut short
+    /// at either end or split in two, and an open one that began on it begins on the next day and stays on.
+    public static func cut(_ s: [Spell], day: Date, now: Date = Date(), calendar: Calendar = .current) -> [Spell] {
+        let a = calendar.startOfDay(for: day), k0 = a.timeIntervalSince1970
+        guard let k1 = calendar.date(byAdding: .day, value: 1, to: a)?.timeIntervalSince1970 else { return s }
+        return s.flatMap { x -> [Spell] in
+            let to = x.end ?? now.timeIntervalSince1970
+            guard x.start < k1, to >= k0 else { return [x] }                   // doesn't cover it
+            return (x.start < k0 ? [Spell(start: x.start, end: max(x.start, k0 - 1))] : [])
+                + (to >= k1 ? [Spell(start: k1, end: x.end)] : [])
+        }
+    }
+    /// Puts one day into a set of spells: a spell over that whole day, joined with the ones on the day before, on it or
+    /// after, so `days` gains that day and nothing else.
+    public static func add(_ s: [Spell], day: Date, now: Date = Date(), calendar: Calendar = .current) -> [Spell] {
+        let a = calendar.startOfDay(for: day)
+        guard let b = calendar.date(byAdding: .day, value: 1, to: a), let before = calendar.date(byAdding: .day, value: -1, to: a),
+              let after = calendar.date(byAdding: .day, value: 2, to: a) else { return s }
+        let new = Spell(start: a.timeIntervalSince1970, end: b.timeIntervalSince1970 - 1)
+        // Touches it: covers the day before, the day itself or the day after.
+        let touch = s.filter { $0.start < after.timeIntervalSince1970 && ($0.end ?? now.timeIntervalSince1970) >= before.timeIntervalSince1970 }
+        let all = touch + [new], open = all.contains(where: \.open)
+        let joined = Spell(start: all.map(\.start).min()!, end: open ? nil : all.compactMap(\.end).max())
+        return (s.filter { !touch.contains($0) } + [joined]).sorted { $0.start < $1.start }
+    }
+
     // MARK: By name
 
     /// Ill and Night shift by the names they have on the list; any other name is one of their own.

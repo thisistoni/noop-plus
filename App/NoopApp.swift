@@ -154,6 +154,12 @@ struct RootView: View {
                 let k = x.split(separator: ":")
                 SpellStore.shared.start(named: String(k[0]), at: Calendar.current.date(byAdding: .day, value: -(k.count > 1 ? Int(k[1]) ?? 0 : 0), to: Date()) ?? Date())
             }
+            // `--spell-flip "Ill:2"`: as a tap on Ill on the day two days back. `--spell-remove Ill`: as Delete on its newest stretch in "All entries".
+            for x in (Debug.arg("--spell-flip") ?? "").split(separator: ",") {
+                let k = x.split(separator: ":")
+                SpellStore.shared.flip(named: String(k[0]), day: Calendar.current.date(byAdding: .day, value: -(k.count > 1 ? Int(k[1]) ?? 0 : 0), to: Date()) ?? Date())
+            }
+            if let n = Debug.arg("--spell-remove"), let s = Spells.load(named: n).last { SpellStore.shared.remove(named: n, s) }
             // `--answer-ask yes|no`: answers the newest waiting sign-in, to test it without tapping.
             if let y = Debug.arg("--answer-ask") {
                 await server.checkAsks(); try? await Task.sleep(for: .seconds(2))
