@@ -278,6 +278,20 @@ public enum SleepStageTotals {
 
     /// The target midsleep time-of-day (seconds) the scorer aligns to: the learned `habitualMidsleepSec`
     /// when supplied (a late/shift sleeper's real bedtime), else the cold-start overnight-band center.
+    /// Noop+: sleep shorter than this, far from the usual hours of sleep, is a nap even when the day has nothing else.
+    public static let napMaxSec = 3 * 3_600
+
+    /// Noop+: whether a stretch of sleep can only be a nap: under three hours, with its middle five hours or more
+    /// from the usual middle of the night. Sitting still in the dark looks like sleep to the strap, so on a day whose
+    /// night wasn't recorded an evening at the cinema became the night, with a sleep score and a recovery of its own.
+    /// Three hours is also what the step cycles ask of a main sleep. Someone who sleeps by day has their own usual
+    /// middle after two weeks, and before that a day's sleep of three hours or more is still their night.
+    public static func isNap(asleepSec: Int, start: Int, end: Int, offsetSec: Int, habitualMidsleepSec: Int?) -> Bool {
+        asleepSec < napMaxSec
+            && circularDistanceSec(localSecOfDay(start + (end - start) / 2, offsetSec: offsetSec),
+                                   targetMidsleepSec(habitualMidsleepSec)) >= alignmentZeroSec
+    }
+
     static func targetMidsleepSec(_ habitualMidsleepSec: Int?) -> Int {
         habitualMidsleepSec ?? coldStartAnchorSec
     }
@@ -382,10 +396,16 @@ public enum SleepStageTotals {
     /// bare `mainNightIndex` would pick — byte-identical to the old behaviour for the common case. Pure +
     /// deterministic; shares the `bridgedNightGroups` pass + `mainNightIndex` so the bridged pick stays
     /// cross-platform stable. (#561)
+    ///
+    /// Noop+: nil as well when all the day has is a nap (`isNap`).
     public static func mainNightGroupIndices(_ blocks: [NightBlock], offsetSec: Int,
                                              habitualMidsleepSec: Int? = nil) -> [Int]? {
         guard !blocks.isEmpty else { return nil }
-        let all = bridgedNightGroups(blocks, offsetSec: offsetSec)
+        let all = bridgedNightGroups(blocks, offsetSec: offsetSec).filter { g in
+            !isNap(asleepSec: g.indices.reduce(0) { $0 + blocks[$1].durationS },
+                   start: g.indices.map { blocks[$0].start }.min() ?? 0, end: g.indices.map { blocks[$0].end }.max() ?? 0,
+                   offsetSec: offsetSec, habitualMidsleepSec: habitualMidsleepSec)
+        }
         // Rebuild each group's bridged span for scoring: sorted-ascending fragments make the span
         // (first start, running-max end) — identical to the span the one-pass loop accumulated.
         let bridgedSpans = all.map { g -> NightBlock in
@@ -649,6 +669,12 @@ public enum SleepStageTotals {
             }
             groups.append([idx])
             groupEnd.append(effEnd(b))
+        }
+        // Noop+: the same naps are left out as in `mainNightGroupIndices`.
+        groups = groups.filter { g in
+            !isNap(asleepSec: g.reduce(0) { $0 + effEnd(blocks[$1]) - onset(blocks[$1]) },
+                   start: g.map { onset(blocks[$0]) }.min() ?? 0, end: g.map { effEnd(blocks[$0]) }.max() ?? 0,
+                   offsetSec: offsetSec, habitualMidsleepSec: habitualMidsleepSec)
         }
         // Score each bridged group by its FIRST fragment's onset + the group's SUMMED decoded minutes, via
         // the same per-stages scorer (asleep minutes + alignment), so the pick matches the bare path on a

@@ -29,8 +29,8 @@ struct HistoryView: View {
                 Button("Show earlier weeks") { Haptic.tick(); withAnimation(.snappy) { weeks += 5 } }
                     .font(.g(17, .medium)).frame(maxWidth: .infinity, minHeight: 52).buttonStyle(Press())
             }
-            Row("Week by week", "Training, recovery and sleep side by side") { path.append(.week(0)) }.padding(.top, 14)
-            Row("Month by month", "The whole month at a glance, and as a PDF") { path.append(.month(0)) }
+            Row("Week by week") { path.append(.week(0)) }.padding(.top, 14)
+            Row("Month by month") { path.append(.month(0)) }
             summary
         }
         .onAppear { withAnimation(calm ? nil : .spring(duration: 0.8)) { drawn = true } }

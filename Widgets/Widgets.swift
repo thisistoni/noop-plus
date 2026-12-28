@@ -5,7 +5,7 @@ import WidgetKit
 
 @main struct NoopWidgets: WidgetBundle {
     var body: some Widget {
-        ScoresWidget(); SleepWidget(); HeartWidget(); WorkoutActivity()
+        ScoresWidget(); SleepWidget(); HeartWidget(); LogWidget(); WorkoutActivity()
         if #available(iOS 18, *) { WorkoutControl(); MomentControl() }
     }
 }
@@ -49,6 +49,26 @@ struct HeartWidget: Widget {
         StaticConfiguration(kind: "heart", provider: Reader()) { e in Sized { HeartFace(g: e.g, f: $0) }.containerBackground(.black, for: .widget) }
             .configurationDisplayName("Heart rate").description("Your last 24 hours.")
             .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
+    }
+}
+// MARK: The log
+
+struct LogEntry: TimelineEntry { let date: Date; let log: [Glance.Logged] }
+struct LogReader: TimelineProvider {
+    private func at(_ d: Date) -> LogEntry { LogEntry(date: d, log: Glance.load()?.log(at: d, LogQueue.all()) ?? []) }
+    func placeholder(in c: Context) -> LogEntry { LogEntry(date: .now, log: Glance.sample.log ?? []) }
+    func getSnapshot(in c: Context, completion: @escaping (LogEntry) -> Void) { let e = at(.now); completion(c.isPreview && e.log.isEmpty ? placeholder(in: c) : e) }
+    func getTimeline(in c: Context, completion: @escaping (Timeline<LogEntry>) -> Void) {
+        // At midnight the counts start again.
+        let k = Calendar.current, next = k.date(byAdding: .day, value: 1, to: k.startOfDay(for: .now)) ?? .now + 86_400
+        completion(Timeline(entries: [at(.now), at(next)], policy: .after(next)))
+    }
+}
+struct LogWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "log", provider: LogReader()) { e in Sized { LogFace(log: e.log, f: $0) }.containerBackground(.black, for: .widget) }
+            .configurationDisplayName("Log").description("Coffee, a sauna: one tap when it happens.")
+            .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
 // MARK: The running workout

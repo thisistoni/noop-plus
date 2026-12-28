@@ -159,11 +159,11 @@ private struct DayContent: View {
             Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others") { path.append(.bring) }.padding(.top, 24)
         }
         if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
+        if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
-        if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
         if let p = Poster.day(d, store) {
-            Row("Share this day", "Your three rings as a picture") { poster = p }.padding(.top, 24).posterSheet($poster)
+            Row("Share this day") { poster = p }.padding(.top, 24).posterSheet($poster)
                 #if DEBUG
                 .task { if Debug.arg("--poster-sheet") == "rings" { try? await Task.sleep(for: .seconds(3)); poster = p } }
                 #endif
@@ -266,7 +266,7 @@ private struct DayContent: View {
         if target != nil || bed != nil || ill {
             Section2("Today’s plan")
             if ill {
-                Row("Rest while you’re ill", "No strain target until you’re better. Tap Ill under Log to end it.", first: true)
+                Row("Rest while you’re ill", "No strain target until you’re better. Tap Ill in your log to end it.", first: true)
             }
             if let t = target, let r = d.recovery {
                 let done = r >= 34 && Int((strain ?? 0).rounded()) >= t.lowerBound
@@ -627,9 +627,9 @@ private struct DayChart: View {
             if x.workouts.isEmpty { Row("No workout", d.offset == 0 ? "In the last 24 hours" : "", glyph: (.any, C.faint)) }
             if let m = d.sleepMin, let n = d.night {
                 Row("Slept \(Fmt.hours(m))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
-                ForEach(d.naps, id: \.start) { n in
-                    Row("Also slept \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
-                }
+            }
+            ForEach(d.naps, id: \.start) { n in
+                Row("\(d.night == nil ? "Napped" : "Also slept") \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
             }
         }
         .padding(.top, 14)

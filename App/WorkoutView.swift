@@ -144,7 +144,7 @@ struct WorkoutView: View {
     }
 
     /// The last ten of the same sport before this one.
-    private var earlier: [WorkoutRow] { Array(store.workouts.map(\.row).filter { $0.sport == w.row.sport && $0.startTs < w.row.startTs }.prefix(10)) }
+    private var earlier: [WorkoutRow] { Array(store.workouts.map(\.row).filter { Say.sport($0.sport) == w.name && $0.startTs < w.row.startTs }.prefix(10)) }
     /// "4 more than usual", from three of the same sport before it or more. Within `still` of the usual, it's "as usual".
     static func than(_ v: Double, _ earlier: [Double], still: Double = 1, _ say: (Double) -> String) -> String? {
         guard let d = Usual.against(v, earlier) else { return nil }

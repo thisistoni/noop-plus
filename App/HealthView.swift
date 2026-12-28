@@ -13,7 +13,7 @@ struct HealthView: View {
             Row("What goes to Health", "Sleep, heart rate, HRV, breathing rate, blood oxygen and workouts from your strap", first: true)
             Row("What comes from Health", "Weight, nights and workouts other apps recorded, and steps on days without your strap")
             if health.auth == .authorized {
-                Row("Last synced", health.syncing ? "Working on it now" : "Every time you open Noop+", value: health.lastSync.map { Fmt.string($0, "HH:mm") } ?? "–")
+                Row("Last synced", health.syncing ? "Working on it now" : "", value: health.lastSync.map { Fmt.string($0, "HH:mm") } ?? "–")
                 if !Reach.further.isEmpty {
                     Row("Read further back", reading ? "Working on it, this can take a minute" : Reach.from.map { "So far from \(Fmt.string($0, "d MMMM yyyy"))" } ?? "Up to the last year") { asking = true }.disabled(reading)
                 }

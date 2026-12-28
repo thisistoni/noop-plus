@@ -19,16 +19,17 @@ struct SleepView: View {
         Page(onScroll: { y in if (y > 8) != small { withAnimation(.easeOut(duration: 0.2)) { small = y > 8 } } },
              bar: small ? Color(hex: 0x070C28) : .clear) { header } content: {
             if let d = store.day(offset) {
-                VStack(alignment: .leading, spacing: 0) { if let m = d.sleepMin { night(d, m) } else { empty(d) } }
+                VStack(alignment: .leading, spacing: 0) { if let m = d.sleepMin { night(d, m) } else { empty(d) }; naps(d) }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(alignment: .top) { sky(d).padding(.horizontal, -24).offset(y: -Self.above) }
                 if offset == 0 { tonight }
                 if d.sleepMin != nil { week(d) }
+                TrendSection(score: .sleep, offset: offset)
                 let share = d.sleepMin != nil && d.night?.stages.isEmpty == false, add = offset < DayStore.editable && store.oldest > 0
                 if share || add {
                     VStack(spacing: 0) {
-                        if share { Row("Share this night", "As a picture, on black or on your photo") { poster = .night(d) } }
-                        if add { Row("Is some sleep missing?", "Add a night or a nap your strap didn’t see") { draft = blank(d) } }
+                        if share { Row("Share this night") { poster = .night(d) } }
+                        if add { Row("Add missing sleep") { draft = blank(d) } }
                     }
                     .padding(.top, 24)
                 }
@@ -141,15 +142,19 @@ struct SleepView: View {
             part("REM", r, l, top, RGB(0xB9CEFF), 1, Usual.range(before.compactMap(\.remMin)))
             part("Deep", p, l + r, top, .deep, 2, Usual.range(before.compactMap(\.deepMin)))
         }
+    }
+    @ViewBuilder private func naps(_ d: Day) -> some View {
         if !d.naps.isEmpty {
-            Section2("Also asleep")
+            Section2(d.sleepMin != nil ? "Also asleep" : d.naps.count == 1 ? "Nap" : "Naps")
             ForEach(d.naps, id: \.start) { n in
                 HStack { Text("\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))"); Spacer(); Text(length(n.asleepMin)) }
                     .font(.g(17, .medium)).monospacedDigit().padding(.top, 12).accessibilityElement(children: .combine)
-                DepthChart(n: n, change: store.canEdit(n, d) ? { draft = SleepDraft(n, nap: true) } : nil)
+                let change = store.canEdit(n, d) ? { draft = SleepDraft(n, nap: true) } : nil
+                // Too short for the depth to say anything: one line of dots, coloured as in the night.
+                if n.end - n.start < 5400 { NapLine(n: n, change: change) } else { DepthChart(n: n, change: change) }
             }
-            Text("\(Fmt.hours(min + d.naps.reduce(0) { $0 + $1.asleepMin })) asleep in total. The score above is for the night only.")
-                .font(.g(15)).foregroundStyle(C.grey).monospacedDigit().fixedSize(horizontal: false, vertical: true).padding(.top, 12)
+            if let min = d.sleepMin { Text("\(Fmt.hours(min + d.naps.reduce(0) { $0 + $1.asleepMin })) asleep in total. The score above is for the night only.")
+                .font(.g(15)).foregroundStyle(C.grey).monospacedDigit().fixedSize(horizontal: false, vertical: true).padding(.top, 12) }
         }
     }
     /// A likely start for sleep that's added: the usual night if there's none, or an hour in the afternoon.
@@ -306,6 +311,25 @@ struct SleepView: View {
                 }
             }
             .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.large)
+        }
+    }
+}
+
+/// A short nap as one line of dots, each in its stage's colour.
+private struct NapLine: View {
+    let n: Night
+    let change: (() -> Void)?
+    var body: some View {
+        let st = DepthChart.slices(n)
+        HStack(spacing: 14) {
+            Dots("\(n.start)\(n.end)\(st.joined())") { s in
+                st.enumerated().map { i, q in
+                    Dot(x: (CGFloat(i) + 0.5) * s.width / CGFloat(st.count), y: s.height / 2, r: q == "wake" ? 1.4 : 2.9,
+                        c: q == "wake" ? .dim : q == "rem" ? RGB(0xB9CEFF) : q == "deep" ? .deep : .blue, delay: Double(i) * 0.009)
+                }
+            }
+            .frame(height: 12).accessibilityHidden(true)
+            if let change { Button { Haptic.tick(); change() } label: { Text("Not right?").font(.g(13, .semi)).foregroundStyle(C.sub).frame(height: 44) }.buttonStyle(Press()) }
         }
     }
 }

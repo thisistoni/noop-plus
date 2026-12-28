@@ -239,6 +239,38 @@ struct HeartFace: View {
     }
 }
 
+/// The first things on the list, each a button. White once it was logged today, as on Today.
+struct LogFace: View {
+    let log: [Glance.Logged], f: WidgetFamily
+    @Environment(\.widgetRenderingMode) private var mode
+    var body: some View {
+        let wide = f == .systemMedium, x = Array(log.prefix(wide ? 6 : 3))
+        if x.isEmpty { Text("Open Noop+ once.").font(W.f(14, "Medium")).foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
+        else {
+            HStack(spacing: 7) { ForEach(0..<(wide ? 2 : 1), id: \.self) { c in
+                VStack(spacing: 7) { ForEach(0..<3, id: \.self) { r in
+                    let i = c * 3 + r
+                    if i < x.count { chip(x[i]) } else { Color.clear }
+                } }
+            } }
+        }
+    }
+    private func chip(_ l: Glance.Logged) -> some View {
+        let on = l.n > 0, color = mode == .fullColor
+        return Button(intent: LogThing(l.tag)) {
+            HStack(spacing: 6) {
+                Text(l.tag).lineLimit(1).minimumScaleFactor(0.75); Spacer(minLength: 0)
+                if on { Text(l.n == 1 ? "✓" : "\(l.n)×").monospacedDigit() }
+            }
+            .font(W.f(15, "Medium")).padding(.horizontal, 13).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(on && color ? .black : .white)
+            // A tinted home screen draws everything in one colour, so black on white would be gone there.
+            .background(color ? (on ? .white : W.card) : .white.opacity(on ? 0.4 : 0.12), in: Capsule())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Log \(l.tag)").accessibilityValue(on ? "\(l.n) today" : "")
+    }
+}
+
 /// The running workout on the lock screen.
 struct LockFace: View {
     let sport: String, s: WorkoutAttributes.ContentState, stale: Bool

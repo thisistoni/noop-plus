@@ -43,7 +43,7 @@ enum Alert: String, CaseIterable, Identifiable {
     func set(_ a: Alert, _ v: Bool) {
         objectWillChange.send()
         d.set(v, forKey: "alert." + a.rawValue)
-        if a == .battery { model.behavior.batteryAlerts = v }
+        if a == .battery { model.behavior.batteryAlerts = v; silence(true) }
         if a == .bedtime { v ? bedtime() : center.removePendingNotificationRequests(withIdentifiers: ["bedtime"]) }
         if a == .habit { habits() }
     }
@@ -61,6 +61,19 @@ enum Alert: String, CaseIterable, Identifiable {
         m.live.$batteryPct.combineLatest(m.live.$charging).dropFirst().debounce(for: .seconds(5), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.charge() }.store(in: &bag)
         m.$moments.map { _ in () }.merge(with: Moments.shared.objectWillChange, SpellStore.shared.objectWillChange, Tags.shared.objectWillChange)
             .debounce(for: .seconds(1), scheduler: DispatchQueue.main).sink { [weak self] in self?.habits() }.store(in: &bag)
+        // What was logged from a widget or with Siri: as soon as it's there, and once the days are loaded.
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in Task { @MainActor in Alerts.shared.takeIn() } }, LogQueue.note as CFString, nil, .deliverImmediately)
+        s.$loaded.filter { $0 }.sink { [weak self] _ in Task { self?.takeIn() } }.store(in: &bag)
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in self?.takeIn() }.store(in: &bag)
+        // The widget's buttons follow the list and the day's log.
+        m.$moments.map { _ in () }.merge(with: Tags.shared.objectWillChange, Moments.shared.objectWillChange).dropFirst()
+            .debounce(for: .seconds(0.6), scheduler: DispatchQueue.main).sink { [weak self] in self?.glance() }.store(in: &bag)
+        Tags.shared.$all.dropFirst().debounce(for: .seconds(1), scheduler: DispatchQueue.main).sink { _ in NoopShortcuts.updateAppShortcutParameters() }.store(in: &bag)
+        NoopShortcuts.updateAppShortcutParameters()
+        // Every sign of life from the strap moves the notice about its silence.
+        let l = m.live
+        l.$heartRate.map { _ in () }.merge(with: l.$lastSyncedAt.map { _ in () }, l.$batterySamples.map { _ in () }, l.$lastEvent.map { _ in () })
+            .receive(on: DispatchQueue.main).sink { [weak self] in self?.silence() }.store(in: &bag)
         Task { await refresh() }
     }
     func refresh() async {
@@ -69,14 +82,14 @@ enum Alert: String, CaseIterable, Identifiable {
     }
     func ask() async {
         if denied { if let u = URL(string: UIApplication.openNotificationSettingsURLString) { await UIApplication.shared.open(u) }; return }
-        _ = try? await center.requestAuthorization(options: [.alert, .sound]); await refresh(); bedtime(); habits()
+        _ = try? await center.requestAuthorization(options: [.alert, .sound]); await refresh(); bedtime(); habits(); silence(true)
     }
 
     // MARK: When new data is in
 
     private func changed() async {
         guard store.loaded else { return }
-        glance(); await look(); bedtime(); charge(); habits()
+        takeIn(); glance(); await look(); bedtime(); charge(); habits()
         guard let t = store.today else { return }
         let now = Date(), hour = Calendar.current.component(.hour, from: now)
         // The first version of a night can still grow, so it has to be over for a while.
@@ -159,6 +172,48 @@ enum Alert: String, CaseIterable, Identifiable {
         ChargeNotice.save(noticed: noticed, plan: p)
     }
 
+    /// "Nothing from your strap since 14:20" (`SilentStrap`): planned anew with each contact, so it comes at its time even when
+    /// the app isn't running, and once for each silence. Not after a low battery: that has its own notices.
+    private func silence(_ again: Bool = false) {
+        let id = "battery-silent", l = model.live
+        let synced = l.lastSyncedAt ?? 0, last = Date(timeIntervalSince1970: max(synced, Double(l.batterySamples.last?.ts ?? 0), Double(l.lastFrameAtUnix ?? 0)))
+        var may = allowed
+        #if DEBUG
+        if CommandLine.arguments.contains("--silent-anyway") { may = true }     // the simulator can't allow notifications without a tap
+        #endif
+        guard last.timeIntervalSince(heard) >= 300 || again && heard.timeIntervalSince1970 > 0, let may else { return }
+        if last > heard {
+            heard = last; d.set(heard.timeIntervalSince1970, forKey: "strap.heard")
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+        }
+        let at = SilentStrap.due(heard: heard, bedtime: store.bedtime, wake: store.wake), now = Date(), cal = Calendar.current
+        guard may, on(.battery), at > now, (l.batterySamples.last?.soc ?? 100) > Double(BatteryNotifier.BatteryAlertPolicy.lowThreshold) else {
+            return center.removePendingNotificationRequests(withIdentifiers: [id])
+        }
+        let c = UNMutableNotificationContent(), sameDay = cal.isDate(heard, inSameDayAs: at)
+        c.title = "Nothing from your strap since \(Fmt.string(heard, sameDay ? "HH:mm" : "EEEE, HH:mm"))"; c.body = "It may be empty or out of reach."; c.sound = .default
+        center.add(UNNotificationRequest(identifier: id, content: c, trigger: UNCalendarNotificationTrigger(dateMatching: cal.dateComponents([.year, .month, .day, .hour, .minute], from: at), repeats: false)))
+        #if DEBUG
+        print("SILENT \(c.title), planned for \(Fmt.string(at, "EEE HH:mm"))")
+        #endif
+    }
+    /// The last contact, kept: after a restart the app only knows of the last full sync, which can be hours older.
+    private lazy var heard = Date(timeIntervalSince1970: d.double(forKey: "strap.heard"))
+
+    /// What was logged outside of the app goes into the log at its own time. The widgets get the new counts before it leaves
+    /// the queue, so a count never drops in between.
+    func takeIn() {
+        guard let model, let store, store.loaded else { return }
+        let q = LogQueue.all(); guard !q.isEmpty else { return }
+        // Remembered by its own number, should the app be stopped between logging it and clearing it.
+        var taken = d.stringArray(forKey: "log.taken") ?? []
+        for x in q where !taken.contains(x.id) {
+            Moments.shared.log(x.tag, at: Date(timeIntervalSince1970: x.at), model); taken.append(x.id)
+        }
+        d.set(Array(taken.suffix(50)), forKey: "log.taken")
+        glance(); q.forEach(LogQueue.remove); WidgetCenter.shared.reloadTimelines(ofKind: "log")
+    }
+
     /// One evening reminder, about an hour before bed, for things logged on at least 5 of the last 7 days and not yet today
     /// (`LogReminder`). Not while ill, not after "Not today", and gone again once they're logged.
     func habits() {
@@ -222,6 +277,8 @@ enum Alert: String, CaseIterable, Identifiable {
             g.slept = .init(day: t.key, score: t.sleepScore.map { Int($0.rounded()) }, asleep: m, from: n.start, to: n.end,
                             stages: DepthChart.slices(n).map { $0 == "wake" ? "W" : $0 == "rem" ? "R" : $0 == "deep" ? "D" : "L" }.joined())
         } else { g.slept = Glance.load()?.slept }          // no night yet today: the last one stays, shown as old
+        let key = Glance.key(Date()), here = Moments.shared.entries(model).filter { Glance.key($0.at) == key }
+        g.logDay = key; g.log = Tags.shared.list.prefix(6).map { t in .init(tag: t, n: here.filter { $0.tag == t }.count) }
         guard g != shown else { return }
         // iOS allows a few dozen redraws a day, so small changes wait.
         var same = g; same.heart = shown.heart; same.low = shown.low; same.high = shown.high; same.until = shown.until; same.battery = shown.battery; same.strain = shown.strain

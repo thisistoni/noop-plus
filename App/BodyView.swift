@@ -143,11 +143,11 @@ struct BodyView: View {
                 ForEach(shown) { s in SignalRow(s: s, first: s == shown.first) { path.append(.signal(s)) } }
             }
             Section2("Heart and mind")
-            Row("Fitness age", store.fitness() == nil ? "After four nights" : "And your VO₂ max", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true) { path.append(.fitness) }
-            Row("Stress", "Through the day") { path.append(.stress) }
-            Row("Breathe", "Calm down, with the strap as your guide") { path.append(.breathe) }
-            if profile.cycleAwarenessApplies, cycles { Row("Cycle", store.cycleLine ?? "Your period and the next one") { path.append(.cycle) } }
-            if ecg { Row("ECG", "40 seconds, right on the strap") { path.append(.ecg) } }
+            Row("Fitness age", store.fitness() == nil ? "After four nights" : "", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true) { path.append(.fitness) }
+            Row("Stress") { path.append(.stress) }
+            Row("Breathe") { path.append(.breathe) }
+            if profile.cycleAwarenessApplies, cycles { Row("Cycle", store.cycleLine ?? "") { path.append(.cycle) } }
+            if ecg { Row("ECG") { path.append(.ecg) } }
         }
         .task { if profile.cycleAwarenessApplies { await store.loadPeriods() } }
     }
@@ -217,16 +217,7 @@ struct SignalView: View {
             if let (d, v) = store.latest(s) {
                 Headline(value: s.text(v), name: s.name, line: line(d, v), unit: s.unit)
                 SignalChart(s: s, days: range).padding(.top, 26)
-                HStack(spacing: 0) {
-                    ForEach([(7, "Week"), (30, "Month"), (365, "Year")], id: \.0) { n, t in
-                        Button { Haptic.tick(); range = n } label: {
-                            Text(t).font(.g(15, .semi)).frame(maxWidth: .infinity).frame(height: 44)
-                                .background(range == n ? .white : .clear, in: Capsule()).foregroundStyle(range == n ? .black : C.grey)
-                        }
-                        .buttonStyle(Press()).accessibilityAddTraits(range == n ? .isSelected : [])
-                    }
-                }
-                .padding(.top, 22).animation(.snappy(duration: 0.25), value: range)
+                RangePicker(days: $range).padding(.top, 22)
                 HStack(spacing: 2) {
                     Text("Your normal").font(.g(20, .medium)).tracking(-0.2).accessibilityAddTraits(.isHeader)
                     Button { Haptic.tick(); sheet = .range(s) } label: { InfoGlyph().frame(width: 44, height: 44) }

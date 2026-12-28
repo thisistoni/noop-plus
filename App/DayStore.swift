@@ -115,8 +115,8 @@ enum Fmt {
     static func clock(_ ts: Int) -> String { string(Date(timeIntervalSince1970: TimeInterval(ts)), "HH:mm") }
     static func clock(minutes m: Int) -> String { let q = (m % 1440 + 1440) % 1440; return String(format: "%02d:%02d", q / 60, q % 60) }
     static func hm(_ min: Double) -> String { let m = Int(min.rounded()); return "\(m / 60):" + String(format: "%02d", m % 60) }
-    /// "8:07 h", so a length of time never looks like a time of day.
-    static func hours(_ min: Double) -> String { hm(min) + " h" }
+    /// "8:07 h", so a length of time never looks like a time of day. Never split over two lines.
+    static func hours(_ min: Double) -> String { hm(min) + "\u{00A0}h" }
     static func signed(_ v: Double, _ d: Int = 0) -> String {
         let s = String(format: "%.\(d)f", abs(v)); return (Double(s) == 0 ? "" : v < 0 ? "−" : "+") + s
     }
@@ -293,6 +293,10 @@ final class DayStore: ObservableObject {
         let byKey = Dictionary(repo.days.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b })
         let sleeps = Dictionary(grouping: repo.sleeps) { Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval($0.endTs))) }
         let tz = TimeZone.current.secondsFromGMT()
+        // The usual middle of the night, as the engine learns it, so both take the same sleep for the night.
+        let middle = SleepStageTotals.habitualMidsleepSec(repo.sleeps.map { s in
+            .init(start: s.effectiveStartTs, end: s.endTs, dayKey: Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval((s.effectiveStartTs + s.endTs) / 2))))
+        }, offsetSec: tz)
         let hrvEpoch = Baselines.hrvBaselineEpoch(), recEpoch = Baselines.recoveryBaselineEpoch()
         // Nights while ill stay out of the normal (`Spells`), as in the engine.
         let ill = illDays, illKey = ill.sorted().joined()
@@ -319,12 +323,11 @@ final class DayStore: ObservableObject {
             var night: Night?, naps: [Night] = []
             if let s = sleeps[key], !s.isEmpty {
                 let b = s.map { SleepStageTotals.NightBlock(start: $0.effectiveStartTs, end: $0.endTs) }
-                if let ix = SleepStageTotals.mainNightGroupIndices(b, offsetSec: tz) {
-                    let n = Night(ix.map { s[$0] })
-                    night = n
-                    naps = s.indices.filter { !ix.contains($0) }.map { Night([s[$0]]) }
-                        .filter { ($0.asleepMin > 0 || $0.edited) && ($0.end <= n.start || $0.start >= n.end) }.sorted { $0.start < $1.start }
-                }
+                // None when the day has only a nap: an evening on the sofa is no night.
+                let ix = SleepStageTotals.mainNightGroupIndices(b, offsetSec: tz, habitualMidsleepSec: middle) ?? []
+                if !ix.isEmpty { night = Night(ix.map { s[$0] }) }
+                naps = s.indices.filter { !ix.contains($0) }.map { Night([s[$0]]) }
+                    .filter { x in (x.asleepMin > 0 || x.edited) && night.map { x.end <= $0.start || x.start >= $0.end } ?? true }.sorted { $0.start < $1.start }
             }
             var normal: Double?
             if let m, m.recovery != nil || m.avgHrv != nil, o < 120, let b = thenCache[key]?.1 {
@@ -337,9 +340,9 @@ final class DayStore: ObservableObject {
                        recovery: m?.recovery.map { Int($0.rounded()) }, hrvNormal: normal, hrvMorning: m?.avgHrv, terms: [])
         }
         #if DEBUG
-        // `--demo-gap 0:off,2:charging,4:battery` takes those days' nights away, as if the strap had seen none.
-        for (o, _) in Self.demoGaps where built.indices.contains(o) {
-            let d = built[o]; built[o] = Day(key: d.key, offset: o, date: d.date, metric: nil, night: nil, naps: [], recovery: nil, hrvNormal: nil, hrvMorning: nil, terms: [])
+        // `--demo-gap 0:off,2:charging,4:battery` takes those days' nights away, as if the strap had seen none. `nap` leaves the naps.
+        for (o, g) in Self.demoGaps where built.indices.contains(o) {
+            let d = built[o]; built[o] = Day(key: d.key, offset: o, date: d.date, metric: nil, night: nil, naps: g == "nap" ? d.naps : [], recovery: nil, hrvNormal: nil, hrvMorning: nil, terms: [])
         }
         #endif
         days = built
@@ -778,8 +781,11 @@ final class DayStore: ObservableObject {
 /// Words for the numbers.
 enum Say {
     static func state(_ r: Int) -> String { r >= 67 ? "Recovered." : r >= 34 ? "Steady." : "Run down." }
+    /// Imports, Apple Health and the list each have their own name for lifting weights. It's one sport.
+    private static let strength: Set = ["strength", "strengthtraining", "traditionalstrengthtraining", "functionalstrengthtraining", "weightlifting", "weighttraining"]
     static func sport(_ s: String) -> String {
-        s == "detected" || s.isEmpty ? "Workout" : s.prefix(1).uppercased() + s.dropFirst()
+        if s == "detected" || s.isEmpty { return "Workout" }
+        return strength.contains(s.lowercased().filter(\.isLetter)) ? "Strength" : s.prefix(1).uppercased() + s.dropFirst()
     }
     static let zones = ["Warming up", "Light", "Steady", "Hard", "Very hard", "Max"]
     static func load(_ s: Double) -> String { s >= 67 ? "a big day" : s >= 48 ? "moderate" : "light" }

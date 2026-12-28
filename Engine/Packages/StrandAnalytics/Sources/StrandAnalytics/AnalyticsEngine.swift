@@ -622,6 +622,8 @@ public enum AnalyticsEngine {
             matched.map { SleepStageTotals.NightBlock(start: $0.start, end: $0.end) },
             offsetSec: tzOffsetSeconds, habitualMidsleepSec: habitualMidsleepSec) ?? []
         let mainGroup: [SleepSession] = mainGroupIdx.map { matched[$0] }
+        // Noop+: a day with nothing but a nap has no night, so nothing below is read from it. The nap stays a session.
+        let nightly = mainGroup.isEmpty ? [] : matched
 
         // ── Daily sleep aggregates (AASM) SUMMED over the main-night GROUP (#525 / #561) ──
         var deepS = 0.0, remS = 0.0, lightS = 0.0, tstS = 0.0
@@ -767,8 +769,8 @@ public enum AnalyticsEngine {
         // re-derive from `rr` over each session's own stages instead of reading restingHR/avgHRV, so the
         // only way to scope them is through the session set itself — which is precisely the "one forgotten
         // call site" a scattered filter invites.
-        let physiologyOnly = matched.filter { !$0.hrOnly }
-        let measuredSessions = physiologyOnly.isEmpty ? matched : physiologyOnly
+        let physiologyOnly = nightly.filter { !$0.hrOnly }
+        let measuredSessions = physiologyOnly.isEmpty ? nightly : physiologyOnly
         func inMainNight(_ s: SleepSession) -> Bool { mainGroup.contains { $0.start == s.start && $0.end == s.end } }
         let mainSessions = measuredSessions.filter(inMainNight)
         let physiologySessions = mainSessions.isEmpty ? measuredSessions : mainSessions
@@ -905,7 +907,7 @@ public enum AnalyticsEngine {
         // where shuffling or reversing the night returns the same 13.3333 bpm — it carries no breathing
         // information at all. A WHOOP night passes no `vendorResp`, so it keeps the RSA path verbatim.
         let respRateDaily: Double? = {
-            for group in [mainGroup, matched] {          // the main night first, all sleep only if that has nothing
+            for group in [mainGroup, nightly] {          // the main night first, all sleep only if that has nothing
                 if let vendor = Self.vendorRespRateBpm(vendorResp, sessions: group.map { (start: $0.start, end: $0.end) }) {
                     return vendor
                 }
@@ -929,7 +931,7 @@ public enum AnalyticsEngine {
             wornNightlySkinTempC(s, hr: hr, skinTemp: skinTemp, family: skinTempFamily, anchorRaw: skinTempAnchorRaw,
                                  wornToleranceSec: skinTempWornToleranceSec)
         }
-        let nightlySkinTempC = skinTempMean(mainGroup) ?? skinTempMean(matched)
+        let nightlySkinTempC = skinTempMean(mainGroup) ?? skinTempMean(nightly)
         let skinTempDevC: Double? = nightlySkinTempC.flatMap { (v: Double) -> Double? in
             guard let b = baselines.skinTemp, b.usable else { return nil }
             return round2(Baselines.deviation(v, state: b).delta)
@@ -939,7 +941,7 @@ public enum AnalyticsEngine {
         // Nightly red/IR ADC means over the detected in-bed spans, or nil when the night carried no raw
         // SpO2 samples in any span. Baseline-independent (unlike skin temp): a RAW device reading, banked
         // as-is for the Health "Raw SpO₂" tile — NOT a calibrated blood-oxygen %. (#93)
-        let nightlySpo2Raw = nightlySpo2RawMeans(matched, spo2: spo2)
+        let nightlySpo2Raw = nightlySpo2RawMeans(nightly, spo2: spo2)
 
         // ── Recovery / "Charge" ───────────────────────────────────────────────
         var recovery: Double? = nil
@@ -1088,12 +1090,12 @@ public enum AnalyticsEngine {
         // ── Assemble DailyMetric ──────────────────────────────────────────────
         let daily = DailyMetric(
             day: day,
-            totalSleepMin: matched.isEmpty ? nil : tstS / 60.0,
-            efficiency: matched.isEmpty ? nil : efficiency,
-            deepMin: matched.isEmpty ? nil : deepS / 60.0,
-            remMin: matched.isEmpty ? nil : remS / 60.0,
-            lightMin: matched.isEmpty ? nil : lightS / 60.0,
-            disturbances: matched.isEmpty ? nil : disturbances,
+            totalSleepMin: nightly.isEmpty ? nil : tstS / 60.0,
+            efficiency: nightly.isEmpty ? nil : efficiency,
+            deepMin: nightly.isEmpty ? nil : deepS / 60.0,
+            remMin: nightly.isEmpty ? nil : remS / 60.0,
+            lightMin: nightly.isEmpty ? nil : lightS / 60.0,
+            disturbances: nightly.isEmpty ? nil : disturbances,
             restingHr: restingHRDaily,
             avgHrv: avgHRVDaily,
             recovery: recovery,
@@ -1120,7 +1122,7 @@ public enum AnalyticsEngine {
             // silently retired the #1879 note. Deriving it from `hrOnly` states what the flag has always
             // meant and is independent of how the physiology set is chosen. Byte-identical twin of Kotlin
             // `AnalyticsEngine`'s `sleepHrOnly = if (matched.isEmpty()) null else matched.all { it.hrOnly }`.
-            sleepHrOnly: matched.isEmpty ? nil : matched.allSatisfy { $0.hrOnly })
+            sleepHrOnly: nightly.isEmpty ? nil : matched.allSatisfy { $0.hrOnly })
         _ = sleepStart; _ = sleepEnd  // available for callers wiring sleep_start/end columns
 
         // ── Cache rows ────────────────────────────────────────────────────────

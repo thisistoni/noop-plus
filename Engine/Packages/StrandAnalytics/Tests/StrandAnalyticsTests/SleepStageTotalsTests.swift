@@ -546,19 +546,14 @@ final class SleepStageTotalsTests: XCTestCase {
             "a 6h daytime sleep (360) beats a 4h night even WITH its bonus (315) — longest wins, by design")
     }
 
-    /// Nap-only day (NO hard duration floor): a single short daytime nap still resolves to a main block,
-    /// so the day has a sleep figure rather than nil.
-    func testNapOnlyDayResolvesToTheNapAsMain() throws {
-        let nap = ts525("2026-06-15T13:00")  // 40 min daytime nap, the only block
-        XCTAssertEqual(SleepStageTotals.mainNightIndex(
-            [SleepStageTotals.NightBlock(start: nap, end: nap + 40 * 60)], offsetSec: 0), 0,
-            "a lone nap is the main block (no hard nap floor)")
-        // And via the stage seam: the nap's own minutes become the day's figure.
-        let r = try XCTUnwrap(SleepStageTotals.dailyAggregateHonoringEdits(
+    /// Noop+: a day with only a nap has no night (upstream made the nap the night).
+    func testNapOnlyDayHasNoNight() {
+        let nap = ts525("2026-06-15T13:00")
+        XCTAssertNil(SleepStageTotals.mainNightGroupIndices([.init(start: nap, end: nap + 40 * 60)], offsetSec: 0))
+        XCTAssertNil(SleepStageTotals.dailyAggregateHonoringEdits(
             detected: [(startTs: nap, stagesJSON: #"{"awake":2,"light":24,"deep":8,"rem":6}"#)],
             edited: [:],
             onsetByStart: [nap: nap], offsetSec: 0))
-        XCTAssertEqual(r.sleep.totalSleepMin, 38, accuracy: 0.001, "nap-only day reports the nap's sleep")
     }
 
     /// Biphasic / bridged night: two sleep runs separated by a < 60 min wake are one block for selection.

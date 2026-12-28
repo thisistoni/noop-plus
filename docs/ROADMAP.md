@@ -11,21 +11,27 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - Stress: low, medium and high are now 7.5 and 15 beats a minute over the person's own calm, awake heart rate. The 15 comes from a comparison with another tracker, the 7.5 is a choice. Check a few real days against how they felt. In the first four days, before a normal is known, a calm day still reads medium
 - A night without sleep stages (some imports) counts as a night with no deep and REM sleep, and the formula says 0%. It should say it isn't known and leave that part out
 - A nap added by hand on a day whose night came from an import makes the day use the strap's own reading of that night instead, so the Sleep page can show times from one and minutes from the other
+- In the first weeks recovery can fall close to 0 on a night well off the normal, because the usual ups and downs aren't known yet and are taken as small. The direction is right, the number is harsh. Look at it again with two months of nights before changing anything
 
 ## Ideas for next
 
 - The log: heart rate in the hour after is compared with the 20 minutes before, so something always done at the same time of day, like coffee on getting up, can take credit for what the body does then anyway. Compare with the same hour on days without it
-- A hint when the strap has sent nothing for hours, before a night is lost
-- Sitting still in the dark looks like sleep to the strap. On a day without a night, a short sleep in the afternoon or evening becomes the day's night: an evening at the cinema gave a recovery of 0. It should count as a nap, with no sleep score and no recovery from it
 
 ## Built, but not yet proven on a real strap and iPhone
 
 New on 28 Dec:
 
+- [ ] Recovery, Sleep and Training show their score over a week, a month and a year, with the average and how it compares with the time before
+- [ ] The "Log" widget (small: the first three things on the list, medium: six): a tap logs it without opening the app, the count goes up at once, and the app has it at the right time, also when it wasn't running, while the phone is locked, and after two quick taps
+- [ ] "Log coffee in Noop+" with Siri, and "Log something" in Shortcuts and on the Action button, with a time if wanted
+- [ ] "Nothing from your strap since 14:20" comes after six hours of silence, or 45 minutes before bed from three hours on, never at night, and once for each silence. Leave the strap out of reach for an evening; also see that it does not come on a normal day with the app in the background
 - [ ] Stress reads low on calm hours, and sleeping in no longer makes the day look tense. Checked on ten real days outside the app; the first opening after the update works a month out again
 - [ ] The sleep score of a short night is lower (four and a half of eight hours: about 55, was 70), for past nights too, once the app has been open for a while. Recovery stays about as it was
 - [ ] Past the day's strain target, Today, Training, the widget and the notification say so instead of "Target reached"
 - [ ] This week is compared with the same days of last week, from three days on
+- [ ] A day with only a nap has no night: under three hours of sleep, its middle five hours or more from the usual middle of the night, gives no sleep score and no recovery. An evening on the sofa shows as a nap. Past days are worked out again; proven with made-up data
+- [ ] "Things to log" is put in order by dragging, the lasting things too. The drag was seen working in the simulator, driven by code; try it with a finger, slowly, fast and past the end, and see that the page still scrolls
+- [ ] Less grey text under headings, one name for strength workouts, and backups and exports in their own part of Settings
 
 New on 18 Dec:
 
@@ -58,7 +64,6 @@ New on 19 Dec:
 - [ ] Things to log of your own can stay on until tapped again, like Ill and Night shift: the lasting ones are their own section on "Things to log" with their own field. They show on Today's chips, lit on the earlier days they covered, in "All entries", as a card in "Your log" (each day inside counts as a day with it), in what Ask is told, and as `marked` in what goes to the server. Only Ill and Night shift change how a day is worked out. Seen in the simulator with made-up things; never typed or tapped on a phone
 - [ ] The row on Today is "Your log" (was "What it does"), and "Things to log" is a button at the top of that page
 - [ ] Server: `marked` (the lasting things on a day) is passed through by `get_days` only; `get_habit_effect` and `list_options` don't know it yet
-- [ ] Lasting things can't be reordered on "Things to log" (the usual ones can)
 - [ ] A lasting thing logged by mistake can be put right: on an earlier day Today shows the lasting chips as buttons (lit when on that day), and a tap takes that day out of it or puts it in; in "All entries" a tap on a stretch opens it with Delete. Ill changes rebuild the scores and the normal. The cutting and joining are proven in the engine's tests (also on DST days); in the simulator the results were seen through launch switches, not a tap, and nothing yet on the phone
 - [ ] Server: ChatGPT's sign-in is accepted. Its client ID document asks for `private_key_jwt`, which the server refused with "This app signs in a way Noop+ doesn't offer"; now it checks ChatGPT's signed note against the keys it publishes, or takes PKCE alone when ChatGPT sends no note, and says it offers both. Proven only with the server's tests and a made-up ChatGPT-shaped app; not yet seen working with the real ChatGPT
 

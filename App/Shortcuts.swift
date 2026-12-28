@@ -1,10 +1,12 @@
 import AppIntents
+import StrandAnalytics
 
 /// What Siri, the Shortcuts app, Spotlight and the Action button can do.
 struct NoopShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: StartWorkout(), phrases: ["Start a workout in \(.applicationName)", "Start a workout with \(.applicationName)"], shortTitle: "Start a workout", systemImageName: "figure.run")
         AppShortcut(intent: AskNoop(), phrases: ["Ask \(.applicationName)", "Ask \(.applicationName) something"], shortTitle: "Ask", systemImageName: "circle.grid.3x3.fill")
+        AppShortcut(intent: LogSomething(), phrases: ["Log \(\.$thing) in \(.applicationName)", "Log \(\.$thing) with \(.applicationName)", "Log something in \(.applicationName)"], shortTitle: "Log something", systemImageName: "checkmark.circle")
         AppShortcut(intent: MarkMoment(), phrases: ["Mark a moment in \(.applicationName)", "Mark this in \(.applicationName)"], shortTitle: "Mark a moment", systemImageName: "mappin")
         AppShortcut(intent: FindStrap(), phrases: ["Find my strap with \(.applicationName)", "Buzz my strap with \(.applicationName)"], shortTitle: "Find my strap", systemImageName: "dot.radiowaves.left.and.right")
         AppShortcut(intent: SyncStrap(), phrases: ["Sync my strap with \(.applicationName)", "Sync \(.applicationName)"], shortTitle: "Sync my strap", systemImageName: "arrow.triangle.2.circlepath")
@@ -30,6 +32,34 @@ struct AskNoop: AppIntent {
     static let openAppWhenRun = true
     @Parameter(title: "Question", description: "Leave empty to type it in the app.") var question: String?
     @MainActor func perform() async throws -> some IntentResult { Door.shared.question = question; Door.shared.go(.ask); return .result() }
+}
+/// A thing on the list, as Siri and Shortcuts know it. The lasting ones aren't here: those are switched on and off in the app.
+struct LogTag: AppEntity {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Thing to log"
+    static let defaultQuery = LogTags()
+    let id: String
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(id)") }
+}
+struct LogTags: EntityStringQuery {
+    /// A shortcut keeps working after its thing was taken off the list.
+    func entities(for ids: [String]) async throws -> [LogTag] { ids.map(LogTag.init) }
+    func entities(matching s: String) async throws -> [LogTag] {
+        let l = LogList.load().list, exact = l.filter { $0.localizedCaseInsensitiveCompare(s) == .orderedSame }
+        return (exact.isEmpty ? l.filter { $0.localizedCaseInsensitiveContains(s) } : exact).map(LogTag.init)
+    }
+    func suggestedEntities() async throws -> [LogTag] { LogList.load().list.map(LogTag.init) }
+}
+struct LogSomething: AppIntent {
+    static let title: LocalizedStringResource = "Log something"
+    static let description = IntentDescription("Adds a coffee, a sauna or anything else on your list to your log.")
+    @Parameter(title: "What", requestValueDialog: "What do you want to log?") var thing: LogTag
+    @Parameter(title: "When", description: "Leave empty for now.") var when: Date?
+    static var parameterSummary: some ParameterSummary { Summary("Log \(\.$thing)") { \.$when } }
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let now = Date(), at = min(when ?? now, now)
+        guard LogQueue.add(thing.id, at: at) else { return .result(dialog: "That didn’t work. Unlock your iPhone and try again.") }
+        return .result(dialog: "\(thing.id) logged at \(Fmt.string(at, "HH:mm")).")
+    }
 }
 struct MarkMoment: AppIntent {
     static let title: LocalizedStringResource = "Mark a moment"

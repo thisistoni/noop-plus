@@ -370,9 +370,9 @@ struct AIView: View {
             }
             VStack(spacing: 0) {
                 if ai.ready {
-                    Row("Model", "List loaded from \(ai.brain.company)", value: ai.model?.name ?? "") { picking = true }
+                    Row("Model", value: ai.model?.name ?? "") { picking = true }
                 } else if let u = ai.brain.keyPage {
-                    Link(destination: u) { Row("Get a key from \(ai.brain.company)", "Opens their website", value: "") }.buttonStyle(Press())
+                    Link(destination: u) { Row("Get a key from \(ai.brain.company)") }.buttonStyle(Press())
                 }
                 Row("What it gets to see", "Your question, your readings of the last 30 days, weekly averages before that, your workouts, journal and moments, age, sex, height and weight")
                 if ai.ready { Row("Remove this key", "Ask stops working with \(ai.brain.name) until you add another") { withAnimation(.snappy) { ai.remove(); key = ""; address = "" } } }

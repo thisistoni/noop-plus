@@ -92,8 +92,11 @@ final class LogListTests: XCTestCase {
     }
 
     func testMove() {
-        var l = LogList(list: ["A", "B", "C"]); l.move(IndexSet(integer: 0), 2); XCTAssertEqual(l.list, ["B", "A", "C"])
-        l.move(IndexSet(integer: 2), 0); XCTAssertEqual(l.list, ["C", "B", "A"])
+        var l = LogList(list: ["A", "B", "C"]); l.move(0, 1); XCTAssertEqual(l.list, ["B", "A", "C"])
+        l.move(2, 0); XCTAssertEqual(l.list, ["C", "B", "A"])
+        l.move(0, 2); XCTAssertEqual(l.list, ["B", "A", "C"])
+        l.move(0, 3); l.move(-1, 0); XCTAssertEqual(l.list, ["B", "A", "C"], "a place that isn't there changes nothing")
+        l.lasting = ["Ill", "Away"]; l.move(1, 0, lasting: true); XCTAssertEqual(l.lasting, ["Away", "Ill"]); XCTAssertEqual(l.list, ["B", "A", "C"])
     }
 
     // MARK: On and off across days
