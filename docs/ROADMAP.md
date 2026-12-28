@@ -11,6 +11,7 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - Stress: low, medium and high are now 7.5 and 15 beats a minute over the person's own calm, awake heart rate. The 15 comes from a comparison with another tracker, the 7.5 is a choice. Check a few real days against how they felt. In the first four days, before a normal is known, a calm day still reads medium
 - A night without sleep stages (some imports) counts as a night with no deep and REM sleep, and the formula says 0%. It should say it isn't known and leave that part out
 - A nap added by hand on a day whose night came from an import makes the day use the strap's own reading of that night instead, so the Sleep page can show times from one and minutes from the other
+- In the first weeks recovery can fall close to 0 on a night well off the normal, because the usual ups and downs aren't known yet and are taken as small. The direction is right, the number is harsh. Look at it again with two months of nights before changing anything
 
 ## Ideas for next
 
