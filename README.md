@@ -38,7 +38,7 @@ Three scores as rings of light, one sentence on what they mean, and what suits t
 - **ECG** on a WHOOP MG: touch the clasp, hold still, and share the result as a PDF
 - **Workouts it notices**: forgot to press start? Noop+ finds the workout and asks if you want to keep it
 - **On your lock screen**: the running workout with heart rate, zone and time, also in the Dynamic Island
-- **Widgets** for the home and lock screen, one of them for last night's sleep
+- **Widgets** for the home and lock screen: the scores, last night, the heart rate, and buttons to log a coffee without opening the app
 - **Moments**: double tap the strap to mark one, and see later what your heart did
 - **Sleep debt**: how much you owe, where it comes from and when it's gone
 - **A monthly report** as a PDF, to keep or to show a doctor

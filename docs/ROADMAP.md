@@ -15,12 +15,15 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 ## Ideas for next
 
 - The log: heart rate in the hour after is compared with the 20 minutes before, so something always done at the same time of day, like coffee on getting up, can take credit for what the body does then anyway. Compare with the same hour on days without it
-- A hint when the strap has sent nothing for hours, before a night is lost
 
 ## Built, but not yet proven on a real strap and iPhone
 
 New on 28 Dec:
 
+- [ ] Recovery, Sleep and Training show their score over a week, a month and a year, with the average and how it compares with the time before
+- [ ] The "Log" widget (small: the first three things on the list, medium: six): a tap logs it without opening the app, the count goes up at once, and the app has it at the right time, also when it wasn't running, while the phone is locked, and after two quick taps
+- [ ] "Log coffee in Noop+" with Siri, and "Log something" in Shortcuts and on the Action button, with a time if wanted
+- [ ] "Nothing from your strap since 14:20" comes after six hours of silence, or 45 minutes before bed from three hours on, never at night, and once for each silence. Leave the strap out of reach for an evening; also see that it does not come on a normal day with the app in the background
 - [ ] Stress reads low on calm hours, and sleeping in no longer makes the day look tense. Checked on ten real days outside the app; the first opening after the update works a month out again
 - [ ] The sleep score of a short night is lower (four and a half of eight hours: about 55, was 70), for past nights too, once the app has been open for a while. Recovery stays about as it was
 - [ ] Past the day's strain target, Today, Training, the widget and the notification say so instead of "Target reached"

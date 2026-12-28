@@ -14,8 +14,10 @@ struct RecoveryView: View {
                     Waterfall(steps: steps(d, r))
                 }
                 HRVChart(d: d)
+                TrendSection(score: .recovery, offset: offset)
             } else if let d = store.day(offset) {
                 Headline(value: "–", name: "Recovery", line: store.noScore(.recovery, d).line(.recovery, d), info: { sheet = .recovery(d) })
+                TrendSection(score: .recovery, offset: offset)
             }
         }
         .formulaSheet($sheet)

@@ -24,6 +24,7 @@ struct SleepView: View {
                     .background(alignment: .top) { sky(d).padding(.horizontal, -24).offset(y: -Self.above) }
                 if offset == 0 { tonight }
                 if d.sleepMin != nil { week(d) }
+                TrendSection(score: .sleep, offset: offset)
                 let share = d.sleepMin != nil && d.night?.stages.isEmpty == false, add = offset < DayStore.editable && store.oldest > 0
                 if share || add {
                     VStack(spacing: 0) {

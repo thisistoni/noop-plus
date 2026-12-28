@@ -494,6 +494,8 @@ private struct Faces: View {
             VStack(spacing: 12) {
                 HStack(spacing: 12) { box(158, 158) { ScoresFace(g: g, f: .systemSmall) }; box(158, 158) { HeartFace(g: .sample, f: .systemSmall) } }
                 box(338, 158) { ScoresFace(g: g, f: .systemMedium) }
+                box(338, 158) { LogFace(log: Glance.sample.log!, f: .systemMedium) }
+                HStack(spacing: 12) { box(158, 158) { LogFace(log: Glance.sample.log!, f: .systemSmall) }; box(158, 158) { LogFace(log: Glance.sample.log!, f: .systemSmall).environment(\.widgetRenderingMode, .accented) } }
                 HStack(spacing: 12) { night(158) { SleepFace(g: g, f: .systemSmall, now: .now) }; night(158) { SleepFace(g: none, f: .systemSmall, now: .now) } }
                 night(338) { SleepFace(g: g, f: .systemMedium, now: .now) }
                 HStack(spacing: 12) { night(158) { SleepFace(g: old, f: .systemSmall, now: .now) }; VStack(spacing: 6) { lock(160, 72) { SleepFace(g: g, f: .accessoryRectangular, now: .now) }; HStack { lock(72, 72) { SleepFace(g: g, f: .accessoryCircular, now: .now) }; lock(72, 72) { ScoresFace(g: g, f: .accessoryCircular) } } } }
@@ -628,7 +630,7 @@ enum Debug {
     /// `--demo-live` pretends a strap is there and sends a heart rate.
     @MainActor static func connected(_ m: AppModel) {
         m.live.connected = true; m.live.encryptedBond = true; m.live.batteryPct = 80
-        Task { var t = 0.0; while true { m.live.heartRate = Int(71 + 5 * sin(t / 9)); t += 1; try? await Task.sleep(for: .seconds(1)) } }
+        Task { var t = 0.0; while true { m.live.noteFrameRouted(); m.live.heartRate = Int(71 + 5 * sin(t / 9)); t += 1; try? await Task.sleep(for: .seconds(1)) } }
     }
     /// `--demo-day` fills today, once: coffee twice and a big meal, a nap, and two workouts close together, spread over the hours awake so far.
     @MainActor static func day(_ model: AppModel, _ store: DayStore) async {

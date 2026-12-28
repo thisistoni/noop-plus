@@ -82,6 +82,7 @@ struct TrainingView: View {
                 Section2("Workouts by day").overlay(alignment: .bottomTrailing) { ShareIcon { poster = .squares(squared) }.offset(y: 3) }
                 WorkoutSquares(all: squared, path: $path)
             }
+            TrendSection(score: .strain)
             if let l = store.load {
                 Section2("Training load")
                 Button { Haptic.tick(); path.append(.load) } label: {

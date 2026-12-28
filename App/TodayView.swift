@@ -159,9 +159,9 @@ private struct DayContent: View {
             Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others") { path.append(.bring) }.padding(.top, 24)
         }
         if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
+        if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
-        if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
         if let p = Poster.day(d, store) {
             Row("Share this day") { poster = p }.padding(.top, 24).posterSheet($poster)
                 #if DEBUG
