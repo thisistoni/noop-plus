@@ -117,7 +117,7 @@ struct TrainingView: View {
         guard let r = d.recovery, let t = store.target(d)?.range else { return "It builds up as your heart works." }
         let v = Int(s.rounded())
         if r < 34 { return v > t.upperBound ? "That’s enough for today. Under \(t.upperBound) suits you." : "You’re run down. Stay under \(t.upperBound)." }
-        if v > t.upperBound { return "More than the \(t.lowerBound) to \(t.upperBound) that suits today." }
+        if v > t.upperBound { return "\(v - t.upperBound) past the \(t.lowerBound) to \(t.upperBound) that suits today. Rest now." }
         return v >= t.lowerBound ? "Target reached. It was \(t.lowerBound) to \(t.upperBound)." : "Aim for \(t.lowerBound) to \(t.upperBound) today."
     }
 }

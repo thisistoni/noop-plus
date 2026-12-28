@@ -289,7 +289,7 @@ final class RecoveryScorerTests: XCTestCase {
         XCTAssertNil(RecoveryScorer.recovery(
             hrv: 50, rhr: 60, resp: nil,
             hrvBaseline: nil, rhrBaseline: nil, respBaseline: nil,
-            sleepPerf: 0.85))
+            sleepPerf: RecoveryScorer.sleepPerfCenter))
         // RHR term alone.
         XCTAssertNil(RecoveryScorer.recovery(
             hrv: 50, rhr: 60, resp: nil,
@@ -319,7 +319,7 @@ final class RecoveryScorerTests: XCTestCase {
         XCTAssertNil(RecoveryScorer.recovery(
             hrv: 50, rhr: 60, resp: 14.0,
             hrvBaseline: nil, rhrBaseline: rhrB, respBaseline: respB,
-            sleepPerf: 0.85, skinTempDev: 0.4, recoveryIndexSlope: -1.0,
+            sleepPerf: RecoveryScorer.sleepPerfCenter, skinTempDev: 0.4, recoveryIndexSlope: -1.0,
             effortBaseline: effortB, priorDayEffort: 80.0))
     }
 
@@ -329,14 +329,14 @@ final class RecoveryScorerTests: XCTestCase {
         XCTAssertNil(RecoveryScorer.recovery(
             hrv: 50, rhr: 60, resp: nil,
             hrvBaseline: hrvB, rhrBaseline: nil, respBaseline: nil,
-            sleepPerf: 0.85, hrvBaselineUsable: false))
+            sleepPerf: RecoveryScorer.sleepPerfCenter, hrvBaselineUsable: false))
         // A present, usable baseline scores exactly as before. Expected literal from the
         // standalone Swift oracle whose source is kept in the Kotlin twin's comment
         // (RecoveryRequiredHrvBaselineTest.kt) — the same literal both sides pin.
         let scored = RecoveryScorer.recovery(
             hrv: 50, rhr: 60, resp: nil,
             hrvBaseline: hrvB, rhrBaseline: nil, respBaseline: nil,
-            sleepPerf: 0.85)
+            sleepPerf: RecoveryScorer.sleepPerfCenter)
         XCTAssertEqual(scored!, 57.932425214874954, accuracy: 1e-12)
     }
 }

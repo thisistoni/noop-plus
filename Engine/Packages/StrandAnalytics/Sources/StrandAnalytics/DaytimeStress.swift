@@ -96,6 +96,25 @@ public enum DaytimeStress {
     /// `marginToSigma` for how it's translated onto the shared 0–3 squash curve.
     public static let baselineRelativeHighMarginBPM: Double = 15.0
 
+    /// Noop+: up to this many bpm over the personal calm floor an hour reads LOW (below 1.0). Half the
+    /// validated high margin, so low and medium are each 7.5 bpm wide.
+    ///
+    /// NOT validated against a reference the way the high margin is; it is a choice about the scale. It
+    /// replaces a side effect: with the curve centred ON the floor, the calmest hours a person ever has
+    /// read 1.5 (medium), and low needed a heart rate 15 bpm BELOW their own floor, which an awake person
+    /// all but never reaches. The high cutoff stays exactly where the study put it.
+    public static let baselineRelativeLowMarginBPM: Double = 7.5
+    /// Band ceiling for "low" on the shared 0–3 scale. On the logistic, 1.0 and 2.0 sit the same distance
+    /// either side of the 1.5 centre, which is what lets two margins fix the whole curve.
+    public static let lowBandCeiling: Double = 1.0
+
+    /// Where the baseline-relative HR curve is centred and how wide it is, so that floor + low margin is
+    /// exactly `lowBandCeiling` and floor + high margin exactly `highBandFloor`.
+    static func baselineRelativeCurve(floor: Double) -> (centre: Double, sd: Double) {
+        let half = (baselineRelativeHighMarginBPM - baselineRelativeLowMarginBPM) / 2
+        return (floor + baselineRelativeLowMarginBPM + half, marginToSigma(marginBPM: half, atBand: highBandFloor))
+    }
+
     /// Gate for whether the personal daytime-RMSSD baseline feeds the live 0–3 score. `false`:
     /// `.baselineRelative` scores HR-only, exactly the channel the r≈0.6 margin above was validated
     /// on. The RMSSD half of the pipeline — `dayDaytimeAggregate`, `foldDaytimeBaselines`, the
@@ -147,7 +166,8 @@ public enum DaytimeStress {
         /// "how low does my HR run when I'm calm and awake" floor), the same way the nightly
         /// baselines are folded from past nights.
         ///
-        /// The HR reference point is `hr.baseline`, but the HIGH-band threshold does NOT scale
+        /// The HR reference point is `hr.baseline` (the curve runs from it: see
+        /// `baselineRelativeCurve`), but the HIGH-band threshold does NOT scale
         /// with this person's own day-to-day `hr.spread` — see `baselineRelativeHighMarginBPM`:
         /// the validated model is a roughly FIXED bpm margin over the personal floor, not a
         /// variability-scaled one. `hr.spread` still rides along on the passed-in state for
@@ -470,7 +490,10 @@ public enum DaytimeStress {
         //    `mode`. Every other step (bucketing above incl. the motion gate, the waking-hour
         //    filter, the squash curve, sustained-high, high-stress-minutes below) is identical
         //    between modes; only the reference differs.
+        // `refHR` is the calm heart rate; `centreHR` is where the curve reads 1.5. The same thing in
+        // day-relative mode, not in baseline-relative.
         let refHR: Double?
+        let centreHR: Double?
         let sdHR: Double
         let refRMSSD: Double?
         let sdRMSSD: Double
@@ -496,6 +519,7 @@ public enum DaytimeStress {
             let hrMeans = referenceAggs.compactMap { $0.meanHR }
             let rmssdVals = referenceAggs.compactMap { $0.rmssd }
             refHR = calmReference(hrMeans, calmIsLow: true)         // calm HR is LOW
+            centreHR = refHR
             refRMSSD = calmReference(rmssdVals, calmIsLow: false)   // calm HRV is HIGH
             sdHR = std(hrMeans, mean: mean(hrMeans))
             sdRMSSD = std(rmssdVals, mean: mean(rmssdVals))
@@ -510,10 +534,10 @@ public enum DaytimeStress {
             // VALIDATED tuning, not `Baselines.sigma(hrBaseline)`: the correlation study behind
             // `baselineRelativeHighMarginBPM` found a roughly FIXED bpm margin over the personal
             // floor — not one scaled by this person's own day-to-day spread — best matched
-            // Oura's stress signal. `marginToSigma` solves for the sd that makes exactly
-            // `refHR + baselineRelativeHighMarginBPM` land on `highBandFloor` on the shared
-            // squash curve, so the validated margin IS the "high" cutoff by construction.
-            sdHR = Self.marginToSigma(marginBPM: baselineRelativeHighMarginBPM, atBand: highBandFloor)
+            // Oura's stress signal. `baselineRelativeCurve` places the shared squash curve so that
+            // `refHR + baselineRelativeHighMarginBPM` lands exactly on `highBandFloor`: the validated
+            // margin IS the "high" cutoff by construction.
+            (centreHR, sdHR) = Self.baselineRelativeCurve(floor: hrBaseline.baseline)
             if let rmssdBaseline {
                 refRMSSD = rmssdBaseline.baseline
                 // No independently validated RMSSD margin yet (see the constant's doc) — this
@@ -560,7 +584,7 @@ public enum DaytimeStress {
             // Score only when at least one signal is present AND HR cleared the count gate AND the
             // hour was not motion-masked (HR is the always-available anchor; RMSSD enriches it).
             let level: Double? = (a.meanHR != nil && !masked)
-                ? squash(rawScore(hr: a.meanHR, meanHR: refHR, sdHR: sdHR,
+                ? squash(rawScore(hr: a.meanHR, meanHR: centreHR, sdHR: sdHR,
                                   rmssd: a.rmssd, meanRMSSD: refRMSSD, sdRMSSD: sdRMSSD))
                 : nil
             points.append(HourPoint(hour: hourOfDay, startTs: wallStart,

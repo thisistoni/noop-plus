@@ -77,22 +77,42 @@ struct Awake {
         return a
     }
 
+    /// What a past day's stress rests on: the heart rate and the sleeps of that day and the thirty before it, which give the
+    /// calm floor. A late sync or a corrected night there changes it, and the day is worked out again. Sleeps to the
+    /// quarter hour, as a new pass can move one by a minute. A number that stays the same between launches.
+    func stressBasis(_ d: Day) async -> Int {
+        let c = Calendar.current, end = c.date(byAdding: .day, value: 1, to: c.startOfDay(for: d.date)) ?? d.date
+        guard let first = c.date(byAdding: .day, value: -31, to: end) else { return 0 }
+        var h: UInt64 = 14_695_981_039_346_656_037
+        func add(_ s: String) { for b in s.utf8 { h = (h ^ UInt64(b)) &* 1_099_511_628_211 } }
+        for i in 0..<31 {
+            guard let a = c.date(byAdding: .day, value: i, to: first), let b = c.date(byAdding: .day, value: i + 1, to: first) else { continue }
+            add(await StressLensCache.shared.print(model.repo, from: Int(a.timeIntervalSince1970), to: Int(b.timeIntervalSince1970) - 1))
+        }
+        for s in model.repo.sleeps where Double(s.endTs) > first.timeIntervalSince1970 && Double(s.effectiveStartTs) < end.timeIntervalSince1970 {
+            add("\((s.effectiveStartTs + 450) / 900)-\((s.endTs + 450) / 900)")
+        }
+        return Int(h >> 12)          // fits a Double whole
+    }
+
     /// Earlier whole days, each as its weekday and one character per half hour (`Awake.code`). Worked out once and kept,
-    /// as a day that's over doesn't change. Four weeks back, so each weekday can have its usual.
+    /// until what it rests on changes (`stressBasis`). Four weeks back, so each weekday can have its usual.
     func stressDays() async -> [(weekday: Int, day: String)] {
-        var kept = UserDefaults.standard.dictionary(forKey: "stress.days") as? [String: String] ?? [:], out: [(weekday: Int, day: String)] = []
+        var kept = UserDefaults.standard.dictionary(forKey: "stress.days.2") as? [String: String] ?? [:], out: [(weekday: Int, day: String)] = []
         for o in 1...28 {
             guard let d = day(o) else { continue }
-            if kept[d.key] == nil, let n = d.night {
+            let basis = "\(await stressBasis(d)) "
+            guard !Task.isCancelled else { return out }
+            if kept[d.key]?.hasPrefix(basis) != true, let n = d.night {
                 let to = day(o - 1)?.night.map(\.start) ?? n.end + 16 * 3600
                 let naps = d.naps.map { ($0.start, $0.end) }.filter { $0.1 > n.end && $0.0 < to }
                 let a = await stretch(from: n.end, to: to, naps: naps, past: true)
                 guard !Task.isCancelled else { return out }
-                if !a.r.scored.isEmpty { kept[d.key] = a.code(happened(from: a.day, to: a.day + 86_400)) }      // none yet: it may still sync
+                if !a.r.scored.isEmpty { kept[d.key] = basis + a.code(happened(from: a.day, to: a.day + 86_400)) }      // none yet: it may still sync
             }
-            if let c = kept[d.key] { out.append((Calendar.current.component(.weekday, from: d.date), c)) }
+            if let c = kept[d.key]?.split(separator: " ", maxSplits: 1).last { out.append((Calendar.current.component(.weekday, from: d.date), String(c))) }
         }
-        UserDefaults.standard.set(kept.filter { k, _ in days.prefix(40).contains { $0.key == k } }, forKey: "stress.days")
+        UserDefaults.standard.set(kept.filter { k, _ in days.prefix(40).contains { $0.key == k } }, forKey: "stress.days.2")
         return out
     }
 
@@ -100,22 +120,22 @@ struct Awake {
     /// most `most` new days each time; `owed`: the days still to read. Each is kept with what it was worked out from (its
     /// heart rate, the night after, naps and workouts), so history that arrives late or a workout saved later reads it again.
     func stressLevels(_ keys: Set<String>, most: Int) async -> (days: [String: [Double?]], owed: Int) {
-        UserDefaults.standard.removeObject(forKey: "stress.levels")          // the first version, kept without what it came from
-        var kept = UserDefaults.standard.dictionary(forKey: "stress.levels.2") as? [String: [String]] ?? [:], read = 0, owed = 0
+        for k in ["stress.levels", "stress.levels.2", "stress.days"] { UserDefaults.standard.removeObject(forKey: k) }      // worked out on older scales
+        var kept = UserDefaults.standard.dictionary(forKey: "stress.levels.3") as? [String: [String]] ?? [:], read = 0, owed = 0
         let repo = model.repo, rows = workouts.map(\.row)
         for d in days.dropFirst() where keys.contains(d.key) {
             guard let n = d.night, !Task.isCancelled else { continue }
             let next = day(d.offset - 1)?.night.map(\.start), to = next ?? n.end + 16 * 3600
             let naps = d.naps.map { ($0.start, $0.end) }.filter { $0.1 > n.end && $0.0 < to }
             let moved = rows.filter { $0.endTs > n.end && $0.startTs < to }.map { "\($0.startTs)-\($0.endTs)" }
-            let from = "\(n.end) \(next ?? 0) \(naps.map { "\($0.0)-\($0.1)" }) \(moved) " + (await repo.hrFingerprintUnion(from: n.end, to: to))
+            let from = "\(n.end) \(next ?? 0) \(naps.map { "\($0.0)-\($0.1)" }) \(moved) \(await stressBasis(d)) " + (await repo.hrFingerprintUnion(from: n.end, to: to))
             if kept[d.key]?.first == from { continue }
             guard read < most else { owed += 1; continue }
             read += 1
             let a = await stretch(from: n.end, to: to, naps: naps, past: true)
             kept[d.key] = [from, a.r.scored.isEmpty ? "" : LogStress.encode(a.levels(happened(from: a.day, to: a.day + 86_400)))]
         }
-        if read > 0 { UserDefaults.standard.set(kept.filter { k, _ in days.prefix(LogCard.stressDays + 10).contains { $0.key == k } }, forKey: "stress.levels.2") }
+        if read > 0 { UserDefaults.standard.set(kept.filter { k, _ in days.prefix(LogCard.stressDays + 10).contains { $0.key == k } }, forKey: "stress.levels.3") }
         return (kept.filter { keys.contains($0.key) && ($0.value.last ?? "") != "" }.mapValues { LogStress.decode($0[1]) }, owed)
     }
 }

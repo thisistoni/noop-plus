@@ -29,13 +29,13 @@ final class RecoveryRhrBaselineUsableTests: XCTestCase {
     private func score(_ rhrBaseline: BaselineState?) -> Double? {
         RecoveryScorer.recovery(hrv: 55, rhr: 62, resp: nil,
                                 hrvBaseline: hrvBase, rhrBaseline: rhrBaseline,
-                                respBaseline: nil, sleepPerf: 0.85)
+                                respBaseline: nil, sleepPerf: RecoveryScorer.sleepPerfCenter)
     }
 
     private func rows(_ rhrBaseline: BaselineState?) -> [ChargeDriver] {
         RecoveryScorer.chargeDrivers(hrv: 55, rhr: 62, resp: nil,
                                      hrvBaseline: hrvBase, rhrBaseline: rhrBaseline,
-                                     respBaseline: nil, sleepPerf: 0.85)
+                                     respBaseline: nil, sleepPerf: RecoveryScorer.sleepPerfCenter)
     }
 
     func testASyntheticRhrBaselineScoresLikeAnAbsentOne() {
@@ -82,7 +82,7 @@ final class RecoveryRhrBaselineUsableTests: XCTestCase {
     func testTheTraceDropsTheRhrTermForAnUnusableBaseline() {
         let (traced, lines) = RecoveryScorer.recoveryTrace(
             hrv: 55, rhr: 62, resp: nil,
-            hrvBaseline: hrvBase, rhrBaseline: syntheticRhr, respBaseline: nil, sleepPerf: 0.85)
+            hrvBaseline: hrvBase, rhrBaseline: syntheticRhr, respBaseline: nil, sleepPerf: RecoveryScorer.sleepPerfCenter)
         XCTAssertEqual(traced!, score(syntheticRhr)!, accuracy: 1e-12)
         XCTAssertFalse(lines.contains { $0.contains("charge term rhr ") },
                        "the trace must not name an rhr term the score did not use: \(lines)")
@@ -96,7 +96,7 @@ final class RecoveryRhrBaselineUsableTests: XCTestCase {
     func testTheTraceKeepsTheRhrTermForAUsableBaseline() {
         let (_, lines) = RecoveryScorer.recoveryTrace(
             hrv: 55, rhr: 62, resp: nil,
-            hrvBaseline: hrvBase, rhrBaseline: usableRhr, respBaseline: nil, sleepPerf: 0.85)
+            hrvBaseline: hrvBase, rhrBaseline: usableRhr, respBaseline: nil, sleepPerf: RecoveryScorer.sleepPerfCenter)
         XCTAssertTrue(lines.contains { $0.contains("charge term rhr ") })
         XCTAssertTrue(lines.contains { $0.contains("charge baseline rhr ") })
     }

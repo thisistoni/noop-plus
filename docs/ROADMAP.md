@@ -8,6 +8,10 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - Check HRV against a chest strap
 - The guessed values to check with real nights: the pulse awake when nothing better is known, and getting up at 15:00 after a night shift
 
+- Stress: low, medium and high are now 7.5 and 15 beats a minute over the person's own calm, awake heart rate. The 15 comes from a comparison with another tracker, the 7.5 is a choice. Check a few real days against how they felt. In the first four days, before a normal is known, a calm day still reads medium
+- A night without sleep stages (some imports) counts as a night with no deep and REM sleep, and the formula says 0%. It should say it isn't known and leave that part out
+- A nap added by hand on a day whose night came from an import makes the day use the strap's own reading of that night instead, so the Sleep page can show times from one and minutes from the other
+
 ## Ideas for next
 
 - The log: heart rate in the hour after is compared with the 20 minutes before, so something always done at the same time of day, like coffee on getting up, can take credit for what the body does then anyway. Compare with the same hour on days without it
@@ -15,6 +19,13 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - Sitting still in the dark looks like sleep to the strap. On a day without a night, a short sleep in the afternoon or evening becomes the day's night: an evening at the cinema gave a recovery of 0. It should count as a nap, with no sleep score and no recovery from it
 
 ## Built, but not yet proven on a real strap and iPhone
+
+New on 28 Dec:
+
+- [ ] Stress reads low on calm hours, and sleeping in no longer makes the day look tense. Checked on ten real days outside the app; the first opening after the update works a month out again
+- [ ] The sleep score of a short night is lower (four and a half of eight hours: about 55, was 70), for past nights too, once the app has been open for a while. Recovery stays about as it was
+- [ ] Past the day's strain target, Today, Training, the widget and the notification say so instead of "Target reached"
+- [ ] This week is compared with the same days of last week, from three days on
 
 New on 18 Dec:
 

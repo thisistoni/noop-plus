@@ -46,11 +46,27 @@ final class StressLensCache {
         return resolved
     }
 
+    /// Noop+: each past day's reduced pair, keyed on what it was made from. Reading a month of stress asks for a
+    /// lens per day, and their thirty-day windows are nearly the same days: without this, 28 days cost 840 day reads.
+    var days: [String: (hr: Double?, rmssd: Double?)] = [:]
+
+    /// The heart rate each day has, counted once a minute at most.
+    private var prints: [Int: (at: Date, value: String)] = [:]
+    func print(_ repo: Repository, from: Int, to: Int) async -> String {
+        if let p = prints[from], Date().timeIntervalSince(p.at) < 60 { return p.value }
+        let v = await repo.hrFingerprintUnion(from: from, to: to)
+        if prints.count > 200 { prints = [:] }
+        prints[from] = (Date(), v)
+        return v
+    }
+
     /// For tests, and for any future caller that needs to force the fold.
     func clear() {
         key = nil
         mode = nil
         inFlight = nil
+        days = [:]
+        prints = [:]
     }
 }
 
@@ -76,8 +92,12 @@ enum DaytimeStressMode {
             .map { calendar.startOfDay(for: $0) } ?? startOfToday
         let spanEnd = Int(calendar.startOfDay(for: startOfToday).timeIntervalSince1970) - 1
         let fingerprint = await repo.hrFingerprintUnion(from: Int(spanStart.timeIntervalSince1970), to: spanEnd)
+        // Noop+: the known sleeps, naps too, are left out of each day's calm floor.
+        // The same sleeps the rest of the app shows.
+        let asleep = repo.sleeps.map { (start: $0.effectiveStartTs, end: $0.endTs) }
+            .filter { $0.end > Int(spanStart.timeIntervalSince1970) && $0.start <= spanEnd }
         let cacheKey = "\(repo.deviceId)|\(Int(calendar.startOfDay(for: startOfToday).timeIntervalSince1970))"
-            + "|\(TimeZone.current.identifier)|\(fingerprint)"
+            + "|\(TimeZone.current.identifier)|\(fingerprint)|\(asleep.map { "\($0.start)-\($0.end)" }.joined(separator: ","))"
         return await StressLensCache.shared.resolve(cacheKey) {
             var aggregates: [(hr: Double?, rmssd: Double?)] = []
             aggregates.reserveCapacity(baselineHistoryDays)
@@ -96,15 +116,21 @@ enum DaytimeStressMode {
                 let from = Int(dayStart.timeIntervalSince1970)
                 let to = Int(dayEnd.timeIntervalSince1970) - 1
                 let dayTz = TimeZone.current.secondsFromGMT(for: dayStart)
+                let sleeps = asleep.filter { $0.end > from && $0.start <= to }
+                let dayKey = "\(from)|\(dayTz)|\(sleeps.map { "\($0.start)-\($0.end)" })|" + (await StressLensCache.shared.print(repo, from: from, to: to))
+                if let kept = StressLensCache.shared.days[dayKey] { aggregates.append(kept); continue }
                 let dayHR = await repo.hrSamples(from: from, to: to, limit: 200_000)
                 guard !dayHR.isEmpty else { continue }
                 // The live baseline scores HR only while the RMSSD term is disabled. Skip the
                 // 30 days of historical R-R reads; they cannot change the selected mode.
                 let dayRR = DaytimeStress.daytimeRMSSDScoringEnabled
                     ? await repo.rrIntervals(from: from, to: to, limit: 200_000) : []
-                aggregates.append(
-                    DaytimeStress.dayDaytimeAggregate(hr: dayHR, rr: dayRR, tzOffsetSeconds: dayTz)
-                )
+                let pair = await Task.detached(priority: .utility) {
+                    DaytimeStress.dayDaytimeAggregate(hr: dayHR, rr: dayRR, tzOffsetSeconds: dayTz, asleep: sleeps)
+                }.value
+                if StressLensCache.shared.days.count > 200 { StressLensCache.shared.days = [:] }
+                StressLensCache.shared.days[dayKey] = pair
+                aggregates.append(pair)
             }
             return DaytimeStress.scoringModeFromAggregates(aggregates)
         }

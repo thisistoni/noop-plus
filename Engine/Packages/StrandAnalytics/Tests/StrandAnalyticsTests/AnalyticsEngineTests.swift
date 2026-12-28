@@ -401,7 +401,40 @@ final class AnalyticsEngineTests: XCTestCase {
             tstSeconds: 4 * 3600, inBedSeconds: 5 * 3600, efficiency: 0.8,
             restorativeSeconds: 1 * 3600, needHours: 8.0, consistency: 0.5)
         XCTAssertEqual(withNil, withHalf, accuracy: 1e-9)
-        XCTAssertEqual(withNil, 56.0, accuracy: 1e-9)
+        XCTAssertEqual(withNil, 43.0, accuracy: 1e-9)
+    }
+
+    func testAShortNightCantScoreWellOnItsQuality() {
+        // Every night slept through with plenty of deep and REM: only the length differs.
+        func score(_ h: Double) -> Double {
+            AnalyticsEngine.Rest.composite(tstSeconds: h * 3600, inBedSeconds: h * 3600, efficiency: 1,
+                                           restorativeSeconds: h * 1800, needHours: 8, consistency: 1, deepSeconds: h * 900)
+        }
+        XCTAssertEqual(score(8), 100, accuracy: 1e-9)
+        XCTAssertEqual(score(6), 77.5, accuracy: 1e-9)
+        XCTAssertEqual(score(4), 55, accuracy: 1e-9)
+        XCTAssertEqual(score(0), 10, accuracy: 1e-9)
+        for h in 1...8 { XCTAssertGreaterThan(score(Double(h)), score(Double(h - 1))) }
+    }
+
+    func testThePartsAddUpToTheScore() {
+        let p = AnalyticsEngine.Rest.parts(tstSeconds: 6 * 3600, efficiency: 0.9, restorativeSeconds: 2 * 3600,
+                                           needHours: 8, consistency: 0.7, deepSeconds: 1800)
+        let c = AnalyticsEngine.Rest.composite(tstSeconds: 6 * 3600, inBedSeconds: 6.7 * 3600, efficiency: 0.9,
+                                               restorativeSeconds: 2 * 3600, needHours: 8, consistency: 0.7, deepSeconds: 1800)
+        XCTAssertEqual(p.adds.reduce(0, +) * 100, c, accuracy: 0.01)
+    }
+
+    func testAnHourLessSleepMovesRecoveryAboutAsMuchAsBefore() {
+        // Before: (score − 0.85) / 0.12 with quality added flat. The neutral night and the slope should hold.
+        func z(_ h: Double) -> (old: Double, new: Double) {
+            let e = 0.9, r = 0.8, d = h / 8
+            let old = 0.5 * d + 0.2 * e + 0.2 * r + 0.08
+            let new = AnalyticsEngine.Rest.composite(tstSeconds: h * 3600, inBedSeconds: h * 4000, efficiency: e,
+                restorativeSeconds: h * 3600 * 0.4, needHours: 8, consistency: 0.8, deepSeconds: h * 3600 * 0.2) / 100
+            return ((old - 0.85) / 0.12, (new - RecoveryScorer.sleepPerfCenter) / RecoveryScorer.sleepPerfScale)
+        }
+        for h in stride(from: 4.0, through: 8, by: 0.5) { XCTAssertEqual(z(h).old, z(h).new, accuracy: 0.1, "\(h) h") }
     }
 
     func testAnalyzeDayPopulatesRestAndConfidence() {

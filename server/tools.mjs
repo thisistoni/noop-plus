@@ -13,7 +13,7 @@ export const METRICS = {
   light_min: ['minutes', 'light sleep'],
   efficiency_pct: ['%', 'share of the time in bed spent asleep'],
   nap_min: ['minutes', 'asleep in naps that ended that day'],
-  sleep_need_min: ['minutes', 'sleep the main night needed'],
+  sleep_need_min: ['minutes', 'sleep to aim for that night: the need, plus catching up, less naps. The sleep score uses the need alone'],
   sleep_debt_min: ['minutes', 'sleep debt going into the main night'],
   hrv_ms: ['ms', 'heart rate variability asleep'],
   resting_bpm: ['bpm', 'resting heart rate'],

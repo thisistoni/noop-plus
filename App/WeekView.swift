@@ -6,6 +6,8 @@ struct Week {
     let first: Date, list: [Day?]                        // Monday first, nil where nothing is known yet
     let recovery: Double?, sleep: Double?, strain: Double?
     let before: (recovery: Double?, sleep: Double?, strain: Double?)
+    /// What `before` is compared with: this week's own average, or for the running week the average over the days both have.
+    let same: (recovery: Double?, sleep: Double?, strain: Double?)
     let workouts: [Workout]
     var days: Int { list.filter { $0?.recovery != nil || $0?.sleepMin != nil }.count }
     var name: String { "\(Fmt.string(first, "d MMM")) to \(Fmt.string(Calendar.current.date(byAdding: .day, value: 6, to: first)!, "d MMM"))" }
@@ -22,13 +24,30 @@ struct Week {
     /// `back` weeks ago, 0 is the running one.
     func week(_ back: Int) -> Week? {
         guard let t = today else { return nil }
-        let mon = (Calendar.current.component(.weekday, from: t.date) + 5) % 7 + back * 7       // days since that week's Monday
+        var mon = (Calendar.current.component(.weekday, from: t.date) + 5) % 7 + back * 7       // days since that week's Monday
+        #if DEBUG
+        if let d = Debug.arg("--week-days").flatMap(Int.init) { mon = d - 1 + back * 7 }          // `--week-days 4`: as if today were the fourth day
+        #endif
         func part(_ m: Int) -> [Day?] { (0..<7).map { m - $0 >= 0 ? day(m - $0) : nil } }
         func mean(_ v: [Double?]) -> Double? { let x = v.compactMap { $0 }; return x.isEmpty ? nil : x.reduce(0, +) / Double(x.count) }
-        func of(_ l: [Day?]) -> (Double?, Double?, Double?) { (mean(l.map { $0?.recovery.map(Double.init) }), mean(l.map { $0?.sleepMin }), mean(l.map { $0.flatMap { self.strain($0) } })) }
-        let l = part(mon), a = of(l), b = of(part(mon + 7))
+        func of(_ l: some Sequence<Day?>) -> (Double?, Double?, Double?) { (mean(l.map { $0?.recovery.map(Double.init) }), mean(l.map { $0?.sleepMin }), mean(l.map { $0.flatMap { self.strain($0) } })) }
+        let l = part(mon), then = part(mon + 7)
+        var a = of(l), b = of(then), c: (Double?, Double?, Double?) = (a.0, a.1, a.2)
+        if back == 0 {
+            // The running week goes against the same weekdays of the last one, each reading over the weekdays both
+            // weeks have it, from three on: a Monday next to seven days says nothing. Strain leaves today out, as
+            // the day isn't over.
+            func pairs(_ f: (Day) -> Double?, _ n: Int) -> (Double?, Double?) {
+                let p = (0..<n).compactMap { i in l[i].flatMap(f).flatMap { x in then[i].flatMap(f).map { (x, $0) } } }
+                return p.count < 3 ? (nil, nil) : (mean(p.map(\.0)), mean(p.map(\.1)))
+            }
+            (c.0, b.0) = pairs({ $0.recovery.map(Double.init) }, mon + 1)
+            (c.1, b.1) = pairs(\.sleepMin, mon + 1)
+            (c.2, b.2) = pairs({ self.strain($0) }, mon)
+            if mon > 0 { a.2 = of(l.prefix(mon)).2 }
+        }
         guard let first = Calendar.current.date(byAdding: .day, value: -mon, to: Calendar.current.startOfDay(for: t.date)), let end = Calendar.current.date(byAdding: .day, value: 7, to: first) else { return nil }
-        return Week(first: first, list: l, recovery: a.0, sleep: a.1, strain: a.2, before: (b.0, b.1, b.2), workouts: workouts.filter { $0.start >= first && $0.start < end })
+        return Week(first: first, list: l, recovery: a.0, sleep: a.1, strain: a.2, before: (b.0, b.1, b.2), same: (c.0, c.1, c.2), workouts: workouts.filter { $0.start >= first && $0.start < end })
     }
 }
 
@@ -45,9 +64,9 @@ struct WeekView: View {
         } content: {
             if let w = store.week(back) {
                 PageTitle(back == 0 ? "This week" : back == 1 ? "Last week" : w.name, back < 2 ? w.name : "").contentTransition(.numericText())
-                part("Recovery", w.recovery.map { "\(Int($0.rounded()))" }, diff(w.recovery, w.before.recovery) { "\(Int($0.rounded()))" }, w.list.map { $0?.recovery.map(Double.init) }, 100) { RGB.recovery(Int($0)) }
-                part("Sleep", w.sleep.map { Fmt.hours($0) }, diff(w.sleep, w.before.sleep) { Fmt.span($0) }, w.list.map { $0?.sleepMin.map { $0 / 60 } }, 10) { _ in .blue }
-                part("Strain", w.strain.map { "\(Int($0.rounded()))" }, diff(w.strain, w.before.strain) { "\(Int($0.rounded()))" }, w.list.map { $0.flatMap { store.strain($0) } }, 100) { _ in .amber }
+                part("Recovery", w.recovery.map { "\(Int($0.rounded()))" }, diff(w.recovery, w.same.recovery, w.before.recovery) { "\(Int($0.rounded()))" }, w.list.map { $0?.recovery.map(Double.init) }, 100) { RGB.recovery(Int($0)) }
+                part("Sleep", w.sleep.map { Fmt.hours($0) }, diff(w.sleep, w.same.sleep, w.before.sleep) { Fmt.span($0) }, w.list.map { $0?.sleepMin.map { $0 / 60 } }, 10) { _ in .blue }
+                part("Strain", w.strain.map { "\(Int($0.rounded()))" }, diff(w.strain, w.same.strain, w.before.strain) { "\(Int($0.rounded()))" }, w.list.map { $0.flatMap { store.strain($0) } }, 100) { _ in .amber }
                 HStack(spacing: 0) { ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { Text($0.element).frame(maxWidth: .infinity) } }
                     .font(.g(13)).foregroundStyle(C.grey).padding(.leading, 118).padding(.top, 10).accessibilityHidden(true)
                 Section2("What stood out")
@@ -61,10 +80,10 @@ struct WeekView: View {
         let oldest = (store.days.last { !$0.isEmpty }?.offset ?? 0) / 7 + 1, to = stride(from: back + by, through: by > 0 ? oldest : 0, by: by).first { $0 >= 0 && store.week($0).map { $0.days > 0 } ?? false }
         return Button { Haptic.tick(); if let to { withAnimation(.snappy) { back = to } } } label: { Chevron(flip: flip).frame(width: 40, height: 44) }.buttonStyle(Press()).foregroundStyle(to != nil ? .white : Color(hex: 0x3B4049)).disabled(to == nil).accessibilityLabel(l)
     }
-    private func diff(_ a: Double?, _ b: Double?, _ f: (Double) -> String) -> String {
-        guard let a, let b else { return a == nil ? "no data" : "" }
+    private func diff(_ own: Double?, _ a: Double?, _ b: Double?, _ f: (Double) -> String) -> String {
+        guard let a, let b else { return own == nil ? "no data" : back == 0 ? "so far" : "" }
         // Between the numbers on screen.
-        let t = f(abs(a.rounded() - b.rounded())); return t == f(0) ? "same as before" : "\(a > b ? "up" : "down") \(t.replacingOccurrences(of: " minutes", with: " min"))"
+        let t = f(abs(a.rounded() - b.rounded())); return t == f(0) ? "same as before" : "\(a > b ? "up" : "down") \(t.replacingOccurrences(of: " minutes", with: " min"))\(back == 0 ? " on the same days" : "")"
     }
     private func part(_ n: String, _ v: String?, _ sub: String, _ days: [Double?], _ top: Double, _ c: @escaping (Double) -> RGB) -> some View {
         HStack(spacing: 0) {
