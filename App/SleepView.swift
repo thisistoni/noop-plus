@@ -19,7 +19,7 @@ struct SleepView: View {
         Page(onScroll: { y in if (y > 8) != small { withAnimation(.easeOut(duration: 0.2)) { small = y > 8 } } },
              bar: small ? Color(hex: 0x070C28) : .clear) { header } content: {
             if let d = store.day(offset) {
-                VStack(alignment: .leading, spacing: 0) { if let m = d.sleepMin { night(d, m) } else { empty(d) } }
+                VStack(alignment: .leading, spacing: 0) { if let m = d.sleepMin { night(d, m) } else { empty(d) }; naps(d) }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(alignment: .top) { sky(d).padding(.horizontal, -24).offset(y: -Self.above) }
                 if offset == 0 { tonight }
@@ -141,8 +141,10 @@ struct SleepView: View {
             part("REM", r, l, top, RGB(0xB9CEFF), 1, Usual.range(before.compactMap(\.remMin)))
             part("Deep", p, l + r, top, .deep, 2, Usual.range(before.compactMap(\.deepMin)))
         }
+    }
+    @ViewBuilder private func naps(_ d: Day) -> some View {
         if !d.naps.isEmpty {
-            Section2("Also asleep")
+            Section2(d.sleepMin != nil ? "Also asleep" : d.naps.count == 1 ? "Nap" : "Naps")
             ForEach(d.naps, id: \.start) { n in
                 HStack { Text("\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))"); Spacer(); Text(length(n.asleepMin)) }
                     .font(.g(17, .medium)).monospacedDigit().padding(.top, 12).accessibilityElement(children: .combine)
@@ -150,8 +152,8 @@ struct SleepView: View {
                 // Too short for the depth to say anything: one line of dots, coloured as in the night.
                 if n.end - n.start < 5400 { NapLine(n: n, change: change) } else { DepthChart(n: n, change: change) }
             }
-            Text("\(Fmt.hours(min + d.naps.reduce(0) { $0 + $1.asleepMin })) asleep in total. The score above is for the night only.")
-                .font(.g(15)).foregroundStyle(C.grey).monospacedDigit().fixedSize(horizontal: false, vertical: true).padding(.top, 12)
+            if let min = d.sleepMin { Text("\(Fmt.hours(min + d.naps.reduce(0) { $0 + $1.asleepMin })) asleep in total. The score above is for the night only.")
+                .font(.g(15)).foregroundStyle(C.grey).monospacedDigit().fixedSize(horizontal: false, vertical: true).padding(.top, 12) }
         }
     }
     /// A likely start for sleep that's added: the usual night if there's none, or an hour in the afternoon.

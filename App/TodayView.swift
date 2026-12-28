@@ -627,9 +627,9 @@ private struct DayChart: View {
             if x.workouts.isEmpty { Row("No workout", d.offset == 0 ? "In the last 24 hours" : "", glyph: (.any, C.faint)) }
             if let m = d.sleepMin, let n = d.night {
                 Row("Slept \(Fmt.hours(m))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
-                ForEach(d.naps, id: \.start) { n in
-                    Row("Also slept \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
-                }
+            }
+            ForEach(d.naps, id: \.start) { n in
+                Row("\(d.night == nil ? "Napped" : "Also slept") \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
             }
         }
         .padding(.top, 14)

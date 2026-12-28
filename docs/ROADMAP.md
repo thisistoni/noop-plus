@@ -16,7 +16,6 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 - The log: heart rate in the hour after is compared with the 20 minutes before, so something always done at the same time of day, like coffee on getting up, can take credit for what the body does then anyway. Compare with the same hour on days without it
 - A hint when the strap has sent nothing for hours, before a night is lost
-- Sitting still in the dark looks like sleep to the strap. On a day without a night, a short sleep in the afternoon or evening becomes the day's night: an evening at the cinema gave a recovery of 0. It should count as a nap, with no sleep score and no recovery from it
 
 ## Built, but not yet proven on a real strap and iPhone
 
@@ -26,6 +25,7 @@ New on 28 Dec:
 - [ ] The sleep score of a short night is lower (four and a half of eight hours: about 55, was 70), for past nights too, once the app has been open for a while. Recovery stays about as it was
 - [ ] Past the day's strain target, Today, Training, the widget and the notification say so instead of "Target reached"
 - [ ] This week is compared with the same days of last week, from three days on
+- [ ] A day with only a nap has no night: under three hours of sleep, its middle five hours or more from the usual middle of the night, gives no sleep score and no recovery. An evening on the sofa shows as a nap. Past days are worked out again; proven with made-up data
 - [ ] "Things to log" is put in order by dragging, the lasting things too. The drag was seen working in the simulator, driven by code; try it with a finger, slowly, fast and past the end, and see that the page still scrolls
 - [ ] Less grey text under headings, one name for strength workouts, and backups and exports in their own part of Settings
 
