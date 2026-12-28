@@ -176,18 +176,17 @@ private struct FormulaView: View {
         if let m = d.metric, let t = d.sleepMin, let e = m.efficiency, let score = d.sleepScore {
             let deep = m.deepMin ?? 0, good = (deep + (m.remMin ?? 0)) / t
             let need = d.book?.need.minutes ?? SleepBook.prior(age: nil)
-            let p = [min(1, t / need), min(1, e),
-                     min(1, good / R.restorativeTarget) * (R.deepFloorFactor + (1 - R.deepFloorFactor) * min(1, deep / t / R.deepShareTarget)),
-                     d.regularity ?? R.neutralConsistency]
+            let p = R.parts(tstSeconds: t * 60, efficiency: e, restorativeSeconds: good * t * 60, needHours: need / 60, consistency: d.regularity, deepSeconds: deep * 60)
             let w = [R.wDuration, R.wEfficiency, R.wRestorative, R.wConsistency]
             let n = [("Time asleep", "\(Fmt.hours(t)) of the \(Fmt.hours(need)) you needed then"), ("Efficiency", "Asleep for \(pct(e)) of the time recorded in bed"),
                      ("Deep and REM", "\(pct(good)) of the night, goal is 50%. Deep alone is \(pct(deep / t)), goal is 13%"),
                      ("Regular hours", d.regularity.map { "\(Int(($0 * 100).rounded())) of 100: how often you were asleep or awake at the same clock time a day later, over the last week" } ?? "Needs four nights close together, so it counts half")]
             title("How the sleep score is calculated")
             note("Four parts, with sleeping long enough counting most.")
-            table("Part", "Weight", "Adds", n.indices.map { (.white, n[$0].0, n[$0].1, pct(w[$0]), String(format: "%.1f", p[$0] * w[$0] * 100)) })
+            table("Part", "Weight", "Adds", n.indices.map { (.white, n[$0].0, n[$0].1, pct(w[$0]), String(format: "%.1f", p.adds[$0] * 100)) })
             result([("Sleep score", "\(Int(score.rounded()))")])
-            note("Time asleep is measured against your need as it was known that evening, not against the catch-up aim. Naps don’t change the score. Little deep sleep lowers the deep and REM part. Recovery uses this same score.")
+            if p.duration < 0.995 { note("You slept \(pct(p.duration)) of your need, so efficiency and deep and REM count \(pct(p.duration)): a short night can’t make up for its length.").padding(.bottom, 10) }
+            note("Time asleep is measured against your need as it was known that evening, not against the catch-up aim. Naps don’t change the score. Little deep sleep lowers the deep and REM part.\(d.terms.contains { $0.name == "Sleep score" } ? " Recovery uses this same score." : "")")
             note("Light, deep and REM sleep are an estimate from your heart rate and movement, not measured like in a sleep lab.").padding(.top, 14)
         } else {
             title("How the sleep score is calculated")

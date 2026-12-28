@@ -432,6 +432,14 @@ final class DaytimeStressTests: XCTestCase {
     // `DaytimeStress.baselineRelativeHighMarginBPM`) and elevations measured from it in terms of
     // that validated ~15 bpm margin, so the expected band crossings are exact, not approximate.
 
+    func testTheTwoMarginsLandExactlyOnTheBandEdges() {
+        let c = DaytimeStress.baselineRelativeCurve(floor: 65)
+        func level(_ bpm: Double) -> Double { DaytimeStress.squash((bpm - c.centre) / c.sd) }
+        XCTAssertEqual(level(65 + DaytimeStress.baselineRelativeLowMarginBPM), DaytimeStress.lowBandCeiling, accuracy: 1e-9)
+        XCTAssertEqual(level(65 + DaytimeStress.baselineRelativeHighMarginBPM), DaytimeStress.highBandFloor, accuracy: 1e-9)
+        XCTAssertLessThan(level(65), 0.5, "the calm floor itself is clearly low")
+    }
+
     func testMarginToSigmaLandsExactlyOnBand() {
         // The validated 15 bpm margin over baseline must land EXACTLY on highBandFloor (2.0) on
         // the shared squash curve — the core identity `.baselineRelative` scoring relies on.
@@ -464,9 +472,9 @@ final class DaytimeStressTests: XCTestCase {
             XCTAssertGreaterThan(scores[i], scores[i - 1],
                 "hour \(levels[i].hour) (\(levels[i].bpm) bpm) should score higher than hour \(levels[i - 1].hour) (\(levels[i - 1].bpm) bpm)")
         }
-        // The at-baseline hour reads at the 1.5 midpoint; +15 bpm (the validated margin) lands
+        // The at-baseline hour reads low; +15 bpm (the validated margin) lands
         // exactly on highBandFloor; the most-elevated hour clears well past it.
-        XCTAssertEqual(scores[0], 1.5, accuracy: 0.05)
+        XCTAssertEqual(scores[0], 0.333, accuracy: 0.01)
         XCTAssertEqual(scores[2], DaytimeStress.highBandFloor, accuracy: 0.01,
             "the validated +15 bpm margin should land exactly on highBandFloor")
         XCTAssertGreaterThan(scores.last!, DaytimeStress.highBandFloor)
@@ -480,8 +488,8 @@ final class DaytimeStressTests: XCTestCase {
         let r = DaytimeStress.analyze(hr: hr, rr: [], mode: .baselineRelative(hr: hrBaseline, rmssd: nil))
 
         for p in r.scored {
-            XCTAssertEqual(p.level!, 1.5, accuracy: 0.05,
-                "a day flat at the personal baseline should read ~1.5, not elevated")
+            XCTAssertLessThan(p.level!, DaytimeStress.lowBandCeiling,
+                "a day flat at the personal calm floor should read low")
         }
         XCTAssertEqual(r.highStressMinutes, 0)
         XCTAssertFalse(r.sustainedHigh)

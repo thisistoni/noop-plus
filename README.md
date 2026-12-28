@@ -124,7 +124,7 @@ All of them go from 0 to 100.
 | | What goes in | How it adds up |
 |---|---|---|
 | **Recovery** | HRV 55%, resting heart rate 20%, sleep 15%, breathing 5%, skin temperature 5% | Each reading is compared with your normal from the three weeks before that morning. A night exactly at your normal gives 58. From 67 you're recovered, below 34 you're run down. |
-| **Sleep** | Time asleep 50%, efficiency 20%, deep and REM sleep 20%, regular hours 10% | Time asleep is measured against your need. It starts at what's usual for your age and learns from nights you wake on your own. |
+| **Sleep** | Time asleep 50%, efficiency 20%, deep and REM sleep 20%, regular hours 10% | On a short night, efficiency and deep and REM sleep count only for the share of your need you slept. Time asleep is measured against your need. It starts at what's usual for your age and learns from nights you wake on your own. |
 | **Strain** | Every minute from the first heart rate zone up | Harder zones count more, and each extra point takes more work than the last. 100 is almost out of reach. The day's target comes from your own last four weeks and your recovery. |
 
 The numbers aren't WHOOP's and will differ from them. Both judge the same signals, but WHOOP doesn't publish its formulas.

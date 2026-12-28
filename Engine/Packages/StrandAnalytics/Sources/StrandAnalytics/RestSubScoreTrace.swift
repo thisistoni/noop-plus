@@ -107,31 +107,22 @@ extension AnalyticsEngine.Rest {
                                     restorativeSeconds: Double, needHours: Double,
                                     consistency: Double?, deepSeconds: Double?,
                                     groupFragments: Int, groupInBedSeconds: Double) -> String {
-        func clamp01(_ x: Double) -> Double { max(0.0, min(1.0, x)) }
         func r2(_ x: Double) -> Double { (x * 100.0).rounded() / 100.0 }
-
-        let needSeconds = max(needHours, 0.1) * 3600.0
-        let durationScore = clamp01(tstSeconds / needSeconds)
-        let efficiencyScore = clamp01(efficiency)
-        let deepFactor: Double = {
-            guard let deep = deepSeconds, tstSeconds > 0, deepShareTarget > 0 else { return 1.0 }
-            let adequacy = clamp01((deep / tstSeconds) / deepShareTarget)
-            return deepFloorFactor + (1.0 - deepFloorFactor) * adequacy
-        }()
-        let restorativeScore = tstSeconds > 0
-            ? clamp01((restorativeSeconds / tstSeconds) / restorativeTarget) * deepFactor
-            : 0.0
-        let consistencyScore = clamp01(consistency ?? neutralConsistency)
+        let p = parts(tstSeconds: tstSeconds, efficiency: efficiency, restorativeSeconds: restorativeSeconds,
+                      needHours: needHours, consistency: consistency, deepSeconds: deepSeconds)
+        let deepFactor = deepSeconds.map { d in
+            tstSeconds > 0 ? deepFloorFactor + (1 - deepFloorFactor) * max(0, min(1, d / tstSeconds / deepShareTarget)) : 1
+        } ?? 1
         let composite = AnalyticsEngine.Rest.composite(
             tstSeconds: tstSeconds, inBedSeconds: inBedSeconds, efficiency: efficiency,
             restorativeSeconds: restorativeSeconds, needHours: needHours,
             consistency: consistency, deepSeconds: deepSeconds)
 
         return "rest composite=\(r2(composite)) "
-            + "dur=\(r2(durationScore))*wDur=\(wDuration) "
-            + "eff=\(r2(efficiencyScore))*wEff=\(wEfficiency) "
-            + "restor=\(r2(restorativeScore))*wRestor=\(wRestorative) deepFactor=\(r2(deepFactor)) "
-            + "consist=\(r2(consistencyScore))*wConsist=\(wConsistency) "
+            + "dur=\(r2(p.duration))*wDur=\(wDuration) "
+            + "eff=\(r2(p.efficiency))*wEff=\(wEfficiency)*dur "
+            + "restor=\(r2(p.restorative))*wRestor=\(wRestorative)*dur deepFactor=\(r2(deepFactor)) "
+            + "consist=\(r2(p.consistency))*wConsist=\(wConsistency) "
             + "group=\(groupFragments) groupInBedMin=\(Int(groupInBedSeconds / 60))"
     }
 }

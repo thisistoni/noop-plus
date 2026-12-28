@@ -335,7 +335,8 @@ public enum SleepBook {
         public static func == (a: Saved, b: Saved) -> Bool { a.need == b.need && a.regularity == b.regularity && a.tonight == b.tonight }
         public static let key = "sleep.book.v1", usedKey = "sleep.book.used.v1"
         /// Set once every stored night has been scored with a saved need, or by a full pass that noted what it used.
-        public static let rescoredKey = "sleep.book.rescored"
+        /// `.2`: the score of short nights changed.
+        public static let rescoredKey = "sleep.book.rescored.2"
 
         /// The need for a day the app hasn't seen yet: after the newest day it knows, tonight's; else the newest
         /// one before it; else 8 h.

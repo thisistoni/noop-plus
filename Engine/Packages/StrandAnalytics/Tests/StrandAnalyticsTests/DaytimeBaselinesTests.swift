@@ -152,6 +152,38 @@ final class DaytimeBaselinesTests: XCTestCase {
         XCTAssertTrue(rmssd!.usable)
     }
 
+    // MARK: - Sleep left out of the calm floor
+
+    /// One local day at 1 Hz-ish density: `bpm(hour)` for each of the 24 hours.
+    private func day(_ bpm: (Int) -> Int) -> [HRSample] {
+        (0..<24).flatMap { h in stride(from: 0, to: 3_600, by: 6).map { HRSample(ts: h * 3_600 + $0, bpm: bpm(h)) } }
+    }
+
+    func testSleepingInDoesNotLowerTheCalmFloor() {
+        // Asleep until 10 at 50 bpm, awake at 70.
+        let hr = day { $0 < 10 ? 50 : 70 }
+        XCTAssertEqual(DaytimeStress.dayDaytimeAggregate(hr: hr, rr: [], tzOffsetSeconds: 0).hr!, 50, accuracy: 0.1)
+        XCTAssertEqual(DaytimeStress.dayDaytimeAggregate(hr: hr, rr: [], tzOffsetSeconds: 0, asleep: [(-3_600, 36_000)]).hr!, 70, accuracy: 0.1)
+    }
+
+    func testKnownSleepLetsNightHoursCountForSomeoneWhoSleepsByDay() {
+        // A night shift: asleep 08–16 at 50, awake and calm at 62 in the small hours, 75 otherwise.
+        let hr = day { (8..<16).contains($0) ? 50 : $0 < 6 ? 62 : 75 }
+        let a = DaytimeStress.dayDaytimeAggregate(hr: hr, rr: [], tzOffsetSeconds: 0, asleep: [(8 * 3_600, 16 * 3_600)])
+        XCTAssertEqual(a.hr!, 62, accuracy: 0.1)
+    }
+
+    func testANapAloneKeepsTheClockWindow() {
+        // Only a one-hour nap is known; the unrecorded night at 48 must not become the floor.
+        let hr = day { $0 < 6 ? 48 : $0 == 14 ? 52 : 70 }
+        let a = DaytimeStress.dayDaytimeAggregate(hr: hr, rr: [], tzOffsetSeconds: 0, asleep: [(14 * 3_600, 15 * 3_600)])
+        XCTAssertEqual(a.hr!, 70, accuracy: 0.1)
+        // Two longer naps are still no night, and nor is one that only begins in the evening.
+        for s in [[(10 * 3_600, 12 * 3_600), (14 * 3_600, 16 * 3_600)], [(22 * 3_600, 30 * 3_600)]] {
+            XCTAssertEqual(DaytimeStress.dayDaytimeAggregate(hr: day { $0 < 6 ? 48 : 70 }, rr: [], tzOffsetSeconds: 0, asleep: s).hr!, 70, accuracy: 0.1)
+        }
+    }
+
     // MARK: - scoringMode graceful degradation
 
     func testScoringModeFallsBackToDayRelativeOnColdStartAndSparseHistory() {
@@ -202,15 +234,15 @@ final class DaytimeBaselinesTests: XCTestCase {
         }
     }
 
-    func testFoldedBaselineCalmDayAtThePersonalFloorReadsNeutralNotHigh() {
-        // TODAY sits exactly at the personal 65 floor all day → each hour reads ~1.5 (neutral), never
-        // high. Guards the calm end of the scale end-to-end through the fold.
+    func testFoldedBaselineCalmDayAtThePersonalFloorReadsLow() {
+        // TODAY sits exactly at the personal 65 floor all day → each hour reads low.
+        // Guards the calm end of the scale end-to-end through the fold.
         let history = (0..<20).map { DaytimeStress.DaytimeDayStreams(hr: flatDayHR($0, bpm: 65), rr: [],
                                                                      tzOffsetSeconds: 0) }
         let mode = DaytimeStress.scoringMode(history: history)
         let r = DaytimeStress.analyze(hr: flatDayHR(0, bpm: 65), rr: [], tzOffsetSeconds: 0, mode: mode)
         XCTAssertEqual(r.highStressMinutes, 0)
-        for p in r.scored { XCTAssertEqual(p.level!, 1.5, accuracy: 0.05) }
+        for p in r.scored { XCTAssertLessThan(p.level!, DaytimeStress.lowBandCeiling) }
     }
 
     func testMedianRMSSDBaselineKeepsANormalHourNeutralNoStacking() {

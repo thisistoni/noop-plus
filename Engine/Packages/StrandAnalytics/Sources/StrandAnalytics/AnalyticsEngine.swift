@@ -1227,6 +1227,13 @@ public enum AnalyticsEngine {
     /// All sub-scores clamp to [0,1]; the weighted sum scales to [0,100]. Kept
     /// dependency-free + constant-explicit so the Kotlin mirror is byte-identical.
     ///
+    /// Noop+, SHORT nights: efficiency and restorative count in proportion to the share of the need slept.
+    /// Both are shares of the time asleep, and a short night scores HIGHER on them (tired people fall asleep
+    /// faster, wake less and keep their deep sleep), so added flat they handed about 40 points to four hours'
+    /// sleep. Two weeks at 4 or 6 h a night cost as much attention as one or two nights without any sleep
+    /// while deep sleep hardly changed (Van Dongen 2003), and the AASM/SRS panel calls 6 h or less inadequate
+    /// (Watson 2015). A night that meets the need scores exactly as before.
+    ///
     /// DEEP-sleep honesty (Reddit HRV/sleep report): pooling deep+REM let a night with normal REM
     /// but almost no DEEP still earn near-full restorative credit (so Rest read 95+ with little deep).
     /// When the caller supplies the DEEP split (`deepSeconds`), the restorative sub-score is scaled by
@@ -1294,6 +1301,34 @@ public enum AnalyticsEngine {
             return min(max(q, floor), maxNeedHours)
         }
 
+        /// Noop+: the four sub-scores of a night, each in [0,1], and what each adds to the score. The one
+        /// place the score is worked out: `composite`, the trace line and the formula shown in the app read it.
+        public struct Parts: Equatable, Sendable {
+            /// Asleep ÷ need, at most 1.
+            public let duration: Double
+            public let efficiency: Double, restorative: Double, consistency: Double
+            /// Duration, efficiency, restorative, consistency, each in [0, its weight].
+            public var adds: [Double] {
+                [wDuration * duration, wEfficiency * efficiency * duration,
+                 wRestorative * restorative * duration, wConsistency * consistency]
+            }
+        }
+        public static func parts(tstSeconds: Double, efficiency: Double, restorativeSeconds: Double,
+                                 needHours: Double, consistency: Double?, deepSeconds: Double? = nil) -> Parts {
+            func clamp01(_ x: Double) -> Double { max(0.0, min(1.0, x)) }
+            // Deep-adequacy factor in [deepFloorFactor, 1]: 1.0 once deep ≥ target share, ramping
+            // down to the floor as deep → 0. nil deep (unknown split) ⇒ 1.0 (no adjustment).
+            let deepFactor: Double = {
+                guard let deep = deepSeconds, tstSeconds > 0, deepShareTarget > 0 else { return 1.0 }
+                return deepFloorFactor + (1.0 - deepFloorFactor) * clamp01((deep / tstSeconds) / deepShareTarget)
+            }()
+            return Parts(duration: clamp01(tstSeconds / (max(needHours, 0.1) * 3600.0)),
+                         efficiency: clamp01(efficiency),
+                         restorative: tstSeconds > 0
+                            ? clamp01((restorativeSeconds / tstSeconds) / restorativeTarget) * deepFactor : 0.0,
+                         consistency: clamp01(consistency ?? neutralConsistency))
+        }
+
         /// Build the composite. `tstSeconds` = total sleep time, `restorativeSeconds` = deep+REM
         /// seconds, `deepSeconds` = deep-stage seconds (nil → no deep-adequacy adjustment, pooled
         /// behaviour). Returns a value in [0,100].
@@ -1304,27 +1339,9 @@ public enum AnalyticsEngine {
                                      needHours: Double,
                                      consistency: Double?,
                                      deepSeconds: Double? = nil) -> Double {
-            func clamp01(_ x: Double) -> Double { max(0.0, min(1.0, x)) }
-
-            let needSeconds = max(needHours, 0.1) * 3600.0
-            let durationScore = clamp01(tstSeconds / needSeconds)
-            let efficiencyScore = clamp01(efficiency)
-            // Deep-adequacy factor in [deepFloorFactor, 1]: 1.0 once deep ≥ target share, ramping
-            // down to the floor as deep → 0. nil deep (unknown split) ⇒ 1.0 (no adjustment).
-            let deepFactor: Double = {
-                guard let deep = deepSeconds, tstSeconds > 0, deepShareTarget > 0 else { return 1.0 }
-                let adequacy = clamp01((deep / tstSeconds) / deepShareTarget)
-                return deepFloorFactor + (1.0 - deepFloorFactor) * adequacy
-            }()
-            let restorativeScore = tstSeconds > 0
-                ? clamp01((restorativeSeconds / tstSeconds) / restorativeTarget) * deepFactor
-                : 0.0
-            let consistencyScore = clamp01(consistency ?? neutralConsistency)
-
-            let weighted = wDuration * durationScore
-                + wEfficiency * efficiencyScore
-                + wRestorative * restorativeScore
-                + wConsistency * consistencyScore
+            let p = parts(tstSeconds: tstSeconds, efficiency: efficiency, restorativeSeconds: restorativeSeconds,
+                          needHours: needHours, consistency: consistency, deepSeconds: deepSeconds)
+            let weighted = p.adds.reduce(0, +)
             // weighted is in [0,1] (weights sum to 1). Scale to [0,100] and round to 2dp.
             return (weighted * 10000.0).rounded() / 100.0
         }

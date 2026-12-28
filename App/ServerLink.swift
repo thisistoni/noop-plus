@@ -253,7 +253,7 @@ final class ServerLink: ObservableObject {
             x["skin_temp_diff_c"] = r(store.value(.temp, d), 10); x["spo2_pct"] = r(m?.spo2Pct); x["steps"] = store.value(.steps, d).map { Int($0) }
             x["naps"] = d.naps.sorted { $0.start < $1.start }.map { ["start": at($0.start), "end": at($0.end), "asleep_min": Int($0.asleepMin.rounded())] }
             if d.night != nil || d.sleepMin != nil, let b = d.book { x["sleep_need_min"] = Int(b.aim.rounded()); x["sleep_debt_min"] = Int(b.debtBefore.rounded()) }
-            if let e = extras[d.key], e.count == 2 { x["stress"] = e[0] >= 0 ? r(e[0], 10) : nil; x["unrecorded_min"] = e[1] >= 0 ? Int(e[1]) : nil }
+            if let e = extras[d.key], e.count == 3 { x["stress"] = e[0] >= 0 ? r(e[0], 10) : nil; x["unrecorded_min"] = e[1] >= 0 ? Int(e[1]) : nil }
             x["logs"] = (logs[d.key] ?? []).sorted { $0.at < $1.at }.prefix(60).map { ["at": Fmt.string($0.at, "yyyy-MM-dd'T'HH:mm"), "what": $0.tag] }
             x["marked"] = marked[d.key]
             out.append(record("day", d.key, x))
@@ -309,21 +309,23 @@ final class ServerLink: ObservableObject {
         return x
     }
 
-    /// Stress and unrecorded minutes take long to work out, so each finished day is worked out once, a few per sync, newest first.
-    private static let extrasKey = "server.extras.v2"
+    /// Stress and unrecorded minutes take long to work out, so each finished day is worked out once, and again when what it rests on changes, a few per sync, newest first.
+    private static let extrasKey = "server.extras.v3"
     private static var extras: [String: [Double]] { (UserDefaults.standard.dictionary(forKey: extrasKey) as? [String: [Double]]) ?? [:] }
     private func workOutExtras() async {
         var e = Self.extras, done = 0
         let now = Int(Date().timeIntervalSince1970)
-        for d in store.days.prefix(31) where d.offset > 0 && !d.isEmpty && e[d.key] == nil {
+        for d in store.days.prefix(31) where d.offset > 0 && !d.isEmpty {
             guard done < 4, !Task.isCancelled else { break }
+            let basis = Double(await store.stressBasis(d))
+            guard e[d.key]?.count != 3 || e[d.key]?[2] != basis else { continue }
             let c = Calendar.current, a = Int(c.startOfDay(for: d.date).timeIntervalSince1970)
             let b = Int((c.date(byAdding: .day, value: 1, to: d.date).map { c.startOfDay(for: $0) } ?? d.date).timeIntervalSince1970)
             guard b <= now else { continue }
             let buckets = await model.repo.hrBuckets(from: a, to: b - 1, bucketSeconds: 60)
             // A day without a single reading came from somewhere else (an import), so there's nothing to say about the strap.
             let unrecorded = buckets.isEmpty ? -1 : DayStore.unworn(buckets.map(\.ts), from: a, to: b).minutes
-            e[d.key] = [await dayStress(d, a, b) ?? -1, unrecorded]
+            e[d.key] = [await dayStress(d, a, b) ?? -1, unrecorded, basis]
             done += 1
         }
         let keep = Set(store.days.prefix(40).map(\.key))

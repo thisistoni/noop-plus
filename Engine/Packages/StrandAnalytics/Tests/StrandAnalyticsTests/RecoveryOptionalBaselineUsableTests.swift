@@ -21,7 +21,7 @@ final class RecoveryOptionalBaselineUsableTests: XCTestCase {
                                        resp: Double? = 14, effort: Double? = 60) -> Double? {
         RecoveryScorer.recovery(hrv: 55, rhr: 58, resp: resp,
                                 hrvBaseline: hrv, rhrBaseline: rhr, respBaseline: respBase,
-                                sleepPerf: 0.85, skinTempDev: 0.2, recoveryIndexSlope: -0.5,
+                                sleepPerf: RecoveryScorer.sleepPerfCenter, skinTempDev: 0.2, recoveryIndexSlope: -0.5,
                                 effortBaseline: effortBase, priorDayEffort: effort)
     }
 
@@ -66,7 +66,7 @@ final class RecoveryOptionalBaselineUsableTests: XCTestCase {
                             hrvBaseline: RecoveryScorer.DriverBaseline(hrv),
                             rhrBaseline: RecoveryScorer.DriverBaseline(rhr),
                             respBaseline: respBase.flatMap { $0.usable ? RecoveryScorer.DriverBaseline($0) : nil },
-                            sleepPerf: 0.85, skinTempDev: 0.2, recoveryIndexSlope: -0.5,
+                            sleepPerf: RecoveryScorer.sleepPerfCenter, skinTempDev: 0.2, recoveryIndexSlope: -0.5,
                             effortBaseline: effortBase.flatMap { $0.usable ? RecoveryScorer.DriverBaseline($0) : nil },
                             priorDayEffort: effort)
                         let actual = optionalChargeFixture(respBase: respBase, effortBase: effortBase,
@@ -124,10 +124,10 @@ final class RecoveryOptionalBaselineUsableTests: XCTestCase {
             for value in respiratoryValues {
                 let actual = RecoveryScorer.chargeDrivers(hrv: 55, rhr: 58, resp: value,
                     hrvBaseline: hrv, rhrBaseline: rhr, respBaseline: base,
-                    sleepPerf: 0.85, skinTempDev: 0.2)
+                    sleepPerf: RecoveryScorer.sleepPerfCenter, skinTempDev: 0.2)
                 let expected = RecoveryScorer.chargeDrivers(hrv: 55, rhr: 58, resp: value,
                     hrvBaseline: hrv, rhrBaseline: rhr, respBaseline: base.usable ? base : nil,
-                    sleepPerf: 0.85, skinTempDev: 0.2)
+                    sleepPerf: RecoveryScorer.sleepPerfCenter, skinTempDev: 0.2)
                 XCTAssertEqual(actual, expected)
                 XCTAssertEqual(actual.contains { $0.label == "Respiratory rate" }, base.usable && value != nil)
                 XCTAssertTrue(actual.contains { $0.label == "Heart rate variability" })
@@ -141,10 +141,10 @@ final class RecoveryOptionalBaselineUsableTests: XCTestCase {
             for value in respiratoryValues {
                 let actual = RecoveryScorer.recoveryTrace(hrv: 55, rhr: 58, resp: value,
                     hrvBaseline: hrv, rhrBaseline: rhr, respBaseline: base,
-                    sleepPerf: 0.85, skinTempDev: 0.2)
+                    sleepPerf: RecoveryScorer.sleepPerfCenter, skinTempDev: 0.2)
                 let expected = RecoveryScorer.recoveryTrace(hrv: 55, rhr: 58, resp: value,
                     hrvBaseline: hrv, rhrBaseline: rhr, respBaseline: base.usable ? base : nil,
-                    sleepPerf: 0.85, skinTempDev: 0.2)
+                    sleepPerf: RecoveryScorer.sleepPerfCenter, skinTempDev: 0.2)
                 XCTAssertEqual(actual.score?.bitPattern, expected.score?.bitPattern)
                 XCTAssertEqual(actual.trace, expected.trace)
                 XCTAssertEqual(actual.trace.contains { $0.hasPrefix("charge term resp ") }, base.usable && value != nil)
@@ -161,12 +161,12 @@ final class RecoveryOptionalBaselineUsableTests: XCTestCase {
             for optionalStatus in statuses {
                 let base = optionalBaselineFixture(16, 2, optionalStatus)
                 XCTAssertNil(RecoveryScorer.recovery(hrv: 55, rhr: 58, resp: 14,
-                    hrvBaseline: coldHrv, rhrBaseline: rhr, respBaseline: base, sleepPerf: 0.85,
+                    hrvBaseline: coldHrv, rhrBaseline: rhr, respBaseline: base, sleepPerf: RecoveryScorer.sleepPerfCenter,
                     effortBaseline: optionalBaselineFixture(45, 10, optionalStatus), priorDayEffort: 60))
                 XCTAssertTrue(RecoveryScorer.chargeDrivers(hrv: 55, rhr: 58, resp: 14,
-                    hrvBaseline: coldHrv, rhrBaseline: rhr, respBaseline: base, sleepPerf: 0.85).isEmpty)
+                    hrvBaseline: coldHrv, rhrBaseline: rhr, respBaseline: base, sleepPerf: RecoveryScorer.sleepPerfCenter).isEmpty)
                 let trace = RecoveryScorer.recoveryTrace(hrv: 55, rhr: 58, resp: 14,
-                    hrvBaseline: coldHrv, rhrBaseline: rhr, respBaseline: base, sleepPerf: 0.85)
+                    hrvBaseline: coldHrv, rhrBaseline: rhr, respBaseline: base, sleepPerf: RecoveryScorer.sleepPerfCenter)
                 XCTAssertNil(trace.score)
                 XCTAssertEqual(trace.trace.count, 1)
                 XCTAssertTrue(trace.trace.first?.contains("hrvBaselineNotUsable") ?? false)

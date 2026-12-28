@@ -191,12 +191,15 @@ private struct DayContent: View {
         if store.nightsLearned < 4 { return "\(store.nightsLearned) of 4 nights" }
         return store.noScore(.recovery, d).few ?? (d.night != nil ? "no score" : d.offset == 0 ? "no night yet" : "no night")
     }
+    /// How far today's strain is past the target, between the numbers on screen; 0 up to its end.
+    private var over: Int { guard d.offset == 0, let s = strain, let t = target else { return 0 }; return max(0, Int(s.rounded()) - t.upperBound) }
     private var strainNote: String {
         guard let s = strain else { let w = store.noScore(.strain, d); return w == .off ? "no heart rate" : w.few ?? "nothing yet" }
         if d.offset > 0 { return Say.load(s) }
         guard let t = target else { return "so far today" }
-        if d.recovery! < 34 { return s > Double(t.upperBound) ? "enough for today" : "stay under \(t.upperBound)" }
-        return s >= Double(t.lowerBound) ? "target reached" : "aim for \(t.lowerBound)+"
+        if d.recovery! < 34 { return Int(s.rounded()) > t.upperBound ? "enough for today" : "stay under \(t.upperBound)" }
+        if over > 0 { return "\(over) over target" }
+        return Int(s.rounded()) >= t.lowerBound ? "target reached" : "aim for \(t.lowerBound)+"
     }
     private func tile(_ v: Int?, _ col: RGB, _ name: String, _ note: String, aim: ClosedRange<Int>? = nil, learning: Int? = nil, order: Int, _ tap: @escaping () -> Void) -> some View {
         Button { Haptic.tick(); tap() } label: {
@@ -237,13 +240,14 @@ private struct DayContent: View {
             return ("No recovery that day.", known ? why.line(.recovery, d) : d.sleepMin == nil ? "The strap recorded no sleep that night." : "No score for this day.", { path.append(.recovery(d.offset)) })
         }
         let open = { path.append(.recovery(d.offset)) }
-        if d.offset == 0, r < 34, let t = target, let s = strain, s > Double(t.upperBound) {
-            return ("That’s enough for today.", "Strain is at \(Int(s.rounded())), and under \(t.upperBound) suits you today.", open)
+        let s = Int((strain ?? 0).rounded())
+        if d.offset == 0, r < 34, let t = target, s > t.upperBound {
+            return (store.advice(d), "Strain is at \(s), and under \(t.upperBound) suits you today.", open)
         }
-        if d.offset == 0, r >= 34, let t = target, let s = strain, s >= Double(t.lowerBound) {
-            return ("Target reached. Wind down.", "Strain is at \(Int(s.rounded())), and \(t.lowerBound) to \(t.upperBound) suits today.", open)
+        if d.offset == 0, r >= 34, let t = target, s >= t.lowerBound {
+            return (store.advice(d), "Strain is at \(s), and \(t.lowerBound) to \(t.upperBound) suits today.", open)
         }
-        let head = d.offset > 0 ? Say.state(r) : r >= 67 ? "Recovered. Go hard today." : r >= 34 ? "Steady. Keep it moderate." : "Run down. Take it easy."
+        let head = d.offset > 0 ? Say.state(r) : store.advice(d)
         return (head, reason, open)
     }
     /// The reading that moved the score the most.
@@ -265,9 +269,9 @@ private struct DayContent: View {
                 Row("Rest while you’re ill", "No strain target until you’re better. Tap Ill under Log to end it.", first: true)
             }
             if let t = target, let r = d.recovery {
-                let done = r >= 34 && (strain ?? 0) >= Double(t.lowerBound)
-                Row(title: done ? "You’ve done enough" : r >= 67 ? "Train hard" : r >= 34 ? "Train moderately" : "Keep it light",
-                    sub: done ? "Anything more is up to you" : r < 34 ? "Stay under a strain of \(t.upperBound)" : "A strain of \(t.lowerBound) to \(t.upperBound) suits today", first: true,
+                let done = r >= 34 && Int((strain ?? 0).rounded()) >= t.lowerBound
+                Row(title: done ? over > 0 ? "You’ve done more than planned" : "You’ve done enough" : r >= 67 ? "Train hard" : r >= 34 ? "Train moderately" : "Keep it light",
+                    sub: done ? over > 0 ? "Rest does more for you now than training" : "Anything more is up to you" : r < 34 ? "Stay under a strain of \(t.upperBound)" : "A strain of \(t.lowerBound) to \(t.upperBound) suits today", first: true,
                     action: done && model.activeWorkout == nil ? nil : { session.start(model) }) {
                     if !done || model.activeWorkout != nil { Text(model.activeWorkout == nil ? "Start" : "Open").font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(C.card, in: Capsule()) }
                 }

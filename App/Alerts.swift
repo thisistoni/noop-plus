@@ -81,10 +81,10 @@ enum Alert: String, CaseIterable, Identifiable {
         let now = Date(), hour = Calendar.current.component(.hour, from: now)
         // The first version of a night can still grow, so it has to be over for a while.
         if let r = t.recovery, let n = t.night, (t.sleepMin ?? 0) >= 120, now.timeIntervalSince1970 - Double(n.end) > 1200, hour < 15 {
-            post(.morning, "Recovery \(r)", glanceHead(t) + (t.sleepMin.map { " You slept \(Fmt.hours($0))." } ?? ""), key: t.key)
+            post(.morning, "Recovery \(r)", store.advice(t) + (t.sleepMin.map { " You slept \(Fmt.hours($0))." } ?? ""), key: t.key)
         }
         if let r = t.recovery, r >= 34, let a = store.target(t)?.range, let s = store.strain(t), s >= Double(a.lowerBound) {
-            post(.target, "Strain target reached", "You’re at \(Int(s.rounded())), and \(a.lowerBound) to \(a.upperBound) suits today.", key: t.key)
+            post(.target, Int(s.rounded()) > a.upperBound ? "Past today’s strain target" : "Strain target reached", "You’re at \(Int(s.rounded())), and \(a.lowerBound) to \(a.upperBound) suits today.", key: t.key)
         }
         if model.healthAlert != nil {
             let n = store.unusualNow().map(\.name)
@@ -104,7 +104,6 @@ enum Alert: String, CaseIterable, Identifiable {
         looked = Date(); await store.lookForWorkout()
     }
     private var looked = Date.distantPast, later: Task<Void, Never>?
-    private func glanceHead(_ t: Day) -> String { t.recovery.map { $0 >= 67 ? "Recovered. Go hard today." : $0 >= 34 ? "Steady. Keep it moderate." : "Run down. Take it easy." } ?? "" }
 
     /// Once per `key`, and not while someone is looking at the app, which shows the same thing.
     private func post(_ a: Alert, _ title: String, _ body: String, key: String, category: String = "", info: [String: Any] = [:]) {
@@ -215,7 +214,7 @@ enum Alert: String, CaseIterable, Identifiable {
         guard store.loaded, let t = store.today else { return }
         let x = store.details[t.key]
         var g = Glance(day: t.key, recovery: t.recovery, sleep: t.sleepScore.map { Int($0.rounded()) }, strain: store.strain(t).map { Int($0.rounded()) },
-                       aim: t.recovery.flatMap { $0 >= 34 ? store.target(t)?.range.lowerBound : nil }, aimTo: t.recovery.flatMap { $0 >= 34 ? store.target(t)?.range.upperBound : nil }, asleep: t.sleepMin, head: glanceHead(t),
+                       aim: t.recovery.flatMap { $0 >= 34 ? store.target(t)?.range.lowerBound : nil }, aimTo: t.recovery.flatMap { $0 >= 34 ? store.target(t)?.range.upperBound : nil }, asleep: t.sleepMin, head: store.advice(t),
                        battery: (model.live.batteryPct ?? store.savedBattery).map { Int($0.rounded()) }, bed: store.bedtime)
         if let h = x?.heart, h.low != nil { g.heart = h.columns.map(\.bpm); g.low = h.low; g.high = h.high; g.until = h.to }
         else if let o = Glance.load(), !o.heart.isEmpty { g.heart = o.heart; g.low = o.low; g.high = o.high; g.until = o.until }      // not read yet: keep the last chart

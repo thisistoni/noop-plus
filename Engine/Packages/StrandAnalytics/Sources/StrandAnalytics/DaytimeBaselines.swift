@@ -39,6 +39,9 @@ public extension DaytimeStress {
     /// choice is a first pass pending an HR+HRV validation pass (the validated study was HR-only).
     static let daytimeRMSSDAggregatePercentile: Double = 0.50
 
+    /// Noop+: a day's sleep counts as known once a stretch this long ended on it. Naps don't say where the night was.
+    static let knownSleepSeconds: Int = 3 * 3_600
+
     /// One local day's waking HR + R-R streams, the input to the daytime-baseline fold. `hr`/`rr` carry
     /// wall-clock `ts`; `tzOffsetSeconds` (seconds east of UTC for THAT day) places them on the local
     /// clock exactly as `analyze`'s `tzOffsetSeconds` does, so DST-varying days can each carry their own
@@ -65,9 +68,25 @@ public extension DaytimeStress {
     ///     fabricate variability); `nil` when no waking hour had enough clean R-R (e.g. an HR-only day).
     /// Either field is `nil` independently. Bucketing keys off the HR buckets (like the scorer), so an
     /// hour with R-R but no HR contributes neither.
-    static func dayDaytimeAggregate(hr: [HRSample], rr: [RRInterval],
-                                    tzOffsetSeconds: Int) -> (hr: Double?, rmssd: Double?) {
-        guard !hr.isEmpty else { return (nil, nil) }
+    ///
+    /// Noop+: `asleep` are the known sleeps (wall-clock seconds, naps too) touching the day. Their samples
+    /// are left out, because the floor is meant to be calm and AWAKE: someone who sleeps until ten would
+    /// otherwise get their sleeping pulse as the floor, and every waking hour would read high against it.
+    /// With the day's sleep known (`knownSleepSeconds`), any hour outside it counts, so a late evening does
+    /// too. Without it the 06–22 clock stays the best guess.
+    static func dayDaytimeAggregate(hr allHR: [HRSample], rr allRR: [RRInterval], tzOffsetSeconds: Int,
+                                    asleep: [(start: Int, end: Int)] = []) -> (hr: Double?, rmssd: Double?) {
+        func awake(_ ts: Int) -> Bool { !asleep.contains { $0.start <= ts && ts < $0.end } }
+        let hr = asleep.isEmpty ? allHR : allHR.filter { awake($0.ts) }
+        let rr = asleep.isEmpty ? allRR : allRR.filter { awake($0.ts) }
+        guard !hr.isEmpty, let first = allHR.map(\.ts).min() else { return (nil, nil) }
+        let midnight = floorDiv(first + tzOffsetSeconds, 86_400) * 86_400 - tzOffsetSeconds
+        // One stretch, not a sum: two naps don't say where the night was. Pieces up to an hour apart are one.
+        var runs: [(start: Int, end: Int)] = []
+        for s in asleep.sorted(by: { $0.start < $1.start }) {
+            if let l = runs.last, s.start - l.end <= 3_600 { runs[runs.count - 1].end = max(l.end, s.end) } else { runs.append(s) }
+        }
+        let anyHour = runs.contains { $0.end - $0.start >= knownSleepSeconds && $0.end > midnight && $0.end <= midnight + 86_400 }
 
         // Bucket HR + R-R into LOCAL hour-of-day buckets, byte-for-byte the scorer's step 1.
         var hrByBucket: [Int: [Double]] = [:]
@@ -87,7 +106,7 @@ public extension DaytimeStress {
         // filter. Keyed off HR buckets so an R-R-only hour is ignored exactly as the scorer ignores it.
         var wakingMeanHRs: [Double] = []
         var wakingRMSSDs: [Double] = []
-        for (bucket, hrs) in hrByBucket where isWakingHour(bucket) {
+        for (bucket, hrs) in hrByBucket where anyHour || isWakingHour(bucket) {
             if hrs.count >= minHourHRSamples, let m = mean(hrs) { wakingMeanHRs.append(m) }
             if let rmssd = HRVAnalyzer.analyze(rawRR: rrByBucket[bucket] ?? []).rmssd {
                 wakingRMSSDs.append(rmssd)

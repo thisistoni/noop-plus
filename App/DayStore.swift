@@ -268,6 +268,16 @@ final class DayStore: ObservableObject {
         } })
     }
 
+    /// Today in a few words, the same on Today, in the widget and in the morning's notification.
+    func advice(_ d: Day) -> String {
+        guard let r = d.recovery else { return "" }
+        if let t = target(d)?.range, let s = strain(d).map({ Int($0.rounded()) }) {
+            if r < 34 { if s > t.upperBound { return "That’s enough for today." } }
+            else if s > t.upperBound { return "Past your target. Rest now." }
+            else if s >= t.lowerBound { return "Target reached. Wind down." }
+        }
+        return r >= 67 ? "Recovered. Go hard today." : r >= 34 ? "Steady. Keep it moderate." : "Run down. Take it easy."
+    }
     func strain(_ d: Day) -> Double? {
         StrainScorer.effectiveEffort(live: d.offset == 0 ? details[d.key]?.liveStrain : nil, stored: d.strain)
     }
@@ -529,7 +539,7 @@ final class DayStore: ObservableObject {
             t.append(("Resting heart rate", "\(rhr) bpm, normally \(n(b.restingHR.baseline))", -z(Double(rhr), b.restingHR), R.wRHR))
         }
         if let s = sleep ?? m.efficiency.map({ $0 * 100 }) {
-            t.append(("Sleep score", "\(n(s)) for the night, a good night is 85", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
+            t.append(("Sleep score", "\(n(s)) for the night, a good night is \(n(R.sleepPerfCenter * 100))", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
         }
         if let r = m.respRateBpm, b.resp.usable {
             t.append(("Breathing rate", "\(n(r, 1)) a minute, normally \(n(b.resp.baseline, 1))",
@@ -623,7 +633,7 @@ final class DayStore: ObservableObject {
     }
     /// What stress was when the app was last open, if that's under an hour ago. Shown until the new one is worked out.
     private static var lastStress: Double? {
-        guard let a = UserDefaults.standard.array(forKey: "stress.last") as? [Double], a.count == 2, (0..<3600).contains(Date().timeIntervalSince1970 - a[0]) else { return nil }
+        guard let a = UserDefaults.standard.array(forKey: "stress.last.2") as? [Double], a.count == 2, (0..<3600).contains(Date().timeIntervalSince1970 - a[0]) else { return nil }
         return a[1]
     }
     private func readDetail(_ d: Day) async {
@@ -659,7 +669,7 @@ final class DayStore: ObservableObject {
         if o == 0 { Task {
             let s = await awake()?.now
             if details[d.key]?.stress != s { details[d.key]?.stress = s }
-            UserDefaults.standard.set(s.map { [Date().timeIntervalSince1970, $0] }, forKey: "stress.last")
+            UserDefaults.standard.set(s.map { [Date().timeIntervalSince1970, $0] }, forKey: "stress.last.2")
         } }
     }
 

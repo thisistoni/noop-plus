@@ -99,10 +99,15 @@ public enum RecoveryScorer {
     public static let bandRedMax: Double = 34.0
     public static let bandYellowMax: Double = 67.0
 
-    /// Sleep-performance center ("good night" at ~85% efficiency).
-    public static let sleepPerfCenter: Double = 0.85
+    /// Sleep-performance centre: the sleep score that neither lifts nor lowers recovery, about seven of
+    /// eight hours needed.
+    ///
+    /// Noop+: 0.85 and 0.12 until short nights began to score lower (`AnalyticsEngine.Rest`). With them left
+    /// alone, every short night would have cost recovery 1.7 times as much as before, which nothing called for.
+    /// At 0.81 and 0.20 an hour less sleep moves recovery as much as it did, from the same neutral night.
+    public static let sleepPerfCenter: Double = 0.81
     /// Sleep-performance scale (±2 z spans the normal range).
-    public static let sleepPerfScale: Double = 0.12
+    public static let sleepPerfScale: Double = 0.20
 
     // MARK: - Parasympathetic-saturation guard (Charge): DETECTED AND LOGGED, NOT APPLIED
     //
