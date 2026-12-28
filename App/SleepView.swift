@@ -239,7 +239,7 @@ struct SleepView: View {
     }
     /// The strap won't last until the wake-up after tonight at the rate it's going.
     private func charge(_ bed: Int, _ wake: Int) -> Bool {
-        guard live.charging != true, let pct = live.batteryPct ?? store.savedBattery else { return false }
+        guard !live.isCharging, let pct = live.batteryPct ?? store.savedBattery else { return false }
         let day = Calendar.current.startOfDay(for: Date()), now = Date()
         guard let b = [bed, bed + 1440].map({ day.addingTimeInterval(Double($0) * 60) }).first(where: { $0 > now }) else { return false }
         let up = b.addingTimeInterval(Double((wake - bed + 1440) % 1440) * 60)

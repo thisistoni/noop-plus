@@ -21,6 +21,7 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 New on 28 Dec:
 
+- [ ] A strap that charges under 20% an hour below 70% says so, on the strap page and as a notice, and a battery pack that's on without anything arriving too. Tested against one good and one slow charge of a real strap; still to be seen live. The strap's own charging flag stayed off through both, so a rising level counts as charging now
 - [ ] Recovery, Sleep and Training show their score over a week, a month and a year, with the average and how it compares with the time before
 - [ ] The "Log" widget (small: the first three things on the list, medium: six): a tap logs it without opening the app, the count goes up at once, and the app has it at the right time, also when it wasn't running, while the phone is locked, and after two quick taps
 - [ ] "Log coffee in Noop+" with Siri, and "Log something" in Shortcuts and on the Action button, with a time if wanted

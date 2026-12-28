@@ -173,6 +173,11 @@ struct RootView: View {
             if let n = Debug.arg("--demo-cycle").flatMap(Int.init) { await Debug.cycle(model, store, n) }
             if CommandLine.arguments.contains("--demo-live"), !CommandLine.arguments.contains("--tour") { Debug.connected(model) }
             if let b = Debug.arg("--demo-battery").flatMap(Double.init) { model.live.batteryPct = b; model.live.charging = CommandLine.arguments.contains("--demo-charging") }
+            // `--demo-charge 14`: half an hour on the charger, gaining that much an hour.
+            if let r = Debug.arg("--demo-charge").flatMap(Double.init) {
+                let now = Int(Date().timeIntervalSince1970); model.live.connected = true; model.live.encryptedBond = true; model.live.clearBatterySamples()
+                model.live.seedBatterySamples(stride(from: 30, through: 0, by: -2).map { (ts: now - $0 * 60, soc: 40 - r * Double($0) / 60) }); model.live.batteryPct = 40
+            }
             // `--demo-pack 64`: a battery pack on the strap, that full.
             if let b = Debug.arg("--demo-pack").flatMap(Double.init) { model.live.packSocPct = b }
             if CommandLine.arguments.contains("--demo-log") || CommandLine.arguments.contains("--demo-habit") { Debug.log(model) }
