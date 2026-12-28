@@ -39,12 +39,6 @@ struct IconView: View {
         p.closeSubpath()
     }
     private static func line(_ q: [(CGFloat, CGFloat)]) -> Path { Path { p in p.addLines(q.map { CGPoint(x: $0.0, y: $0.1) }) } }
-    private static func star(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> Path {
-        Path { p in
-            p.move(to: .init(x: x, y: y - r))
-            for (dx, dy) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] as [(CGFloat, CGFloat)] { p.addQuadCurve(to: .init(x: x + dx * r, y: y + dy * r), control: .init(x: x, y: y)) }
-        }
-    }
 
     private func draw(_ c: inout GraphicsContext) {
         c.translateBy(x: 1, y: 1)
@@ -62,7 +56,7 @@ struct IconView: View {
             shape(Path(ellipseIn: .init(x: 2.9, y: 2.9, width: 18.2, height: 18.2)))
             inside(Self.line([(8.1, 12.6), (8.1, 15.6)]), 2); inside(Self.line([(12, 8.2), (12, 15.6)]), 2); inside(Self.line([(15.9, 10.6), (15.9, 15.6)]), 2)
         case .sleep:
-            shape(Self.moon); c.fill(Self.star(17.6, 6.4, 3.9), with: ink)
+            shape(Self.moon)
         case .training:
             c.translateBy(x: 12, y: 12); c.rotate(by: .degrees(-45)); c.translateBy(x: -12, y: -12)
             c.stroke(Self.line([(8.4, 12), (15.6, 12)]), with: ink, style: pen)

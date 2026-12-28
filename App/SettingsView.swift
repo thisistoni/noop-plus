@@ -31,14 +31,15 @@ struct SettingsView: View {
             Row("Bring your history", "From WHOOP, Apple Health, Oura, Fitbit, Garmin", first: true) { path.append(.bring) }
             Row("Apple Health", health.auth == .authorized ? "Connected" : "Not connected") { path.append(.health) }
             Row("Your server", server.linked ? "Syncing to \(server.host)" : "Sync a copy to your own machine") { path.append(.server) }
-            Row("Import a Noop backup", busy ?? "A .noopbak file, from this or the original Noop") {
-                if store.oldest > 0 || store.today?.isEmpty == false { confirmImport = true } else { run { await DataBackup.runImport() } }
-            }
-            Row("Export a backup", "One file with everything") {
+            Section2("Backups and exports")
+            Row("Save a backup", first: true) {
                 run { await DataBackup.runExport(checkpoint: { await model.repo.checkpointForBackup() }) }
             }
-            Row("Monthly report", "A PDF to keep or to show a doctor") { path.append(.month(0)) }
-            Row("Export for a spreadsheet", "Days, nights and workouts as CSV files") {
+            Row("Restore a backup", busy ?? "Also from the original Noop") {
+                if store.oldest > 0 || store.today?.isEmpty == false { confirmImport = true } else { run { await DataBackup.runImport() } }
+            }
+            Row("Monthly report as a PDF") { path.append(.month(0)) }
+            Row("Spreadsheet of your days and workouts") {
                 busy = "Working…"
                 Task {
                     let r = await CsvExport.run(repo: model.repo); busy = nil

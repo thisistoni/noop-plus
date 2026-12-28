@@ -20,7 +20,7 @@ struct StressView: View {
                 PageTitle(title(a, b, code), line(a, code))
                 chart(a, h, code).padding(.top, 26)
                 compare(a, b)
-                Row("Breathe", "A few slow minutes to calm down") { path.append(.breathe) }.padding(.top, 20)
+                Row("Breathe") { path.append(.breathe) }.padding(.top, 20)
                 Text("Your heart beats faster than normal while you hardly move. Coffee, excitement and illness count too. Exercise doesn’t.")
                     .font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
             } else if a != nil { PageTitle("Nothing yet today.", "Wear your strap for an hour or two while you’re awake.") }

@@ -26,6 +26,8 @@ New on 28 Dec:
 - [ ] The sleep score of a short night is lower (four and a half of eight hours: about 55, was 70), for past nights too, once the app has been open for a while. Recovery stays about as it was
 - [ ] Past the day's strain target, Today, Training, the widget and the notification say so instead of "Target reached"
 - [ ] This week is compared with the same days of last week, from three days on
+- [ ] "Things to log" is put in order by dragging, the lasting things too. The drag was seen working in the simulator, driven by code; try it with a finger, slowly, fast and past the end, and see that the page still scrolls
+- [ ] Less grey text under headings, one name for strength workouts, and backups and exports in their own part of Settings
 
 New on 18 Dec:
 
@@ -58,7 +60,6 @@ New on 19 Dec:
 - [ ] Things to log of your own can stay on until tapped again, like Ill and Night shift: the lasting ones are their own section on "Things to log" with their own field. They show on Today's chips, lit on the earlier days they covered, in "All entries", as a card in "Your log" (each day inside counts as a day with it), in what Ask is told, and as `marked` in what goes to the server. Only Ill and Night shift change how a day is worked out. Seen in the simulator with made-up things; never typed or tapped on a phone
 - [ ] The row on Today is "Your log" (was "What it does"), and "Things to log" is a button at the top of that page
 - [ ] Server: `marked` (the lasting things on a day) is passed through by `get_days` only; `get_habit_effect` and `list_options` don't know it yet
-- [ ] Lasting things can't be reordered on "Things to log" (the usual ones can)
 - [ ] A lasting thing logged by mistake can be put right: on an earlier day Today shows the lasting chips as buttons (lit when on that day), and a tap takes that day out of it or puts it in; in "All entries" a tap on a stretch opens it with Delete. Ill changes rebuild the scores and the normal. The cutting and joining are proven in the engine's tests (also on DST days); in the simulator the results were seen through launch switches, not a tap, and nothing yet on the phone
 - [ ] Server: ChatGPT's sign-in is accepted. Its client ID document asks for `private_key_jwt`, which the server refused with "This app signs in a way Noop+ doesn't offer"; now it checks ChatGPT's signed note against the keys it publishes, or takes PKCE alone when ChatGPT sends no note, and says it offers both. Proven only with the server's tests and a made-up ChatGPT-shaped app; not yet seen working with the real ChatGPT
 

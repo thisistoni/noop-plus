@@ -95,14 +95,12 @@ public struct LogList: Equatable, Sendable {
         if Self.find(t, in: lasting) == nil { lasting.append(t) }
     }
 
-    public mutating func move(_ from: IndexSet, _ to: Int) { list.move(fromOffsets: from, toOffset: to) }
-}
-
-extension Array {
-    fileprivate mutating func move(fromOffsets s: IndexSet, toOffset d: Int) {
-        let moving = s.sorted().map { self[$0] }
-        let before = s.filter { $0 < d }.count
-        for i in s.sorted(by: >) { remove(at: i) }
-        insert(contentsOf: moving, at: Swift.max(0, Swift.min(count, d - before)))
+    /// Moves one from a place to a place in its group.
+    public mutating func move(_ from: Int, _ to: Int, lasting inLasting: Bool = false) {
+        func moved(_ x: [String]) -> [String] {
+            guard x.indices.contains(from), x.indices.contains(to) else { return x }
+            var x = x; x.insert(x.remove(at: from), at: to); return x
+        }
+        if inLasting { lasting = moved(lasting) } else { list = moved(list) }
     }
 }

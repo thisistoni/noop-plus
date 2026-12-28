@@ -778,8 +778,11 @@ final class DayStore: ObservableObject {
 /// Words for the numbers.
 enum Say {
     static func state(_ r: Int) -> String { r >= 67 ? "Recovered." : r >= 34 ? "Steady." : "Run down." }
+    /// Imports, Apple Health and the list each have their own name for lifting weights. It's one sport.
+    private static let strength: Set = ["strength", "strengthtraining", "traditionalstrengthtraining", "functionalstrengthtraining", "weightlifting", "weighttraining"]
     static func sport(_ s: String) -> String {
-        s == "detected" || s.isEmpty ? "Workout" : s.prefix(1).uppercased() + s.dropFirst()
+        if s == "detected" || s.isEmpty { return "Workout" }
+        return strength.contains(s.lowercased().filter(\.isLetter)) ? "Strength" : s.prefix(1).uppercased() + s.dropFirst()
     }
     static let zones = ["Warming up", "Light", "Steady", "Hard", "Very hard", "Max"]
     static func load(_ s: Double) -> String { s >= 67 ? "a big day" : s >= 48 ? "moderate" : "light" }

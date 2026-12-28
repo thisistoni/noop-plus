@@ -143,11 +143,11 @@ struct BodyView: View {
                 ForEach(shown) { s in SignalRow(s: s, first: s == shown.first) { path.append(.signal(s)) } }
             }
             Section2("Heart and mind")
-            Row("Fitness age", store.fitness() == nil ? "After four nights" : "And your VO₂ max", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true) { path.append(.fitness) }
-            Row("Stress", "Through the day") { path.append(.stress) }
-            Row("Breathe", "Calm down, with the strap as your guide") { path.append(.breathe) }
-            if profile.cycleAwarenessApplies, cycles { Row("Cycle", store.cycleLine ?? "Your period and the next one") { path.append(.cycle) } }
-            if ecg { Row("ECG", "40 seconds, right on the strap") { path.append(.ecg) } }
+            Row("Fitness age", store.fitness() == nil ? "After four nights" : "", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true) { path.append(.fitness) }
+            Row("Stress") { path.append(.stress) }
+            Row("Breathe") { path.append(.breathe) }
+            if profile.cycleAwarenessApplies, cycles { Row("Cycle", store.cycleLine ?? "") { path.append(.cycle) } }
+            if ecg { Row("ECG") { path.append(.ecg) } }
         }
         .task { if profile.cycleAwarenessApplies { await store.loadPeriods() } }
     }

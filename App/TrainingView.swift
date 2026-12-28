@@ -309,7 +309,7 @@ struct StartSheet: View {
     /// What was done last, filled up with the usual ones.
     private var usual: [(name: String, sub: String)] {
         var seen: [String: String] = [:], order: [String] = []
-        for w in store.workouts { if let s = WorkoutCatalog.sport(named: w.row.sport), s.name != "Other", seen[s.name] == nil { seen[s.name] = "Last time: " + w.when.lowercasedDay; order.append(s.name) } }
+        for w in store.workouts { if let s = WorkoutCatalog.sport(named: Say.sport(w.row.sport)), s.name != "Other", seen[s.name] == nil { seen[s.name] = "Last time: " + w.when.lowercasedDay; order.append(s.name) } }
         for s in RecentSportsPrefs.recent() + ["Strength", "Running", "Cycling", "Walking"] where seen[s] == nil { seen[s] = ""; order.append(s) }
         return order.prefix(4).map { ($0, seen[$0] ?? "") }
     }
@@ -319,8 +319,8 @@ struct StartSheet: View {
         } else {
             Text("Start a workout").font(.g(20, .medium)).tracking(-0.2).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
             ForEach(Array(usual.enumerated()), id: \.element.name) { i, s in Row(s.name, s.sub, glyph: (.sport(s.name), C.amber), first: i == 0) { go(s.name) } }
-            Row("Something else", "Pick from the full list") { withAnimation(.snappy) { all = true } }
-            Row("Add one you’ve already done", "Your strap has the heart rate for it") {
+            Row("All sports") { withAnimation(.snappy) { all = true } }
+            Row("Add one you’ve already done") {
                 session.choosing = false
                 Task { try? await Task.sleep(for: .milliseconds(450)); session.draft = Draft(kind: .new, start: Date().addingTimeInterval(-5400), end: Date().addingTimeInterval(-1800), sport: usual.first?.name ?? "Strength") }
             }
@@ -342,7 +342,9 @@ struct SportPicker: View {
         TextField("Search", text: $q).font(.g(17)).autocorrectionDisabled().submitLabel(.done)
             .padding(.horizontal, 18).frame(height: 52).background(Color(hex: 0x0B0D11), in: RoundedRectangle(cornerRadius: 18)).padding(.top, 14).padding(.bottom, 6)
         LazyVStack(spacing: 0) {
-            ForEach(Array(WorkoutCatalog.matching(q).enumerated()), id: \.element.id) { i, s in Row(s.name, glyph: (.sport(s.name), C.amber), first: i == 0) { pick(s.name) } }
+            // "Weightlifting" is found too, as the one name it has here (`Say.sport`).
+            let names = WorkoutCatalog.matching(q).map { Say.sport($0.name) }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            ForEach(names, id: \.self) { s in Row(s, glyph: (.sport(s), C.amber), first: s == names.first) { pick(s) } }
         }
         .frame(minHeight: 520, alignment: .top)
     }

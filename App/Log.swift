@@ -32,7 +32,7 @@ import SwiftUI
         let never = all.isLasting(t) && !LogList.isBuiltIn(t) && Spells.load(named: t).isEmpty
         change { $0.remove(t); if never { $0.forget(t) } }
     }
-    func move(_ from: IndexSet, _ to: Int) { change { $0.move(from, to) } }
+    func move(_ from: Int, _ to: Int, lasting: Bool = false) { change { $0.move(from, to, lasting: lasting) } }
     /// "coffee" and "Coffee" are one thing.
     func tag(_ note: String) -> String { all.tag(note) }
 }
@@ -66,7 +66,7 @@ struct LogChips: View {
 
     var body: some View {
         let today = notes.entries(model).filter { Calendar.current.isDate($0.at, inSameDayAs: d.date) }
-        Section2("Log").id("log")
+        Section2("Add to your log").id("log")
         // One line that's always there, so nothing below moves when it changes.
         HStack(spacing: 10) {
             if let l = last, model.moments.contains(l) {
@@ -93,7 +93,7 @@ struct LogChips: View {
                 .buttonStyle(Press()).accessibilityLabel("Log something else")
         }
         .padding(.top, 12)
-        Row("Your log", "What each thing does, all entries, the list") { path.append(.journal) }.padding(.top, 16)
+        Row("Your log") { path.append(.journal) }.padding(.top, 16)
             .sheet(item: $adding) { s in Sheet { AddLog(start: s, edit: { adding = nil; path.append(.habits) }) { last = $0 } } }
             // From the evening reminder: to the log, and for "Log it" the question when.
             .onChange(of: door.log, initial: true) {
@@ -171,7 +171,7 @@ struct AddLog: View {
                     at = c.date(bySettingHour: now.hour ?? 12, minute: (now.minute ?? 0) / 5 * 5, second: 0, of: day) ?? day
                 } else if !start.tag.isEmpty { at = Date().addingTimeInterval(-3600) }
             }
-        if start.tag.isEmpty, let edit { Row("Change the list", "Put it in order, or take things off", first: true) { edit() }.padding(.top, 6) }
+        if start.tag.isEmpty, let edit { Row("Change the list", first: true) { edit() }.padding(.top, 6) }
     }
     private func save() {
         // A lasting one typed here starts at that time, and stays lasting.
@@ -474,6 +474,56 @@ private struct LogKey: View {
     }
 }
 
+/// Rows that are put in order by dragging the handle on the right. The others make room as the finger passes them.
+/// VoiceOver gets "Move up" and "Move down" instead.
+private struct InOrder<Trail: View>: View {
+    var lasting = false
+    @ViewBuilder let trail: (String) -> Trail
+    @ObservedObject private var tags = Tags.shared
+    @State private var held: String?
+    @State private var y: CGFloat = 0            // how far the held row is from its place
+    @State private var passed: CGFloat = 0       // what the rows already passed took off the finger's way
+    @State private var high: CGFloat = 60
+    /// Read afresh each time: several moves can come in before the view is drawn again.
+    private var items: [String] { lasting ? tags.lasting : tags.list }
+    private func move(_ a: Int, _ b: Int) { tags.move(a, b, lasting: lasting) }
+    @GestureState private var down = false       // goes back by itself, also when a call or a swipe home takes the drag away
+    var body: some View {
+        ForEach(items, id: \.self) { t in
+            Row(title: t, first: t == items.first) {
+                HStack(spacing: 14) { trail(t).foregroundStyle(C.sub).buttonStyle(Press()); handle(t) }
+            }
+            .background { if held == t { RoundedRectangle(cornerRadius: 14).fill(C.card).padding(.horizontal, -14) } }
+            .background { GeometryReader { g in Color.clear.onAppear { high = g.size.height }.onChange(of: g.size.height) { high = g.size.height } } }
+            .offset(y: held == t ? y : 0).zIndex(held == t ? 1 : 0)
+        }
+    }
+    private func pull(_ t: String, _ way: CGFloat) {
+        if held != t { Haptic.tick(); held = t; passed = 0 }
+        y = way - passed
+        guard let i = items.firstIndex(of: t) else { return }
+        // Several at once when the finger is fast.
+        let by = max(-i, min(items.count - 1 - i, Int((y / high).rounded())))
+        // Past either end the row stays with the list.
+        defer { if let i = items.firstIndex(of: t) { y = max(CGFloat(-i) * high - 16, min(CGFloat(items.count - 1 - i) * high + 16, y)) } }
+        guard by != 0 else { return }
+        Haptic.tick(); passed += CGFloat(by) * high; y -= CGFloat(by) * high
+        withAnimation(.snappy(duration: 0.2)) { move(i, i + by) }
+    }
+    private func letGo() { withAnimation(.snappy(duration: 0.2)) { y = 0; held = nil } }
+    private func handle(_ t: String) -> some View {
+        Image(systemName: "line.3.horizontal").font(.system(size: 17)).foregroundStyle(C.grey).frame(width: 40, height: 44).contentShape(Rectangle()).padding(.trailing, -8)
+            .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .updating($down) { _, d, _ in d = true }
+                .onChanged { g in pull(t, g.translation.height) }
+                .onEnded { _ in letGo() })
+            .onChange(of: down) { if !down, held == t { letGo() } }
+            .accessibilityElement().accessibilityLabel("Put \(t) in order")
+            .accessibilityAction(named: "Move up") { if let i = items.firstIndex(of: t), i > 0 { withAnimation { move(i, i - 1) } } }
+            .accessibilityAction(named: "Move down") { if let i = items.firstIndex(of: t), i < items.count - 1 { withAnimation { move(i, i + 1) } } }
+    }
+}
+
 /// Which things are on Today, in which order: the usual ones, then the ones that stay on until they're tapped again.
 struct TagsView: View {
     @ObservedObject private var tags = Tags.shared
@@ -483,22 +533,11 @@ struct TagsView: View {
         Page { BackHeader("Back") } content: {
             PageTitle("Things to log", "They’re on Today, in this order. Take one off and what you logged stays.").padding(.bottom, 14)
             field($text, lasting: false)
-            ForEach(Array(tags.list.enumerated()), id: \.element) { i, t in
-                Row(title: t, first: i == 0) {
-                    HStack(spacing: 18) {
-                        Button { Haptic.tick(); withAnimation(.snappy) { tags.move(IndexSet(integer: i), max(0, i - 1)) } } label: { Image(systemName: "chevron.up") }.disabled(i == 0).opacity(i == 0 ? 0.25 : 1)
-                        Button { Haptic.tick(); withAnimation(.snappy) { tags.move(IndexSet(integer: i), min(tags.list.count, i + 2)) } } label: { Image(systemName: "chevron.down") }.disabled(i == tags.list.count - 1).opacity(i == tags.list.count - 1 ? 0.25 : 1)
-                        takeOff(t)
-                    }
-                    .foregroundStyle(C.sub).buttonStyle(Press())
-                }
-            }
+            InOrder(trail: takeOff)
             // Its own field, so the field still shows when they're all taken off.
             Section2("Stays on until you tap it again")
             field($lastingText, lasting: true)
-            ForEach(Array(tags.lasting.enumerated()), id: \.element) { i, t in
-                Row(title: t, first: i == 0) { takeOff(t).foregroundStyle(C.sub).buttonStyle(Press()) }
-            }
+            InOrder(lasting: true, trail: takeOff)
             if !tags.off.isEmpty {
                 Section2("Not on Today")
                 ForEach(Array(tags.off.enumerated()), id: \.element) { i, t in

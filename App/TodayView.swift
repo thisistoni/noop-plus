@@ -163,7 +163,7 @@ private struct DayContent: View {
         DayChart(d: d, path: $path)
         if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
         if let p = Poster.day(d, store) {
-            Row("Share this day", "Your three rings as a picture") { poster = p }.padding(.top, 24).posterSheet($poster)
+            Row("Share this day") { poster = p }.padding(.top, 24).posterSheet($poster)
                 #if DEBUG
                 .task { if Debug.arg("--poster-sheet") == "rings" { try? await Task.sleep(for: .seconds(3)); poster = p } }
                 #endif
@@ -266,7 +266,7 @@ private struct DayContent: View {
         if target != nil || bed != nil || ill {
             Section2("Today’s plan")
             if ill {
-                Row("Rest while you’re ill", "No strain target until you’re better. Tap Ill under Log to end it.", first: true)
+                Row("Rest while you’re ill", "No strain target until you’re better. Tap Ill in your log to end it.", first: true)
             }
             if let t = target, let r = d.recovery {
                 let done = r >= 34 && Int((strain ?? 0).rounded()) >= t.lowerBound
