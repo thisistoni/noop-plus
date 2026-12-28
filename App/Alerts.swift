@@ -35,6 +35,9 @@ enum Alert: String, CaseIterable, Identifiable {
     @Published private(set) var allowed: Bool?          // nil: never asked
     @Published private(set) var denied = false
     private var model: AppModel!, store: DayStore!
+    /// The strap charges much slower than it should, or not at all with a pack on it (`ChargeSpeed`).
+    @Published private(set) var slow: ChargeSpeed.Slow?
+    private var packSince: Int?
     private var bag = Set<AnyCancellable>()
     private var shown = Glance(), drawn = Date.distantPast
     private let d = UserDefaults.standard, center = UNUserNotificationCenter.current()
@@ -70,6 +73,8 @@ enum Alert: String, CaseIterable, Identifiable {
             .debounce(for: .seconds(0.6), scheduler: DispatchQueue.main).sink { [weak self] in self?.glance() }.store(in: &bag)
         Tags.shared.$all.dropFirst().debounce(for: .seconds(1), scheduler: DispatchQueue.main).sink { _ in NoopShortcuts.updateAppShortcutParameters() }.store(in: &bag)
         NoopShortcuts.updateAppShortcutParameters()
+        m.live.$packSocPct.map { _ in () }.merge(with: m.live.$batterySamples.map { _ in () })
+            .debounce(for: .seconds(1), scheduler: DispatchQueue.main).sink { [weak self] in self?.speed() }.store(in: &bag)
         // Every sign of life from the strap moves the notice about its silence.
         let l = m.live
         l.$heartRate.map { _ in () }.merge(with: l.$lastSyncedAt.map { _ in () }, l.$batterySamples.map { _ in () }, l.$lastEvent.map { _ in () })
@@ -150,7 +155,7 @@ enum Alert: String, CaseIterable, Identifiable {
         guard allowed == true else { return }                 // not known yet right after a relaunch: what's planned stays
         let noticed = ChargeNotice.load(now: Int(now.timeIntervalSince1970)).noticed
         func drop() { center.removePendingNotificationRequests(withIdentifiers: [id]); ChargeNotice.save(noticed: noticed, plan: nil) }
-        guard on(.battery), l.charging != true else { return drop() }
+        guard on(.battery), !l.isCharging else { return drop() }
         // Only a reading from the last two hours. Out of reach, what's planned stays as it is.
         guard let r = l.batterySamples.last, now.timeIntervalSince1970 - Double(r.ts) < 7200 else { return }
         // This evening until bedtime has passed (23:00 when unknown, midnight for a bedtime after it), then tomorrow's.
@@ -170,6 +175,29 @@ enum Alert: String, CaseIterable, Identifiable {
         let t = Date(timeIntervalSince1970: TimeInterval(p.at))
         center.add(UNNotificationRequest(identifier: id, content: c, trigger: t.timeIntervalSince(now) < 5 ? nil : UNCalendarNotificationTrigger(dateMatching: cal.dateComponents([.year, .month, .day, .hour, .minute], from: t), repeats: false)))
         ChargeNotice.save(noticed: noticed, plan: p)
+    }
+
+    /// "Your strap is charging slowly": said while it can still be put right, once for each time on the charger.
+    private func speed() {
+        let id = "battery-slow", l = model.live, now = Int(Date().timeIntervalSince1970)
+        packSince = l.packSocPct == nil ? nil : packSince ?? now
+        let s = ChargeSpeed.slow(l.batterySamples, packSince: packSince, pack: l.packSocPct, now: now)
+        if s != slow { slow = s }
+        guard let s else {
+            // Off the charger, or charging well again: the notice has done its job.
+            if l.packSocPct == nil || ChargeSpeed.gaining(l.batterySamples, now: now) { center.removeDeliveredNotifications(withIdentifiers: [id]) }
+            return
+        }
+        guard allowed == true, on(.battery), now - d.integer(forKey: "alert.slow") > 3 * 3600 else { return }
+        d.set(now, forKey: "alert.slow")
+        guard UIApplication.shared.applicationState != .active else { return }       // the strap page says it
+        let c = UNMutableNotificationContent(), at = l.batterySamples.last.map { "At \(Int($0.soc.rounded()))%" } ?? "", why = "Check that the pack sits flat, with no metal in between."
+        switch s {
+        case .slow(let r): c.title = "Your strap is charging slowly"; c.body = "\(at), and only \(Int(r.rounded()))% more an hour. \(why)"
+        case .nothing: c.title = "Your strap isn’t charging"; c.body = "\(at), with the battery pack on it. \(why)"
+        }
+        c.sound = .default
+        center.add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 
     /// "Nothing from your strap since 14:20" (`SilentStrap`): planned anew with each contact, so it comes at its time even when
@@ -325,6 +353,11 @@ enum Alert: String, CaseIterable, Identifiable {
             if act == "save" { await store.save(w) } else { store.notAWorkout(w) }
         } else { Door.shared.go(id.hasPrefix("battery") ? .strap : Alert(rawValue: id)?.place ?? .today) }
     }
+}
+
+extension LiveState {
+    /// The strap's own flag can stay off through a whole charge, so a rising level counts too.
+    var isCharging: Bool { charging == true || ChargeSpeed.gaining(batterySamples, now: Int(Date().timeIntervalSince1970)) }
 }
 
 struct AlertsView: View {

@@ -157,18 +157,21 @@ struct StrapView: View {
     @EnvironmentObject private var live: LiveState
     @EnvironmentObject private var store: DayStore
     @State private var renaming = false
+    @ObservedObject private var alerts = Alerts.shared
     @AppStorage(PuffinExperiment.broadcastHrKey) private var sharing = false
 
     private var pct: Double? { live.batteryPct ?? store.savedBattery }
     private var chosen: Bool { UserDefaults.standard.bool(forKey: "noop.strapChosen") }
-    private var charging: Bool { live.connected && live.charging == true }
+    private var charging: Bool { live.connected && live.isCharging }
     private var status: String {
         if live.connected {
             if !live.encryptedBond { return "Connected, but not paired yet." }
             // The strap tells how full its battery pack is every couple of minutes while the pack is on it.
             // Kept to one line, so nothing below moves when the reading comes in.
-            if let p = live.packSocPct { return (live.charging == true ? "Charging." : "Connected.") + " Battery pack at \(Int(p.rounded()))%." }
-            if live.charging == true { return "Connected and charging." }
+            if case .slow(let r)? = alerts.slow { return "Charging slowly, \(Int(r.rounded()))% an hour." }
+            if alerts.slow == .nothing { return "The battery pack is on, but nothing arrives." }
+            if let p = live.packSocPct { return (live.isCharging ? "Charging." : "Connected.") + " Battery pack at \(Int(p.rounded()))%." }
+            if live.isCharging { return "Connected and charging." }
             let d = live.batteryEstimate.map(\.daysRemaining)
             return "Connected." + (d.map { $0 < 1 ? " Less than a day left." : " About \(Int($0.rounded())) day\(Int($0.rounded()) == 1 ? "" : "s") left." } ?? "")
         }
@@ -186,7 +189,7 @@ struct StrapView: View {
                 }
             }
             .frame(height: 74).padding(.top, 22)
-            if let hint = live.pairingHint ?? live.reconnectGuide {
+            if let hint = live.pairingHint ?? live.reconnectGuide ?? (live.connected && alerts.slow != nil ? "Check that the pack sits flat, with no metal in between. A metal band can be enough." : nil) {
                 Text(hint).font(.g(15)).foregroundStyle(C.amber).fixedSize(horizontal: false, vertical: true).padding(.top, 22)
             }
             if live.connected {
