@@ -181,7 +181,7 @@ private struct DayContent: View {
             ScoreDisc(value: d.recovery, name: "Recovery", col: d.recovery.map(RGB.recovery) ?? .slate, learning: learning, waits: true)
         }
         .buttonStyle(Press()).padding(.top, 18)
-        .accessibilityElement(children: .ignore).accessibilityLabel("Recovery \(d.recovery.map(String.init) ?? "not available"), \(recoveryNote)").accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Recovery \(d.recovery.map(String.init) ?? "not available"), \(recoveryNote)").accessibilityAddTraits(.isButton)
         .task(id: "\(d.key) \(store.version)") { await store.lookWhy(d) }
     }
     private var others: some View {
@@ -219,7 +219,7 @@ private struct DayContent: View {
             .padding(.leading, 12).padding(.trailing, 8).frame(height: 86).background(C.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 24))
         }
         .buttonStyle(Press())
-        .accessibilityElement(children: .ignore).accessibilityLabel("\(name) \(v.map(String.init) ?? "not available"), \(note)").accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(name) \(v.map(String.init) ?? "not available"), \(note)").accessibilityAddTraits(.isButton)
     }
 
     // MARK: What it means

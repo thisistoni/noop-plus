@@ -27,6 +27,7 @@ New on 29 Dec:
 - [ ] Today opens with one big recovery score, the advice under it, and sleep and strain as two smaller tiles. Strain opens Training. Recovery and Training start with the same disc in their own colour, and the training disc marks the day's target. Seen in the simulator for a morning, a day past its target, a run-down day, no night yet, the first nights and large text
 - [ ] Charts over time are plain columns with a scale and dates, for a week, a month or a year, and the choice stays the same on every page. The title says what they show, with the average, the stretch before and the highest under them. They sit near the top of Recovery, Sleep and Training
 - [ ] Sleep shows the hours slept in front of the hours needed over a week, a month or a year, with both averages
+- [ ] VoiceOver opens Recovery, Sleep and Strain on Today and the readings on Body. It read them out, but a double tap did nothing. Seen with `--press`, which presses buttons by their spoken label in the simulator; try it with VoiceOver on a phone
 - [ ] Rows that open a page have an arrow, rows that do something don't. The log on Today is one line to swipe through with the plus always there
 - [ ] Stress says "Tense, but less than usual" when the numbers under it say less than usual. Not seen on screen yet
 - The pictures and the film in the README still show Today with three rings
@@ -133,7 +134,7 @@ From before:
 ## Known problems
 
 - After iOS restarts the app in the background at night, syncs can come back empty. The smart alarm depends on them
-- UI tests don't start on the development Mac, so pages are checked by screenshot
+- UI tests don't start on the development Mac, so pages are checked by screenshot. The runner stays suspended at launch; macOS Developer mode is off there, which is the likely reason (`sudo DevToolsSecurity -enable`)
 
 ## Before the first release
 

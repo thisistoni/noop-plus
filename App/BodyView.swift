@@ -197,7 +197,7 @@ private struct SignalRow: View {
                 .overlay(alignment: .top) { if !first { Rectangle().fill(C.line).frame(height: 1) } }
             }
             .buttonStyle(Press()).dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(.isButton)
             .accessibilityLabel("\(s.name) \(s.text(v)) \(s.unit), \(s.usual(store.normal(s)))\(hot ? ", outside your usual" : "")")
         }
     }

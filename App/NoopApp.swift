@@ -197,6 +197,7 @@ struct RootView: View {
                 await model.repo.deleteWorkout(w.row); await store.workoutsChanged()
             }
             if Debug.scroll > 0 { try? await Task.sleep(for: .seconds(1.5)); Debug.scrollAll(Debug.scroll) }
+            if let p = Debug.arg("--press") { await Debug.press(p.components(separatedBy: "|")) }
         }
         .task { if CommandLine.arguments.contains("--tour") { await tour() } }
         .formulaSheet($sheet)
@@ -746,6 +747,34 @@ enum Debug {
             day = next
         }
         return (out, totals)
+    }
+    /// `--press "Sleep |Back to Today|Strain "`: presses the buttons whose spoken labels start like that, one after another, the way
+    /// VoiceOver does. For Macs where UI tests don't start. A name that isn't on screen prints what is.
+    @MainActor static func press(_ names: [String]) async {
+        // Otherwise SwiftUI builds no labels and takes no presses.
+        let lib = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        for x in ["_AXSSetAutomationEnabled", "_AXSApplicationAccessibilitySetEnabled"] {
+            if let f = dlsym(lib, x) { unsafeBitCast(f, to: (@convention(c) (Int32) -> Void).self)(1) } else { print("PRESS no", x) }
+        }
+        try? await Task.sleep(for: .seconds(1.5))
+        for n in names {
+            var seen: [String] = [], hit: NSObject?, done = Set<ObjectIdentifier>()
+            func look(_ o: NSObject) {
+                guard hit == nil, done.insert(ObjectIdentifier(o)).inserted else { return }
+                if let v = o as? UIView, v.isHidden || v.alpha < 0.01 { return }
+                if let l = o.accessibilityLabel, !l.isEmpty {
+                    seen.append(l)
+                    if l.hasPrefix(n), o.isAccessibilityElement, UIScreen.main.bounds.intersects(o.accessibilityFrame) { hit = o; return }
+                }
+                for e in o.accessibilityElements ?? [] { (e as? NSObject).map(look) }
+                let c = o.accessibilityElementCount(); if c > 0, c < 500 { for i in 0..<c { (o.accessibilityElement(at: i) as? NSObject).map(look) } }
+                (o as? UIView)?.subviews.reversed().forEach(look)
+            }
+            for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).reversed() { look(w) }
+            print("PRESS", n, hit.map { "\($0.accessibilityLabel ?? "") -> \($0.accessibilityActivate())" } ?? "not found in \(seen)"); fflush(stdout)
+            try? await Task.sleep(for: .seconds(1.5))
+        }
+        print("PRESS done"); fflush(stdout)
     }
     /// `--tap-check` answers a notification's tap, its buttons and a reminder's, each from the main thread and from a background one,
     /// and prints the thread iOS is answered on. Anything but the main thread stops the app on a real tap.
