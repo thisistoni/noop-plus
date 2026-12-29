@@ -1,9 +1,9 @@
 name: App
 # Builds an unsigned Noop+.ipa. A tag like v0.1.0 also puts it into a draft release.
+# Pull requests are checked on a Mac of ours with scripts/clean-check.sh: GitHub often has none free.
 on:
   push: {tags: ["v*"]}
   workflow_dispatch:
-  pull_request: {paths: [App/**, Engine/**, project.yml]}
 permissions: {contents: write}
 jobs:
   ipa:
