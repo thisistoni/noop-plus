@@ -247,7 +247,7 @@ struct RootView: View {
     private var today: some View {
         NavigationStack(path: $path) {
             DayView(offset: 0, path: $path, openSleep: { withAnimation(.snappy(duration: 0.35)) { tab = .sleep } },
-                    openBody: { withAnimation(.snappy(duration: 0.35)) { tab = .body } })
+                    openBody: { withAnimation(.snappy(duration: 0.35)) { tab = .body } }, openTraining: { withAnimation(.snappy(duration: 0.35)) { tab = .training } })
                 .navigationDestination(for: Route.self) { go($0, $path) }
         }
     }

@@ -269,14 +269,15 @@ final class DayStore: ObservableObject {
     }
 
     /// Today in a few words, the same on Today, in the widget and in the morning's notification.
-    func advice(_ d: Day) -> String {
-        guard let r = d.recovery else { return "" }
-        if let t = target(d)?.range, let s = strain(d).map({ Int($0.rounded()) }) {
-            if r < 34 { if s > t.upperBound { return "That’s enough for today." } }
-            else if s > t.upperBound { return "Past your target. Rest now." }
-            else if s >= t.lowerBound { return "Target reached. Wind down." }
-        }
-        return r >= 67 ? "Recovered. Go hard today." : r >= 34 ? "Steady. Keep it moderate." : "Run down. Take it easy."
+    func advice(_ d: Day) -> String { d.recovery != nil && isIll(d) ? "Rest until you’re better." : note(d).map { DayNote.head($0, span: Fmt.hours) } ?? "" }
+    /// What to do with today, for the morning's notification.
+    func action(_ d: Day) -> String? { note(d).flatMap { DayNote.action($0) } }
+    func done(_ d: Day) -> Bool { note(d).map(DayNote.done) ?? false }
+    private func note(_ d: Day) -> DayNote.Facts? {
+        guard let r = d.recovery else { return nil }
+        let before = (1...30).map { day(d.offset + $0) }, whole = { (x: Double?) in x.map { Int($0.rounded()) } }
+        return .init(recovery: r, before: before.map { $0?.recovery }, strain: whole(strain(d)), target: target(d)?.range,
+                     strains: before.prefix(3).map { x in whole(x.flatMap { strain($0) }) }, asleepMin: d.sleepMin, needMin: d.book?.need.minutes, debtMin: d.offset == 0 ? debt() ?? 0 : 0)
     }
     func strain(_ d: Day) -> Double? {
         StrainScorer.effectiveEffort(live: d.offset == 0 ? details[d.key]?.liveStrain : nil, stored: d.strain)

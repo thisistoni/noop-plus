@@ -326,6 +326,7 @@ struct Ring: View {
 
 struct AIView: View {
     @EnvironmentObject private var ai: AISettings
+    @ObservedObject private var insights = Insights.shared
     @State private var key = ""
     @State private var address = ""
     @State private var replacing = false
@@ -334,7 +335,7 @@ struct AIView: View {
 
     var body: some View {
         Page { BackHeader("Back") } content: {
-            PageTitle("AI for Ask", "Ask runs on an AI you pick, with your own API key. You pay the provider directly.")
+            PageTitle("AI", "Ask and the insights on Today run on an AI you pick, with your own API key. You pay the provider directly.")
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(Brain.allCases) { b in
@@ -370,11 +371,12 @@ struct AIView: View {
             }
             VStack(spacing: 0) {
                 if ai.ready {
+                    Toggle2("Insights on Today", "Sends your readings to \(ai.brain == .own ? "your server" : ai.brain.company) in the morning and evening", on: insights.on, first: true) { insights.on = $0; if !$0 { insights.forget() } }
                     Row("Model", value: ai.model?.name ?? "") { picking = true }
                 } else if let u = ai.brain.keyPage {
                     Link(destination: u) { Row("Get a key from \(ai.brain.company)") }.buttonStyle(Press())
                 }
-                Row("What it gets to see", "Your question, your readings of the last 30 days, weekly averages before that, your workouts, journal and moments, age, sex, height and weight")
+                Row("What it gets to see", "Your questions, your readings of the last 30 days, weekly averages before that, your workouts, journal and moments, age, sex, height and weight")
                 if ai.ready { Row("Remove this key", "Ask stops working with \(ai.brain.name) until you add another") { withAnimation(.snappy) { ai.remove(); key = ""; address = "" } } }
             }
             .padding(.top, 22)

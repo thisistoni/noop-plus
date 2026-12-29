@@ -118,7 +118,7 @@ struct Headline: View {
                 }
             }
             .padding(.top, 4)
-            Text(line).font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
+            if !line.isEmpty { Text(line).font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 2) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -153,6 +153,7 @@ struct Row<Trail: View>: View {
     /// A drawing before the title, in place of the dot: a sport, the moon, what was logged.
     var glyph: (Glyph, Color)?
     var first = false
+    var opens = false                           // a page: it gets an arrow. Rows that do something don't
     var action: (() -> Void)?
     @ViewBuilder var trail: Trail
 
@@ -172,15 +173,16 @@ struct Row<Trail: View>: View {
             }
             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             trail.font(.g(17, .medium)).monospacedDigit().multilineTextAlignment(.trailing)
+            if opens { Chevron(flip: true, size: 13).foregroundStyle(C.faint).padding(.leading, -4) }
         }
         .padding(.vertical, 10).frame(minHeight: 64)
         .overlay(alignment: .top) { if !first { Rectangle().fill(C.line).frame(height: 1) } }
     }
 }
 extension Row where Trail == Text {
-    init(_ title: String, _ sub: String = "", value: String = "", dot: Color? = nil, glyph: (Glyph, Color)? = nil, first: Bool = false,
+    init(_ title: String, _ sub: String = "", value: String = "", dot: Color? = nil, glyph: (Glyph, Color)? = nil, first: Bool = false, opens: Bool = false,
          action: (() -> Void)? = nil) {
-        self.init(title: title, sub: sub, dot: dot, glyph: glyph, first: first, action: action) { Text(value) }
+        self.init(title: title, sub: sub, dot: dot, glyph: glyph, first: first, opens: opens, action: action) { Text(value) }
     }
 }
 

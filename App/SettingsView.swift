@@ -24,13 +24,13 @@ struct SettingsView: View {
             PageTitle("Settings").padding(.bottom, 14)
             Row("Strap", live.connected ? "\(live.advertisingName ?? "WHOOP"), connected" : "Not connected",
                 value: (live.batteryPct ?? store.savedBattery).map { "\(Int($0.rounded()))%" } ?? "") { path.append(.strap) }
-            Row("Profile", "\(profile.age) years, \(UnitText.height(profile.heightCm)), \(UnitText.weight(profile.weightKg))") { path.append(.profile) }
-            Row("AI for Ask", ai.ready ? "\(ai.brain.name), \(ai.model?.name ?? "")" : "Not connected") { path.append(.ai) }
-            Row("Notifications", alerts.allowed == true ? Alert.allCases.filter(alerts.on).count.formatted() + " of \(Alert.allCases.count) on" : "Off") { path.append(.alerts) }
+            Row("Profile", "\(profile.age) years, \(UnitText.height(profile.heightCm)), \(UnitText.weight(profile.weightKg))", opens: true) { path.append(.profile) }
+            Row("AI", ai.ready ? "\(ai.brain.name), \(ai.model?.name ?? "")" : "Not connected", opens: true) { path.append(.ai) }
+            Row("Notifications", alerts.allowed == true ? Alert.allCases.filter(alerts.on).count.formatted() + " of \(Alert.allCases.count) on" : "Off", opens: true) { path.append(.alerts) }
             Section2("Your data")
-            Row("Bring your history", "From WHOOP, Apple Health, Oura, Fitbit, Garmin", first: true) { path.append(.bring) }
-            Row("Apple Health", health.auth == .authorized ? "Connected" : "Not connected") { path.append(.health) }
-            Row("Your server", server.linked ? "Syncing to \(server.host)" : "Sync a copy to your own machine") { path.append(.server) }
+            Row("Bring your history", "From WHOOP, Apple Health, Oura, Fitbit, Garmin", first: true, opens: true) { path.append(.bring) }
+            Row("Apple Health", health.auth == .authorized ? "Connected" : "Not connected", opens: true) { path.append(.health) }
+            Row("Your server", server.linked ? "Syncing to \(server.host)" : "Sync a copy to your own machine", opens: true) { path.append(.server) }
             Section2("Backups and exports")
             Row("Save a backup", first: true) {
                 run { await DataBackup.runExport(checkpoint: { await model.repo.checkpointForBackup() }) }
@@ -38,7 +38,7 @@ struct SettingsView: View {
             Row("Restore a backup", busy ?? "Also from the original Noop") {
                 if store.oldest > 0 || store.today?.isEmpty == false { confirmImport = true } else { run { await DataBackup.runImport() } }
             }
-            Row("Monthly report as a PDF") { path.append(.month(0)) }
+            Row("Monthly report as a PDF", opens: true) { path.append(.month(0)) }
             Row("Spreadsheet of your days and workouts") {
                 busy = "Working…"
                 Task {
@@ -200,7 +200,7 @@ struct StrapView: View {
                 Row("Find your strap", "Makes it buzz") { model.buzzStrapOnce() }
                 Section2("What it can do")
                 DoubleTap(b: model.behavior)
-                Row("Share your heart rate", "With Strava, Hevy, gym machines and more", value: sharing ? "On" : "Off") { path.append(.share) }
+                Row("Share your heart rate", "With Strava, Hevy, gym machines and more", value: sharing ? "On" : "Off", opens: true) { path.append(.share) }
             }
             Button(chosen ? "Change strap" : "Connect a strap") { Haptic.tick(); path.append(.connect) }.buttonStyle(Big(quiet: chosen)).padding(.top, 26)
         }

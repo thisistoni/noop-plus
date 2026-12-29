@@ -130,16 +130,27 @@ enum AskContext {
     static func context(_ f: Facts) -> String {
         var t = preamble(f)
         t += "\n# What stands out, last 14 days\n" + standOut(f) + "\n"
-        t += "\n# Last 30 days, newest first\nA row belongs to the day the person woke up on. Sleep is the night before. Strain and steps are that day's.\n"
+        t += "\n# Last 30 days, newest first\nA row belongs to the day the person woke up on. Sleep is the night before. Strain, steps and logged_that_day are that day's, so they come after that row's recovery and night and can't have changed them. logged_day_before is what they logged the day before: to see what something does, compare the recovery, HRV and sleep of rows with and without it there.\n"
         t += "night says what the night before was: slept, awake all night with the strap on, or not recorded and why. need_h is what they needed usually as known that evening, aim_h what that night should have been with catch-up, debt_h what was owed after it. nap_h is sleep outside the night that day.\n"
-        t += "date,weekday,night,recovery,sleep_score,asleep_h,need_h,aim_h,debt_h,bed,up,nap_h,deep_min,rem_min,strain,hrv_ms,resting_bpm,breathing,skin_temp_diff_c,spo2,steps,answered_yes\n"
+        t += "date,weekday,night,recovery,sleep_score,asleep_h,need_h,aim_h,debt_h,bed,up,nap_h,deep_min,rem_min,strain,hrv_ms,resting_bpm,breathing,skin_temp_diff_c,spo2,steps,logged_that_day,logged_day_before\n"
         // Every day from the first one with readings: a day with nothing in it says so instead of going missing.
         for r in f.rows.prefix(min(30, f.oldest + 1)) {
             var c: [String] = [r.key, Fmt.string(r.date, "EEE"), nightWords(r)]
             c += cells(r)
+            c.append(dayBefore(r, f))
             t += c.joined(separator: ",") + "\n"
         }
         return t + tail(f)
+    }
+
+    /// What was logged and answered the day before, the only things that can have changed this row's night and morning.
+    /// A tap before 4 in the morning still belongs to the evening.
+    static func dayBefore(_ r: Facts.Row, _ f: Facts) -> String {
+        let c = Calendar.current
+        guard let d = c.date(byAdding: .day, value: -1, to: r.date) else { return "" }
+        var all = Set(f.rows.first { $0.key == Glance.key(d) }?.yes ?? [])
+        for m in f.marks where !m.note.isEmpty && c.isDate(m.at.addingTimeInterval(-4 * 3600), inSameDayAs: d) { all.insert(Tags.shared.tag(m.note)) }
+        return all.sorted().map { $0.replacingOccurrences(of: ",", with: "") }.joined(separator: " / ")
     }
 
     static func nightWords(_ r: Facts.Row) -> String {

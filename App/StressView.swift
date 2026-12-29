@@ -17,10 +17,10 @@ struct StressView: View {
         Page { BackHeader("Back") } content: {
             if let a, a.r.timeline.contains(where: \.hasData) {
                 let h = store.happened(from: a.day, to: a.day + 86_400), code = a.code(h), b = Usual.bands(code)
-                PageTitle(title(a, b, code), line(a, code))
+                PageTitle(title(a, b, code, usual(a)?.bands), line(a, code))
                 chart(a, h, code).padding(.top, 26)
                 compare(a, b)
-                Row("Breathe") { path.append(.breathe) }.padding(.top, 20)
+                Row("Breathe", opens: true) { path.append(.breathe) }.padding(.top, 20)
                 Text("Your heart beats faster than normal while you hardly move. Coffee, excitement and illness count too. Exercise doesn’t.")
                     .font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
             } else if a != nil { PageTitle("Nothing yet today.", "Wear your strap for an hour or two while you’re awake.") }
@@ -45,16 +45,18 @@ struct StressView: View {
     // MARK: What it says
 
     /// The words follow the same minutes the numbers below show, so they never disagree.
-    private func title(_ a: Awake, _ b: [Int], _ code: String) -> String {
+    private func title(_ a: Awake, _ b: [Int], _ code: String, _ usual: [Int]?) -> String {
         let busy = b[1] + b[2] > b[0]
-        if past { return b[2] >= 60 ? "Yesterday was tense." : busy ? "Yesterday was busy." : "Yesterday was calm." }
+        // The numbers below would say the opposite of a plain "tense".
+        let less = usual.map { b[2] <= $0[2] - 30 } ?? false
+        if past { return b[2] >= 60 ? less ? "Tense, but less than usual." : "Yesterday was tense." : busy ? "Yesterday was busy." : "Yesterday was calm." }
         if a.now != nil, let l = Self.last(code) {
             if l == "H" { return code.filter { "LMH".contains($0) }.suffix(6) == "HHHHHH" ? "Tense for hours now." : "Tense right now." }
             if l == "M" { return busy ? "A busy day so far." : "Busier right now." }
         }
         // The newest reading is too old for "now": say when it was.
         if a.now == nil, let l = Self.last(code), l != "L", let t = a.lastScored { return "\(l == "H" ? "Tense" : "Busier") until \(Fmt.clock(t))." }
-        return b[2] >= 120 ? "A tense day so far." : busy ? (a.now == nil ? "A busy day so far." : "A busy day, calmer now.") : "A calm day so far."
+        return b[2] >= 120 ? less ? "Tense, but less than usual." : "A tense day so far." : busy ? (a.now == nil ? "A busy day so far." : "A busy day, calmer now.") : "A calm day so far."
     }
     /// The newest level in the day's half hours.
     private static func last(_ code: String) -> Character? { code.last { "LMH".contains($0) } }
@@ -150,9 +152,12 @@ struct StressView: View {
 
     // MARK: Against the usual
 
-    @ViewBuilder private func compare(_ a: Awake, _ b: [Int]) -> some View {
+    private func usual(_ a: Awake) -> (bands: [Int], same: Bool)? {
         let slot = past ? 48 : min(48, (Int(Date().timeIntervalSince1970) - a.day) / 1800 + 1)
-        let u = earlier.flatMap { Usual.stress($0, weekday: Calendar.current.component(.weekday, from: Date(timeIntervalSince1970: Double(a.day))), upTo: slot) }
+        return earlier.flatMap { Usual.stress($0, weekday: Calendar.current.component(.weekday, from: Date(timeIntervalSince1970: Double(a.day))), upTo: slot) }.map { ($0.bands, $0.same) }
+    }
+    @ViewBuilder private func compare(_ a: Awake, _ b: [Int]) -> some View {
+        let u = usual(a)
         let against = u.map { $0.same ? "a usual \(weekday)" : "your usual days" }
         Section2(against.map { past ? "Against \($0)" : "So far, against \($0)" } ?? (past ? "Yesterday" : "So far today"))
         HStack(alignment: .top, spacing: 0) {

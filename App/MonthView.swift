@@ -86,7 +86,7 @@ struct MonthView: View {
                 }
                 Section2("Your body")
                 ForEach(Array([Signal.hrv, .rhr, .resp, .ox].filter { store.mean($0, m) != nil }.enumerated()), id: \.element) { i, s in
-                    Row(s.name, DayStore.diff(store.mean(s, m), b.flatMap { store.mean(s, $0) }, than, step: s == .resp ? 0.1 : 1, s.text), value: "\(s.text(store.mean(s, m)!)) \(s.unit)", first: i == 0) { path.append(.signal(s)) }
+                    Row(s.name, DayStore.diff(store.mean(s, m), b.flatMap { store.mean(s, $0) }, than, step: s == .resp ? 0.1 : 1, s.text), value: "\(s.text(store.mean(s, m)!)) \(s.unit)", first: i == 0, opens: true) { path.append(.signal(s)) }
                 }
                 Section2("Training")
                 ForEach(Array(m.sports.prefix(6).enumerated()), id: \.element.name) { i, s in Row(s.name, s.times == 1 ? "Once" : "\(s.times) times", value: Fmt.hours(s.minutes), first: i == 0) }

@@ -29,6 +29,7 @@ enum AskCheck {
         var list = ""
         for c in cases() {
             try? AskContext.system(.thorough, AskContext.context(c.facts)).write(to: dir.appending(path: "\(c.name).new.txt"), atomically: true, encoding: .utf8)
+            try? (Insights.rules(late: false, before: []) + "\n\n" + AskContext.context(c.facts)).write(to: dir.appending(path: "\(c.name).insight.txt"), atomically: true, encoding: .utf8)
             try? old(c.facts).write(to: dir.appending(path: "\(c.name).old.txt"), atomically: true, encoding: .utf8)
             list += "## \(c.name)\n" + c.questions.map { "Q: \($0)" }.joined(separator: "\n") + "\n" + c.must.map { "MUST: \($0)" }.joined(separator: "\n") + "\n" + c.mustNot.map { "MUST NOT: \($0)" }.joined(separator: "\n") + "\n\n"
         }

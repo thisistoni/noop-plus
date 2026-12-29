@@ -13,6 +13,8 @@ struct HistoryView: View {
     var body: some View {
         Page { BackHeader("Today") } content: {
             PageTitle("History", "Your recovery each morning, out of 100. Tap a day to see all of it.")
+            Row("Week by week", first: true, opens: true) { path.append(.week(0)) }.padding(.top, 8)
+            Row("Month by month", opens: true) { path.append(.month(0)) }
             HStack(alignment: .top) {
                 legend(C.recovered, "Recovered", "67 and up"); Spacer()
                 legend(C.steady, "Steady", "34 to 66"); Spacer()
@@ -29,8 +31,6 @@ struct HistoryView: View {
                 Button("Show earlier weeks") { Haptic.tick(); withAnimation(.snappy) { weeks += 5 } }
                     .font(.g(17, .medium)).frame(maxWidth: .infinity, minHeight: 52).buttonStyle(Press())
             }
-            Row("Week by week") { path.append(.week(0)) }.padding(.top, 14)
-            Row("Month by month") { path.append(.month(0)) }
             summary
         }
         .onAppear { withAnimation(calm ? nil : .spring(duration: 0.8)) { drawn = true } }
