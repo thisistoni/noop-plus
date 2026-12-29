@@ -3118,7 +3118,7 @@ final class IntelligenceEngine: ObservableObject {
     /// 21-day rescore; cleared implicitly by any scoring-stream insert (the fingerprint moves), so it self-heals.
     private static let analyzeWatermarkKey = "noop.analyzeWatermark"
     /// Raise this whenever a daily score is calculated differently.
-    private static let formulaVersion = "|formula5"
+    private static let formulaVersion = "|formula6"
 
     /// CAPTURE-B (#814/#799): build the universal `dayOwner …` self-diagnostic line VERBATIM (the Test
     /// Centre export parser depends on this exact shape). `readId` is the owner this day was read+scored

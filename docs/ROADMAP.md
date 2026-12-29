@@ -9,15 +9,21 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 - The guessed values to check with real nights: the pulse awake when nothing better is known, and getting up at 15:00 after a night shift
 
 - Stress: low, medium and high are now 7.5 and 15 beats a minute over the person's own calm, awake heart rate. The 15 comes from a comparison with another tracker, the 7.5 is a choice. Check a few real days against how they felt. In the first four days, before a normal is known, a calm day still reads medium
-- A night without sleep stages (some imports) counts as a night with no deep and REM sleep, and the formula says 0%. It should say it isn't known and leave that part out
 - A nap added by hand on a day whose night came from an import makes the day use the strap's own reading of that night instead, so the Sleep page can show times from one and minutes from the other
-- In the first weeks recovery can fall close to 0 on a night well off the normal, because the usual ups and downs aren't known yet and are taken as small. The direction is right, the number is harsh. Look at it again with two months of nights before changing anything
+- Recovery starts from an HRV that usually varies by about 15% from night to night, a choice between studies that say 10 to over 20. Look at it again with two months of nights from several people
+- A day with the strap on all day but no night showed steps and stress and no strain. Seen once, the cause isn't known yet
 
 ## Ideas for next
 
 - The log: heart rate in the hour after is compared with the 20 minutes before, so something always done at the same time of day, like coffee on getting up, can take credit for what the body does then anyway. Compare with the same hour on days without it
 
 ## Built, but not yet proven on a real strap and iPhone
+
+New on 29 Dec:
+
+- [ ] Recovery no longer falls close to 0 on an ordinary bad night in the first weeks: how much HRV usually varies starts at a middle value and moves to the person's own. A really bad night still reads under 10. Past days are worked out again
+- [ ] The sleep score: regular hours count 20% (were 10) and deep and REM, which are only estimated, 10% (were 20). Every part shrinks with a short night. A night without stages leaves that part out instead of counting 0
+- [ ] In the first three weeks a recovered day asks for a strain of 42 to 60, a normal workout. It asked for 67 to 86, more than a half marathon
 
 New on 28 Dec:
 
@@ -27,7 +33,7 @@ New on 28 Dec:
 - [ ] "Log coffee in Noop+" with Siri, and "Log something" in Shortcuts and on the Action button, with a time if wanted
 - [ ] "Nothing from your strap since 14:20" comes after six hours of silence, or 45 minutes before bed from three hours on, never at night, and once for each silence. Leave the strap out of reach for an evening; also see that it does not come on a normal day with the app in the background
 - [ ] Stress reads low on calm hours, and sleeping in no longer makes the day look tense. Checked on ten real days outside the app; the first opening after the update works a month out again
-- [ ] The sleep score of a short night is lower (four and a half of eight hours: about 55, was 70), for past nights too, once the app has been open for a while. Recovery stays about as it was
+- [ ] The sleep score of a short night is lower (four and a half of eight hours: about 50, was 70), for past nights too, once the app has been open for a while. Recovery stays about as it was
 - [ ] Past the day's strain target, Today, Training, the widget and the notification say so instead of "Target reached"
 - [ ] This week is compared with the same days of last week, from three days on
 - [ ] A day with only a nap has no night: under three hours of sleep, its middle five hours or more from the usual middle of the night, gives no sleep score and no recovery. An evening on the sofa shows as a nap. Past days are worked out again; proven with made-up data

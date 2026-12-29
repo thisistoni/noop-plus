@@ -2,7 +2,7 @@ import Foundation
 
 /// Noop+: the strain that suits a day, from what the person is used to and how recovered they are.
 ///
-/// One band per recovery level for everyone (67 to 86 when recovered) asked a beginner for their hardest day ever
+/// One band per recovery level for everyone (67 to 86 when recovered, more than a half marathon at the top) asked a beginner for their hardest day ever
 /// and asked little of someone who trains daily. Instead, the person's own days of the last four weeks, from
 /// easiest to hardest, set the band, and recovery says which part of it suits today:
 /// - recovered (67 and up): from their middle day to their harder days, the 50th to the 85th percentile;
@@ -25,9 +25,10 @@ public enum StrainTarget {
     public enum Level: Equatable, Sendable { case recovered, steady, runDown }
     public static func level(_ recovery: Int) -> Level { recovery >= 67 ? .recovered : recovery >= 34 ? .steady : .runDown }
 
-    /// The shared bands, for the first days.
+    /// The shared bands, for the first days. On this scale 20 minutes in zone 2 are 42, half an hour in zone 3 is 51 and
+    /// an hour of it 59, so a recovered day asks for what an active person's workout is and not for a race.
     public static func shared(_ l: Level) -> ClosedRange<Double> {
-        switch l { case .recovered: 67...86; case .steady: 48...67; case .runDown: 19...48 }
+        switch l { case .recovered: 42...60; case .steady: 28...46; case .runDown: 10...28 }
     }
     public static func quantiles(_ l: Level) -> (Double, Double) {
         switch l { case .recovered: (0.50, 0.85); case .steady: (0.25, 0.60); case .runDown: (0.10, 0.30) }

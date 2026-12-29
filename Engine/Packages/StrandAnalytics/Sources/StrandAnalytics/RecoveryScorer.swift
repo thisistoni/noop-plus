@@ -107,7 +107,7 @@ public enum RecoveryScorer {
     /// At 0.81 and 0.20 an hour less sleep moves recovery as much as it did, from the same neutral night.
     public static let sleepPerfCenter: Double = 0.81
     /// Sleep-performance scale (±2 z spans the normal range).
-    public static let sleepPerfScale: Double = 0.20
+    public static let sleepPerfScale: Double = 0.22
 
     // MARK: - Parasympathetic-saturation guard (Charge): DETECTED AND LOGGED, NOT APPLIED
     //

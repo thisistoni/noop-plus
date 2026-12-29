@@ -446,7 +446,7 @@ public enum AnalyticsEngine {
                                   //   sleepNeedHours: personal sleep need (h). Default 8 h; the caller
                                   //     refines it toward the recent average. Drives the 0.50 duration term.
                                   //   sleepConsistency: sleep/wake regularity in [0,1] (1 = perfectly
-                                  //     regular). nil → the consistency term is neutral (0.5) since a single
+                                  //     regular). nil → the consistency term is neutral (0.8) since a single
                                   //     day carries no regularity signal — the caller supplies it from history.
                                   sleepNeedHours: Double = Rest.defaultNeedHours,
                                   sleepConsistency: Double? = nil,
@@ -1225,7 +1225,7 @@ public enum AnalyticsEngine {
     ///   - restorative share (0.20): (deep + REM) ÷ asleep, clamped to a 0.50 target
     ///     (≈50% deep+REM is "full marks"; healthy adults sit ~40–50%).
     ///   - consistency (0.10): sleep/wake regularity in [0,1]; a single day carries no
-    ///     regularity signal, so the caller supplies it from history — nil → neutral 0.5.
+    ///     regularity signal, so the caller supplies it from history — nil → neutral 0.8.
     /// All sub-scores clamp to [0,1]; the weighted sum scales to [0,100]. Kept
     /// dependency-free + constant-explicit so the Kotlin mirror is byte-identical.
     ///
@@ -1255,13 +1255,18 @@ public enum AnalyticsEngine {
         /// The most the restorative term is scaled down by when deep is ~absent — half, never zero,
         /// so a low-deep night reads honestly without the whole night tanking.
         public static let deepFloorFactor: Double = 0.5
-        /// Neutral consistency when the caller supplies no regularity signal.
-        public static let neutralConsistency: Double = 0.5
+        /// Consistency when the caller supplies no regularity signal. Noop+: 0.8, the middle of 60,977 people on the
+        /// Sleep Regularity Index (81, Windred 2024), so not knowing it yet costs no more than usual hours do.
+        public static let neutralConsistency: Double = 0.8
 
         public static let wDuration: Double = 0.50
         public static let wEfficiency: Double = 0.20
-        public static let wRestorative: Double = 0.20
-        public static let wConsistency: Double = 0.10
+        // Noop+: deep and REM were 0.20 and regular hours 0.10. The stages are the least certain part (a strap's
+        // stages agree with a sleep lab about 63 % of the time, Miller 2020) and nearly every night got them in
+        // full, while regular hours are measured well and go with long-term health at least as much as sleep
+        // length does (Windred 2024). So they changed places.
+        public static let wRestorative: Double = 0.10
+        public static let wConsistency: Double = 0.20
 
         /// Minimum trailing nights before a personal sleep-need estimate is trusted; below this the
         /// population default is used (cold-start honesty — never learn a need from a few nights).
@@ -1309,10 +1314,19 @@ public enum AnalyticsEngine {
             /// Asleep ÷ need, at most 1.
             public let duration: Double
             public let efficiency: Double, restorative: Double, consistency: Double
-            /// Duration, efficiency, restorative, consistency, each in [0, its weight].
+            /// False when the night has no sleep stages (some imports). That part is left out then and the others
+            /// share its weight, as unknown isn't none.
+            public let staged: Bool
+            /// Duration, efficiency, restorative, consistency. They add up to 1.
+            public var weights: [Double] {
+                let w = [wDuration, wEfficiency, staged ? wRestorative : 0, wConsistency], sum = w.reduce(0, +)
+                return w.map { $0 / sum }
+            }
+            /// What each part adds, in [0, its weight]. All of them shrink with the length: neither quality nor regular
+            /// hours make up for a night that's too short.
             public var adds: [Double] {
-                [wDuration * duration, wEfficiency * efficiency * duration,
-                 wRestorative * restorative * duration, wConsistency * consistency]
+                let w = weights
+                return [w[0] * duration, w[1] * efficiency * duration, w[2] * restorative * duration, w[3] * consistency * duration]
             }
         }
         public static func parts(tstSeconds: Double, efficiency: Double, restorativeSeconds: Double,
@@ -1328,7 +1342,7 @@ public enum AnalyticsEngine {
                          efficiency: clamp01(efficiency),
                          restorative: tstSeconds > 0
                             ? clamp01((restorativeSeconds / tstSeconds) / restorativeTarget) * deepFactor : 0.0,
-                         consistency: clamp01(consistency ?? neutralConsistency))
+                         consistency: clamp01(consistency ?? neutralConsistency), staged: restorativeSeconds > 0)
         }
 
         /// Build the composite. `tstSeconds` = total sleep time, `restorativeSeconds` = deep+REM
