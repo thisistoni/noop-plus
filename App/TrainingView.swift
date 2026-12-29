@@ -68,11 +68,11 @@ struct TrainingView: View {
         } content: {
             if let d = store.today {
                 let s = store.strain(d)
-                Headline(value: s.map { String(Int($0.rounded())) } ?? "–", name: "Strain today", line: line(d, s ?? 0), info: s == nil ? nil : { sheet = .strain(d) })
-                WeekChart().padding(.top, 34)
+                Hero(value: s.map { Int($0.rounded()) }, name: "Strain today", line: line(d, s ?? 0), col: .amber, aim: d.recovery == nil || store.isIll(d) ? nil : store.target(d)?.range, info: s == nil ? nil : { sheet = .strain(d) })
             }
             Button(model.activeWorkout == nil ? "Start a workout" : "Back to your workout") { Haptic.tick(); session.start(model) }
                 .buttonStyle(Big()).padding(.top, 28)
+            TrendSection(score: .strain)
             if !store.workouts.isEmpty {
                 Section2("Recent")
                 ForEach(Array(store.workouts.prefix(5).enumerated()), id: \.element.id) { i, w in WorkoutLine(w: w, first: i == 0) { path.append(.workout(w)) } }
@@ -82,7 +82,6 @@ struct TrainingView: View {
                 Section2("Workouts by day").overlay(alignment: .bottomTrailing) { ShareIcon { poster = .squares(squared) }.offset(y: 3) }
                 WorkoutSquares(all: squared, path: $path)
             }
-            TrendSection(score: .strain)
             if let l = store.load {
                 Section2("Training load")
                 Button { Haptic.tick(); path.append(.load) } label: {
@@ -136,8 +135,8 @@ struct WorkoutSettings: View {
             PageTitle("Workout settings").padding(.bottom, 14)
             Toggle2("Recognise workouts", "When you forget to start one, Noop+ finds it and asks if it should be saved", on: detect, first: true) { detect = $0; Task { await store.lookForWorkout() } }
             Toggle2("Buzz in workouts", "When you reach a new heart rate zone", on: zoneBuzz) { zoneBuzz = $0 }
-            Row("Share your heart rate", "With Strava, Hevy, gym machines and more", value: sharing ? "On" : "Off") { path.append(.share) }
-            Row("Highest heart rate", "Your zones are worked out from it", value: "\(profile.hrMax) bpm") { path.append(.profile) }
+            Row("Share your heart rate", "With Strava, Hevy, gym machines and more", value: sharing ? "On" : "Off", opens: true) { path.append(.share) }
+            Row("Highest heart rate", "Your zones are worked out from it", value: "\(profile.hrMax) bpm", opens: true) { path.append(.profile) }
         }
     }
 }
@@ -148,7 +147,7 @@ struct WorkoutLine: View {
     let open: () -> Void
     var body: some View {
         Row(w.name, "\(w.when), \(Fmt.span(w.minutes).replacingOccurrences(of: " minutes", with: " min"))",
-            value: w.row.strain.map { String(Int($0.rounded())) } ?? "", glyph: (.sport(w.row.sport), C.amber), first: first, action: open)
+            value: w.row.strain.map { String(Int($0.rounded())) } ?? "", glyph: (.sport(w.row.sport), C.amber), first: first, opens: true, action: open)
     }
 }
 
@@ -215,44 +214,6 @@ struct WorkoutSquares: View {
             Text(t).font(.g(13)).foregroundStyle(ink).lineLimit(1).fixedSize()
         }
     }
-}
-
-/// Strain on each of the last seven days. Today also shows what's left to the target.
-private struct WeekChart: View {
-    @EnvironmentObject private var store: DayStore
-    var body: some View {
-        let d = (0..<7).reversed().map { store.day($0) }
-        let v = d.map { $0.flatMap { store.strain($0) }.map { Int($0.rounded()) } }
-        let aim = store.today?.recovery.flatMap { $0 >= 34 ? store.target(store.today)?.range.lowerBound : nil } ?? 0
-        VStack(spacing: 0) {
-            GeometryReader { g in
-                Dots(v.map { $0 ?? -1 } + [aim]) { s in
-                    (0..<7).flatMap { c in
-                        (0..<92).map { k in
-                            let on = k < (v[c] ?? 0), room = c == 6 && !on && k < aim
-                            return Dot(x: x(c, s.width) + (CGFloat(k % 4) - 1.5) * 8.8, y: s.height - CGFloat(k / 4) * s.height / 23, r: on ? 3.7 : room ? 2 : k < 4 ? 1.3 : 0,
-                                       c: on ? (c == 6 ? .amber : .slate) : room ? .aim : .dim, delay: Double(k / 4) * 0.014 + Double(c) * 0.03)
-                        }
-                    }
-                }
-                ForEach(0..<7, id: \.self) { c in
-                    let n = v[c] ?? 0, open = c == 6 && n < aim, rows = max(1, (max(n, open ? aim : 0) + 3) / 4)
-                    Text(open ? "aim \(aim)" : v[c].map(String.init) ?? "–").font(.g(13, .semi)).foregroundStyle(c == 6 ? .white : C.grey).fixedSize()
-                        .position(x: min(g.size.width - 18, x(c, g.size.width)), y: g.size.height - CGFloat(rows) * g.size.height / 23 - 10)
-                }
-            }
-            .frame(height: 200).monospacedDigit().accessibilityElement()
-            .accessibilityLabel("Strain on the last seven days: " + (0..<7).map { "\(d[$0]?.name ?? "") \(v[$0].map(String.init) ?? "none")" }.joined(separator: ", "))
-            GeometryReader { g in
-                ForEach(0..<7, id: \.self) { c in
-                    Text(c == 6 ? "Today" : d[c].map { Fmt.string($0.date, "EEE") } ?? "").font(.g(13)).foregroundStyle(C.grey).fixedSize()
-                        .position(x: min(g.size.width - 16, x(c, g.size.width)), y: 9)
-                }
-            }
-            .frame(height: 18).padding(.top, 14).dynamicTypeSize(...DynamicTypeSize.large).accessibilityHidden(true)
-        }
-    }
-    private func x(_ c: Int, _ w: CGFloat) -> CGFloat { 16 + CGFloat(c) * (w - 32) / 6 }
 }
 
 /// One bar for each of the five zones.

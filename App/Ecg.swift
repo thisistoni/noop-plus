@@ -191,7 +191,7 @@ struct EcgView: View {
             if !all.isEmpty {
                 Section2("Recordings")
                 ForEach(Array(all.enumerated()), id: \.element.id) { i, e in
-                    Row(Fmt.string(e.at, "EEE d MMM, HH:mm"), e.clear, value: e.bpm.map { "\($0) bpm" } ?? "", first: i == 0) { path.append(.ecgOne(e)) }
+                    Row(Fmt.string(e.at, "EEE d MMM, HH:mm"), e.clear, value: e.bpm.map { "\($0) bpm" } ?? "", first: i == 0, opens: true) { path.append(.ecgOne(e)) }
                 }
             }
         }

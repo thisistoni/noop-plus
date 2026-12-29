@@ -99,7 +99,7 @@ enum Alert: String, CaseIterable, Identifiable {
         let now = Date(), hour = Calendar.current.component(.hour, from: now)
         // The first version of a night can still grow, so it has to be over for a while.
         if let r = t.recovery, let n = t.night, (t.sleepMin ?? 0) >= 120, now.timeIntervalSince1970 - Double(n.end) > 1200, hour < 15 {
-            post(.morning, "Recovery \(r)", store.advice(t) + (t.sleepMin.map { " You slept \(Fmt.hours($0))." } ?? ""), key: t.key)
+            post(.morning, "Recovery \(r)", [store.advice(t), store.action(t)].compactMap { $0 }.joined(separator: " ") + (t.sleepMin.map { " You slept \(Fmt.hours($0))." } ?? ""), key: t.key)
         }
         if let r = t.recovery, r >= 34, let a = store.target(t)?.range, let s = store.strain(t), s >= Double(a.lowerBound) {
             post(.target, Int(s.rounded()) > a.upperBound ? "Past today’s strain target" : "Strain target reached", "You’re at \(Int(s.rounded())), and \(a.lowerBound) to \(a.upperBound) suits today.", key: t.key)
@@ -385,6 +385,9 @@ struct TodayCard: View {
     @AppStorage("card.health") private var seenHealth = ""
     @AppStorage("card.week") private var seenWeek = ""
     @AppStorage("card.alerts") private var seenAlerts = false
+    @AppStorage(Insights.seen) private var seenInsights = false
+    @EnvironmentObject private var ai: AISettings
+    @ObservedObject private var insights = Insights.shared
 
     var body: some View {
         let key = store.today?.key ?? ""
@@ -396,6 +399,8 @@ struct TodayCard: View {
                      "Check and save", { session.draft = w }, "No") { store.notAWorkout(w) }
             } else if Calendar.current.component(.weekday, from: Date()) == 2, seenWeek != key, let w = store.week(1), w.days >= 4 {
                 card("Your week", w.line, "Open", { seenWeek = key; path.append(.week(1)) }, "Later") { seenWeek = key }
+            } else if ai.ready, !insights.on, !seenInsights, store.today?.recovery != nil {
+                card("Should \(ai.brain.name) look at your days?", "It gets your readings in the morning and evening and tells you here what it notices. It runs on your own key.", "Turn on", { withAnimation(.snappy) { seenInsights = true; insights.on = true } }, "No thanks") { seenInsights = true }
             } else if alerts.allowed == nil, !seenAlerts, store.nightsLearned >= 4 {
                 card("Want to know when your recovery is ready?", "Noop+ can tell you in the morning, and when it’s time for bed.", "Allow", { seenAlerts = true; Task { await alerts.ask() } }, "No thanks") { seenAlerts = true }
             }

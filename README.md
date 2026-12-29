@@ -18,7 +18,7 @@ It runs on the engine of [Noop](https://github.com/ryanbr/noop), the open-source
 
 ### One look in the morning
 
-Three scores as rings of light, one sentence on what they mean, and what suits today. Every reading has its own colour and chart, and they move when the day changes.
+Recovery as a disc of light with one sentence on what it means, sleep and strain under it, and what suits today. Every reading has its own colour and chart, and they move when the day changes.
 
 - **Today**: recovery, sleep, strain, a plan, stress, your steps against a usual day, and your heart rate over 24 hours or down to 10 minutes, with marks for what happened when
 - **Sleep**: your night in stages, what you needed and what you got, naps included. What you need is learned from your own nights. Wrong times? Correct them, and the scores follow
@@ -72,6 +72,8 @@ If your recovery is 97, you can see that +2.03 came from your HRV, −0.06 from 
 
 Ask a question in your own words. The answer comes first, the reason after it, with a chart drawn from your readings. Your chats stay on the phone, so you can go back to them.
 
+Switch on insights, and the AI you connected also looks at your last weeks in the morning and evening. What it notices stands on Today, and a tap asks more about it.
+
 You choose who answers: **Claude, ChatGPT, Gemini**, or a model on **your own machine** with Ollama or LM Studio. You use your own API key, and it stays in the iPhone's keychain.
 
 </td>
@@ -124,7 +126,7 @@ All of them go from 0 to 100.
 | | What goes in | How it adds up |
 |---|---|---|
 | **Recovery** | HRV 55%, resting heart rate 20%, sleep 15%, breathing 5%, skin temperature 5% | Each reading is compared with your normal from the three weeks before that morning. A night exactly at your normal gives 58. From 67 you're recovered, below 34 you're run down. |
-| **Sleep** | Time asleep 50%, efficiency 20%, deep and REM sleep 20%, regular hours 10% | On a short night, efficiency and deep and REM sleep count only for the share of your need you slept. Time asleep is measured against your need. It starts at what's usual for your age and learns from nights you wake on your own. |
+| **Sleep** | Time asleep 50%, efficiency 20%, regular hours 20%, deep and REM sleep 10% | On a short night, the other parts count only for the share of your need you slept. Time asleep is measured against your need. It starts at what's usual for your age and learns from nights you wake on your own. |
 | **Strain** | Every minute from the first heart rate zone up | Harder zones count more, and each extra point takes more work than the last. 100 is almost out of reach. The day's target comes from your own last four weeks and your recovery. |
 
 The numbers aren't WHOOP's and will differ from them. Both judge the same signals, but WHOOP doesn't publish its formulas.
@@ -134,6 +136,7 @@ The numbers aren't WHOOP's and will differ from them. Both judge the same signal
 - Your readings are stored on your iPhone.
 - If you link a server, a copy goes there.
 - If you use Ask, your question and recent readings go to the AI you picked.
+- If you switch on insights, your recent readings also go to that AI by themselves, usually twice a day. They are off until you turn them on, and switching them off deletes what it wrote.
 - If you connect Apple Health, readings are shared with it in both directions.
 
 That's all. There is no analytics and no account.

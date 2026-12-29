@@ -130,16 +130,27 @@ enum AskContext {
     static func context(_ f: Facts) -> String {
         var t = preamble(f)
         t += "\n# What stands out, last 14 days\n" + standOut(f) + "\n"
-        t += "\n# Last 30 days, newest first\nA row belongs to the day the person woke up on. Sleep is the night before. Strain and steps are that day's.\n"
+        t += "\n# Last 30 days, newest first\nA row belongs to the day the person woke up on. Sleep is the night before. Strain, steps and logged_that_day are that day's, so they come after that row's recovery and night and can't have changed them. logged_day_before is what they logged the day before: to see what something does, compare the recovery, HRV and sleep of rows with and without it there.\n"
         t += "night says what the night before was: slept, awake all night with the strap on, or not recorded and why. need_h is what they needed usually as known that evening, aim_h what that night should have been with catch-up, debt_h what was owed after it. nap_h is sleep outside the night that day.\n"
-        t += "date,weekday,night,recovery,sleep_score,asleep_h,need_h,aim_h,debt_h,bed,up,nap_h,deep_min,rem_min,strain,hrv_ms,resting_bpm,breathing,skin_temp_diff_c,spo2,steps,answered_yes\n"
+        t += "date,weekday,night,recovery,sleep_score,asleep_h,need_h,aim_h,debt_h,bed,up,nap_h,deep_min,rem_min,strain,hrv_ms,resting_bpm,breathing,skin_temp_diff_c,spo2,steps,logged_that_day,logged_day_before\n"
         // Every day from the first one with readings: a day with nothing in it says so instead of going missing.
         for r in f.rows.prefix(min(30, f.oldest + 1)) {
             var c: [String] = [r.key, Fmt.string(r.date, "EEE"), nightWords(r)]
             c += cells(r)
+            c.append(dayBefore(r, f))
             t += c.joined(separator: ",") + "\n"
         }
         return t + tail(f)
+    }
+
+    /// What was logged and answered the day before, the only things that can have changed this row's night and morning.
+    /// A tap before 4 in the morning still belongs to the evening.
+    static func dayBefore(_ r: Facts.Row, _ f: Facts) -> String {
+        let c = Calendar.current
+        guard let d = c.date(byAdding: .day, value: -1, to: r.date) else { return "" }
+        var all = Set(f.rows.first { $0.key == Glance.key(d) }?.yes ?? [])
+        for m in f.marks where !m.note.isEmpty && c.isDate(m.at.addingTimeInterval(-4 * 3600), inSameDayAs: d) { all.insert(Tags.shared.tag(m.note)) }
+        return all.sorted().map { $0.replacingOccurrences(of: ",", with: "") }.joined(separator: " / ")
     }
 
     static func nightWords(_ r: Facts.Row) -> String {
@@ -324,7 +335,7 @@ enum AskContext {
         - Recovery, sleep score and strain each go from 0 to 100. Recovery from 67 is recovered, 34 to 66 steady, below 34 run down.
         - Recovery compares last night's HRV (more than half of the weight), resting heart rate (about a fifth), sleep score, breathing and skin temperature with the person's own normal.
         - Recovery and the sleep score are worked out from the main night alone. After a night without sleep there is no recovery that morning. Sleep debt isn't part of either formula, but lost sleep can keep HRV low and resting heart rate high for a day or two after.
-        - The sleep score is half how long they slept against their usual need, the rest how much of the night they were asleep, how much was deep and REM sleep, and how regular their hours were. Quality counts only for the share of the need they slept, so a short night can't score well.
+        - The sleep score is half how long they slept against their usual need, the rest how much of the night they were asleep, how regular their hours were, and a little how much was deep and REM sleep. Those count only for the share of the need they slept, so a short night can't score well.
         - Sleep debt: each night adds what it fell short of their need and takes off what it went over, and what is owed halves every three nights on its own. It never goes above one night's need. A night awake with the strap on counts as no sleep; a night not recorded only lets it fade. Only sleep pays it back: a workout or a rest day doesn't.
         - Naps don't change recovery or the sleep score, for better or worse, but they pay back sleep debt: a nap comes off what is owed at once and shortens tonight's aim. A long nap often shows how much sleep was missing.
         - Tonight's aim is their need plus half the debt, 1 h at most, minus naps since last night, and never under 6 h.

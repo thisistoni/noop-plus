@@ -11,22 +11,23 @@ struct DayView: View {
     @Binding var path: [Route]
     var openSleep: () -> Void = {}
     var openBody: () -> Void = {}
+    var openTraining: () -> Void = {}
     @EnvironmentObject private var store: DayStore
     @State private var small = false
     @State private var sheet: How?
     @ObservedObject private var door = Door.shared
 
-    init(offset: Int, fromHistory: Bool = false, path: Binding<[Route]>, openSleep: @escaping () -> Void = {}, openBody: @escaping () -> Void = {}) {
-        self.openSleep = openSleep; self.openBody = openBody
+    init(offset: Int, fromHistory: Bool = false, path: Binding<[Route]>, openSleep: @escaping () -> Void = {}, openBody: @escaping () -> Void = {}, openTraining: @escaping () -> Void = {}) {
+        self.openSleep = openSleep; self.openBody = openBody; self.openTraining = openTraining
         _offset = State(initialValue: offset); self.fromHistory = fromHistory; _path = path
     }
 
     var body: some View {
         Page(onScroll: { y in
-            let s = y > 118
+            let s = y > 250
             if s != small { withAnimation(.easeOut(duration: 0.2)) { small = s } }
         }) { header } content: {
-            if store.loaded, let d = store.day(offset) { DayContent(d: d, path: $path, sheet: $sheet, openSleep: openSleep, openBody: openBody).transition(.opacity) }      // no "Connect your strap" while the history is still being read
+            if store.loaded, let d = store.day(offset) { DayContent(d: d, path: $path, sheet: $sheet, openSleep: openSleep, openBody: openBody, openTraining: openTraining).transition(.opacity) }      // no "Connect your strap" while the history is still being read
         }
         .onChange(of: door.log, initial: true) { if !fromHistory, door.log != nil, offset != 0 { withAnimation(.snappy(duration: 0.35)) { offset = 0 } } }
         .task(id: [offset, store.version]) { if store.day(offset).map({ store.details[$0.key] == nil }) ?? false { await store.loadDetail(offset, join: true) } }
@@ -143,11 +144,12 @@ private struct DayContent: View {
     @Binding var path: [Route]
     @Binding var sheet: How?
     let openSleep: () -> Void
-    let openBody: () -> Void
+    let openBody: () -> Void, openTraining: () -> Void
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var model: AppModel
     @State private var poster: Poster?
+    @ObservedObject private var insights = Insights.shared
 
     private var strain: Double? { store.strain(d) }
     private var target: ClosedRange<Int>? { store.target(d)?.range }
@@ -155,10 +157,11 @@ private struct DayContent: View {
     var body: some View {
         scores
         headline
+        others
         if store.oldest == 0, d.isEmpty {
-            Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others") { path.append(.bring) }.padding(.top, 24)
+            Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others", opens: true) { path.append(.bring) }.padding(.top, 24)
         }
-        if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
+        if d.offset == 0 { InsightList(d: d); TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
         if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
@@ -173,45 +176,50 @@ private struct DayContent: View {
     // MARK: The three scores
 
     private var scores: some View {
-        let today = d.offset == 0, learning = d.recovery == nil && store.nightsLearned < 4 && !(store.oldest == 0 && d.isEmpty) ? store.nightsLearned : nil
-        return HStack(alignment: .top, spacing: 20) {
-            tile(d.recovery, d.recovery.map(RGB.recovery) ?? .slate, "Recovery", recoveryNote, learning: learning, order: 0) {
-                if d.recovery != nil { path.append(.recovery(d.offset)) } else { sheet = .first(store.nightsLearned) }
-            }
-            tile(d.sleepScore.map { Int($0.rounded()) }, .blue, "Sleep", d.sleepMin.map { Fmt.hours($0) + " asleep" } ?? store.noScore(.sleep, d).few ?? (d.offset == 0 ? "no night yet" : "no night"), order: 1) {
+        let learning = d.recovery == nil && store.nightsLearned < 4 && !(store.oldest == 0 && d.isEmpty) ? store.nightsLearned : nil
+        return Button { Haptic.tick(); if d.recovery != nil { path.append(.recovery(d.offset)) } else { sheet = .first(store.nightsLearned) } } label: {
+            ScoreDisc(value: d.recovery, name: "Recovery", col: d.recovery.map(RGB.recovery) ?? .slate, learning: learning, waits: true)
+        }
+        .buttonStyle(Press()).padding(.top, 18)
+        .accessibilityLabel("Recovery \(d.recovery.map(String.init) ?? "not available"), \(recoveryNote)").accessibilityAddTraits(.isButton)
+        .task(id: "\(d.key) \(store.version)") { await store.lookWhy(d) }
+    }
+    private var others: some View {
+        HStack(spacing: 10) {
+            tile(d.sleepScore.map { Int($0.rounded()) }, .blue, "Sleep", d.sleepMin.map(Fmt.hours) ?? store.noScore(.sleep, d).few ?? (d.offset == 0 ? "no night yet" : "no night"), order: 1) {
                 if d.sleepMin != nil || d.offset > 0 { path.append(.sleep(d.offset)) } else { openSleep() }
             }
-            tile(strain.map { Int($0.rounded()) }, .amber, "Strain", strainNote, aim: today && d.recovery != nil ? target : nil, order: 2) { if strain != nil { sheet = .strain(d) } }
+            tile(strain.map { Int($0.rounded()) }, .amber, "Strain", strainNote, aim: d.offset == 0 && d.recovery != nil ? target : nil, order: 2) {
+                if d.offset == 0 { openTraining() } else if strain != nil { sheet = .strain(d) }
+            }
         }
-        .padding(.top, 12).dynamicTypeSize(...DynamicTypeSize.large)
-        .task(id: "\(d.key) \(store.version)") { await store.lookWhy(d) }
+        .padding(.top, 14).dynamicTypeSize(...DynamicTypeSize.large)
     }
     private var recoveryNote: String {
         if d.recovery != nil { return store.average(d.offset).map { "average is \($0)" } ?? "learning you" }
         if store.nightsLearned < 4 { return "\(store.nightsLearned) of 4 nights" }
         return store.noScore(.recovery, d).few ?? (d.night != nil ? "no score" : d.offset == 0 ? "no night yet" : "no night")
     }
-    /// How far today's strain is past the target, between the numbers on screen; 0 up to its end.
-    private var over: Int { guard d.offset == 0, let s = strain, let t = target else { return 0 }; return max(0, Int(s.rounded()) - t.upperBound) }
     private var strainNote: String {
         guard let s = strain else { let w = store.noScore(.strain, d); return w == .off ? "no heart rate" : w.few ?? "nothing yet" }
         if d.offset > 0 { return Say.load(s) }
-        guard let t = target else { return "so far today" }
-        if d.recovery! < 34 { return Int(s.rounded()) > t.upperBound ? "enough for today" : "stay under \(t.upperBound)" }
-        if over > 0 { return "\(over) over target" }
-        return Int(s.rounded()) >= t.lowerBound ? "target reached" : "aim for \(t.lowerBound)+"
+        guard let t = target, let r = d.recovery else { return "so far today" }
+        return r < 34 ? "stay under \(t.upperBound)" : "aim \(t.lowerBound) to \(t.upperBound)"
     }
-    private func tile(_ v: Int?, _ col: RGB, _ name: String, _ note: String, aim: ClosedRange<Int>? = nil, learning: Int? = nil, order: Int, _ tap: @escaping () -> Void) -> some View {
+    private func tile(_ v: Int?, _ col: RGB, _ name: String, _ note: String, aim: ClosedRange<Int>? = nil, order: Int, _ tap: @escaping () -> Void) -> some View {
         Button { Haptic.tick(); tap() } label: {
-            VStack(spacing: 0) {
-                ScoreRing(value: v, col: col, aim: aim, learning: learning, order: order).frame(maxWidth: 104)
-                Text(name).font(.g(16, .medium)).frame(height: 22).padding(.top, 10)
-                Text(note).font(.g(14)).foregroundStyle(C.grey).lineLimit(1).minimumScaleFactor(0.8).frame(height: 18)
+            HStack(spacing: 11) {
+                ScoreRing(value: v, col: col, aim: aim, order: order, size: 21).frame(width: 58, height: 58)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.g(17, .medium))
+                    Text(note).font(.g(14)).foregroundStyle(C.grey).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                }
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity).contentShape(Rectangle())
+            .padding(.leading, 12).padding(.trailing, 8).frame(height: 86).background(C.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 24))
         }
         .buttonStyle(Press())
-        .accessibilityElement(children: .ignore).accessibilityLabel("\(name) \(v.map(String.init) ?? "not available"), \(note)").accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(name) \(v.map(String.init) ?? "not available"), \(note)").accessibilityAddTraits(.isButton)
     }
 
     // MARK: What it means
@@ -219,13 +227,13 @@ private struct DayContent: View {
     private var headline: some View {
         let w = words
         return Button { Haptic.tick(); w.2() } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(spacing: 5) {
                 Text(w.0).font(.g(28, .medium)).tracking(-0.7)
                 Text(w.1).font(.g(17)).foregroundStyle(C.sub)
             }
-            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            .multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 84, alignment: .top)
         }
-        .buttonStyle(Press()).padding(.top, 22)
+        .buttonStyle(Press()).padding(.top, 14)
     }
     private var words: (String, String, () -> Void) {
         guard let r = d.recovery else {
@@ -233,26 +241,23 @@ private struct DayContent: View {
                 return ("Connect your strap.", "Your scores start with the first night it records.", { path.append(.strap) })
             }
             if store.nightsLearned < 4 {
-                return ("Learning your normal.", "\(store.nightsLearned) of 4 nights so far. Recovery starts after the fourth.", { sheet = .first(store.nightsLearned) })
+                return ("Learning your normal.", "\(store.nightsLearned) of 4 nights so far.", { sheet = .first(store.nightsLearned) })
             }
             let why = store.noScore(.recovery, d), known = why != .unknown && why != .syncing
             if d.offset == 0 { return known ? ("No recovery today.", why.line(.recovery, d), { path.append(.recovery(0)) }) : ("Last night isn’t in yet.", "It appears once your strap has synced.", { path.append(.strap) }) }
             return ("No recovery that day.", known ? why.line(.recovery, d) : d.sleepMin == nil ? "The strap recorded no sleep that night." : "No score for this day.", { path.append(.recovery(d.offset)) })
         }
         let open = { path.append(.recovery(d.offset)) }
-        let s = Int((strain ?? 0).rounded())
-        if d.offset == 0, r < 34, let t = target, s > t.upperBound {
-            return (store.advice(d), "Strain is at \(s), and under \(t.upperBound) suits you today.", open)
-        }
-        if d.offset == 0, r >= 34, let t = target, s >= t.lowerBound {
-            return (store.advice(d), "Strain is at \(s), and \(t.lowerBound) to \(t.upperBound) suits today.", open)
-        }
-        let head = d.offset > 0 ? Say.state(r) : store.advice(d)
-        return (head, reason, open)
+        // The morning's words are about a day still to come; once its strain is done they've had their time.
+        if let n = insights.today(d), n.late || !store.done(d) { return (n.head, n.line, open) }
+        return (d.offset > 0 ? Say.state(r) : store.advice(d), reason, open)
     }
     /// The reading that moved the score the most.
     private var reason: String {
-        guard let t = d.terms.max(by: { abs($0.adds) < abs($1.adds) }) else { return "Tap to see what moved it." }
+        guard let t = d.terms.max(by: { abs($0.adds) < abs($1.adds) }) else {
+            guard let r = d.recovery, let a = store.average(d.offset) else { return "Tap to see more." }
+            return r == a ? "Recovery is right at your average." : "Recovery is \(abs(r - a)) \(r < a ? "below" : "above") your average."
+        }
         if abs(t.adds) < 0.08 { return "Everything was close to your normal." }
         let up = t.adds > 0
         if t.name == "Sleep score" { return up ? "A good night’s sleep lifted it." : "Sleep held it back. The night scored \(Int((d.sleepScore ?? 0).rounded()))." }
@@ -262,22 +267,23 @@ private struct DayContent: View {
     // MARK: Today only
 
     @ViewBuilder private var plan: some View {
-        let bed = store.bedtime, ill = store.isIll(d)
-        if target != nil || bed != nil || ill {
+        // Once the day's strain is done, the headline has said so.
+        let done = target.map { t in Int((strain ?? 0).rounded()) >= (d.recovery ?? 0 < 34 ? t.upperBound : t.lowerBound) } ?? true
+        let bed = store.bedtime, ill = store.isIll(d), train = !done || (target != nil && model.activeWorkout != nil)
+        if train || bed != nil || ill {
             Section2("Today’s plan")
             if ill {
                 Row("Rest while you’re ill", "No strain target until you’re better. Tap Ill in your log to end it.", first: true)
             }
-            if let t = target, let r = d.recovery {
-                let done = r >= 34 && Int((strain ?? 0).rounded()) >= t.lowerBound
-                Row(title: done ? over > 0 ? "You’ve done more than planned" : "You’ve done enough" : r >= 67 ? "Train hard" : r >= 34 ? "Train moderately" : "Keep it light",
-                    sub: done ? over > 0 ? "Rest does more for you now than training" : "Anything more is up to you" : r < 34 ? "Stay under a strain of \(t.upperBound)" : "A strain of \(t.lowerBound) to \(t.upperBound) suits today", first: true,
-                    action: done && model.activeWorkout == nil ? nil : { session.start(model) }) {
-                    if !done || model.activeWorkout != nil { Text(model.activeWorkout == nil ? "Start" : "Open").font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(C.card, in: Capsule()) }
+            if train, let t = target, let r = d.recovery {
+                Row(title: r >= 67 ? "Train hard" : r >= 34 ? "Train moderately" : "Keep it light",
+                    sub: r < 34 ? "Stay under a strain of \(t.upperBound)" : "A strain of \(t.lowerBound) to \(t.upperBound) suits today", first: true,
+                    action: { session.start(model) }) {
+                    Text(model.activeWorkout == nil ? "Start" : "Open").font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(C.pill, in: Capsule())
                 }
             }
             if let b = bed, let w = store.wake {
-                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(((w - b - 10) % 1440 + 1440) % 1440))) before \(store.wakePhrase), at \(Fmt.clock(minutes: w))", first: target == nil && !ill) { path.append(.alarm) }
+                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(((w - b - 10) % 1440 + 1440) % 1440))), up at \(Fmt.clock(minutes: w))", first: !train && !ill, opens: true) { path.append(.alarm) }
             }
         }
     }
@@ -294,21 +300,21 @@ private struct RightNow: View {
         HStack(alignment: .top, spacing: 0) {
             let bpm = live.connected ? model.bpm ?? live.heartRate : nil
             item(bpm.map(String.init), "Heart rate", beat: bpm)
-            Button { Haptic.tick(); openStress() } label: { item(store.details[d.key]?.stress.map { $0 < 1 ? "Low" : $0 < 2 ? "Medium" : "High" }, "Stress") }.buttonStyle(Press())
-            Button { Haptic.tick(); openBody() } label: { item(body_, "Body") }.buttonStyle(Press())
+            if let s = store.details[d.key]?.stress { Button { Haptic.tick(); openStress() } label: { item(s < 1 ? "Low" : s < 2 ? "Medium" : "High", "Stress", opens: true) }.buttonStyle(Press()) }
+            if let b = body_ { Button { Haptic.tick(); openBody() } label: { item(b, "Body", opens: true) }.buttonStyle(Press()) }
         }
         .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
     private var body_: String? {
         store.latest(.hrv).map { $0.day.offset < 2 } ?? false && store.normal(.hrv) != nil ? (store.unusualNow().isEmpty ? "Normal" : "Unusual") : nil
     }
-    private func item(_ v: String?, _ n: String, beat: Int?? = .none) -> some View {
+    private func item(_ v: String?, _ n: String, beat: Int?? = .none, opens: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 9) {
                 Text(tight: v ?? "–", -0.6).font(.g(26, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
                 if let beat { Beat(bpm: beat, size: 24) }
             }
-            Text(n).font(.g(15)).foregroundStyle(C.grey)
+            HStack(spacing: 6) { Text(n).font(.g(15)).foregroundStyle(C.grey); if opens { Chevron(flip: true, size: 10).foregroundStyle(C.faint) } }
         }
         .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
@@ -624,12 +630,11 @@ private struct DayChart: View {
                     value: w.strain.map { String(Int($0.rounded())) } ?? "", glyph: (.sport(w.sport), C.amber)) { path.append(.workout(Workout(row: w))) }
             }
             ForEach(marks, id: \.self) { m in MomentRow(at: m) { open = Marked(at: m) } }
-            if x.workouts.isEmpty { Row("No workout", d.offset == 0 ? "In the last 24 hours" : "", glyph: (.any, C.faint)) }
             if let m = d.sleepMin, let n = d.night {
-                Row("Slept \(Fmt.hours(m))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
+                Row("Slept \(Fmt.hours(m))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue), opens: true) { path.append(.sleep(d.offset)) }
             }
             ForEach(d.naps, id: \.start) { n in
-                Row("\(d.night == nil ? "Napped" : "Also slept") \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue)) { path.append(.sleep(d.offset)) }
+                Row("\(d.night == nil ? "Napped" : "Also slept") \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue), opens: true) { path.append(.sleep(d.offset)) }
             }
         }
         .padding(.top, 14)

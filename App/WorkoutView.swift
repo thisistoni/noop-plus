@@ -94,8 +94,9 @@ struct WorkoutView: View {
             HStack { BackButton("Back"); Spacer(); ShareIcon { if let x { poster = .workout(w, x) } }.opacity(x == nil ? 0.4 : 1).disabled(x == nil) }
         } content: {
             let r = w.row
+            PageTitle(w.name, "\(w.when), \(Fmt.clock(r.startTs)) to \(Fmt.clock(r.endTs))").padding(.bottom, 10)
             Headline(value: r.strain.map { String(Int($0.rounded())) } ?? "–", name: "Strain",
-                     line: "\(w.name), \(w.when.lowercasedDay), \(Fmt.clock(r.startTs)) to \(Fmt.clock(r.endTs))",
+                     line: "",
                      info: r.strain != nil && x?.zones.count == 6 ? { if let x { sheet = .workout(w, x) } } : nil)
             if let x {
                 if x.line.count > 2 { WorkoutChart(x: x, from: r.startTs, to: r.endTs).padding(.top, 26) }
@@ -103,7 +104,7 @@ struct WorkoutView: View {
                 Three([(r.avgHr.map(String.init) ?? "–", "Average bpm"), (r.maxHr.map(String.init) ?? "–", "Highest"), w.minutes < 60 ? (String(Int(w.minutes.rounded())), "Minutes") : (Fmt.hm(w.minutes), "Hours")],
                       notes: [r.avgHr.flatMap { Self.than(Double($0), was.compactMap { $0.avgHr.map(Double.init) }) { "\(Int($0.rounded()))" } },
                               r.maxHr.flatMap { Self.than(Double($0), was.compactMap { $0.maxHr.map(Double.init) }) { "\(Int($0.rounded()))" } },
-                              Self.than(w.minutes, was.map { Workout(row: $0).minutes }) { "\(Int($0.rounded()))" }]).padding(.top, 28)
+                              Self.than(w.minutes, was.map { Workout(row: $0).minutes }) { "\(Int($0.rounded())) min" }]).padding(.top, 28)
                 if let m = r.distanceM, m >= 50 {
                     let onFoot = WorkoutCatalog.isOnFoot(r.sport), km = m / 1000
                     Three([(UnitText.far(m), UnitText.farName),

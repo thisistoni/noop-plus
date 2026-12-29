@@ -132,7 +132,7 @@ struct BodyView: View {
         } content: {
             if shown.isEmpty {
                 PageTitle("Learning what’s normal for you.", "Readings start after the first night with your strap on.").padding(.bottom, 14)
-                if store.oldest == 0 { Row("Bring your history", "From WHOOP, Apple Health and others", first: true) { path.append(.bring) } }
+                if store.oldest == 0 { Row("Bring your history", "From WHOOP, Apple Health and others", first: true, opens: true) { path.append(.bring) } }
             } else {
                 PageTitle(title, line).padding(.bottom, 18)
                 HStack(spacing: 7) {
@@ -143,11 +143,11 @@ struct BodyView: View {
                 ForEach(shown) { s in SignalRow(s: s, first: s == shown.first) { path.append(.signal(s)) } }
             }
             Section2("Heart and mind")
-            Row("Fitness age", store.fitness() == nil ? "After four nights" : "", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true) { path.append(.fitness) }
-            Row("Stress") { path.append(.stress) }
-            Row("Breathe") { path.append(.breathe) }
-            if profile.cycleAwarenessApplies, cycles { Row("Cycle", store.cycleLine ?? "") { path.append(.cycle) } }
-            if ecg { Row("ECG") { path.append(.ecg) } }
+            Row("Fitness age", store.fitness() == nil ? "After four nights" : "", value: store.fitness().map { "\(Int($0.age.rounded()))" } ?? "", first: true, opens: true) { path.append(.fitness) }
+            Row("Stress", value: store.today.flatMap { store.details[$0.key]?.stress }.map { $0 < 1 ? "Low" : $0 < 2 ? "Medium" : "High" } ?? "", opens: true) { path.append(.stress) }
+            Row("Breathe", opens: true) { path.append(.breathe) }
+            if profile.cycleAwarenessApplies, cycles { Row("Cycle", store.cycleLine ?? "", opens: true) { path.append(.cycle) } }
+            if ecg { Row("ECG", opens: true) { path.append(.ecg) } }
         }
         .task { if profile.cycleAwarenessApplies { await store.loadPeriods() } }
     }
@@ -197,7 +197,7 @@ private struct SignalRow: View {
                 .overlay(alignment: .top) { if !first { Rectangle().fill(C.line).frame(height: 1) } }
             }
             .buttonStyle(Press()).dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(.isButton)
             .accessibilityLabel("\(s.name) \(s.text(v)) \(s.unit), \(s.usual(store.normal(s)))\(hot ? ", outside your usual" : "")")
         }
     }

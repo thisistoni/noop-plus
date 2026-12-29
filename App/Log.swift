@@ -66,18 +66,19 @@ struct LogChips: View {
 
     var body: some View {
         let today = notes.entries(model).filter { Calendar.current.isDate($0.at, inSameDayAs: d.date) }
-        Section2("Add to your log").id("log")
-        // One line that's always there, so nothing below moves when it changes.
-        HStack(spacing: 10) {
+        // What was just logged shows at the end of the title's line, so nothing below moves when it comes and goes.
+        HStack(alignment: .lastTextBaseline, spacing: 10) {
+            Section2(d.offset == 0 ? "Add to your log" : "Add to that day").fixedSize()
+            Spacer(minLength: 0)
             if let l = last, model.moments.contains(l) {
                 Text("\(notes.note(l)) \(Calendar.current.isDateInToday(l) ? "at" : Fmt.string(l, "EEE d MMM") + ",") \(Fmt.string(l, "HH:mm"))").foregroundStyle(C.sub)
                 Button("Undo") { Haptic.tick(); withAnimation(.snappy(duration: 0.2)) { notes.delete(l, model); last = nil } }.foregroundStyle(.white).buttonStyle(Press())
-            } else {
-                Text(d.offset == 0 ? "Tap it when it happens. Over time you’ll see what it does." : "Forgot something? Tap it to add it to \(d.offset == 1 ? "yesterday" : d.name).").foregroundStyle(C.grey)
             }
         }
-        .font(.g(15)).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
-        Wrap(spacing: 8) {
+        .font(.g(15)).lineLimit(1).minimumScaleFactor(0.7).id("log")
+        // One line in the person's own order, to swipe through. The plus stays put.
+        HStack(spacing: 8) {
+            ScrollView(.horizontal) { HStack(spacing: 8) {
             ForEach(tags.list, id: \.self) { t in
                 let n = today.filter { $0.tag == t }.count
                 chip(n == 0 ? t : n == 1 ? "\(t) ✓" : "\(t) \(n)×", on: n > 0) { if d.offset == 0 { log(t) } else { adding = .init(tag: t, day: d.date) } }
@@ -89,11 +90,14 @@ struct LogChips: View {
                     }
             }
             SpellChips(day: d.offset == 0 ? nil : d)
+            }.padding(.leading, 24).padding(.trailing, 20) }
+            .scrollIndicators(.hidden)
+            .mask { HStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 24) } }
             Button { Haptic.tick(); withAnimation(.snappy(duration: 0.2)) { adding = .init(tag: "", day: d.offset == 0 ? nil : d.date) } } label: { AddPlace() }
                 .buttonStyle(Press()).accessibilityLabel("Log something else")
         }
-        .padding(.top, 12)
-        Row("Your log") { path.append(.journal) }.padding(.top, 16)
+        .padding(.leading, -24).padding(.top, 8)
+        Row("Your log", first: true, opens: true) { path.append(.journal) }.padding(.top, 8)
             .sheet(item: $adding) { s in Sheet { AddLog(start: s, edit: { adding = nil; path.append(.habits) }) { last = $0 } } }
             // From the evening reminder: to the log, and for "Log it" the question when.
             .onChange(of: door.log, initial: true) {
@@ -220,8 +224,8 @@ struct LogView: View {
                 }
             }
             Section2("More")
-            Row("All entries", "Also the moments you marked on the strap", first: true) { path.append(.moments) }
-            if answers { Row("Your daily answers", "From earlier answers and imports") { path.append(.answers) } }
+            Row("All entries", "Also the moments you marked on the strap", first: true, opens: true) { path.append(.moments) }
+            if answers { Row("Your daily answers", "From earlier answers and imports", opens: true) { path.append(.answers) } }
         }
         .task(id: "\(store.version) \(model.moments.count) \(spells.version) \(tags.order.count)") {
             guard store.loaded else { return }

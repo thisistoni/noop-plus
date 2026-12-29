@@ -8,15 +8,15 @@ struct RecoveryView: View {
     var body: some View {
         Page { BackHeader(store.day(offset)?.short ?? "Back") } content: {
             if let d = store.day(offset), let r = d.recovery {
-                Headline(value: "\(r)", name: "Recovery", line: line(d, r), info: d.terms.isEmpty ? nil : { sheet = .recovery(d) })
+                Hero(value: r, name: "Recovery", line: line(d, r), col: .recovery(r), info: d.terms.isEmpty ? nil : { sheet = .recovery(d) })
                 if !d.terms.isEmpty {
-                    Section2("What moved it").padding(.top, -16)
+                    Section2("What moved it")
                     Waterfall(steps: steps(d, r))
                 }
-                HRVChart(d: d)
                 TrendSection(score: .recovery, offset: offset)
+                HRVChart(d: d)
             } else if let d = store.day(offset) {
-                Headline(value: "–", name: "Recovery", line: store.noScore(.recovery, d).line(.recovery, d), info: { sheet = .recovery(d) })
+                Hero(value: nil, name: "Recovery", line: store.noScore(.recovery, d).line(.recovery, d), col: .slate, info: { sheet = .recovery(d) })
                 TrendSection(score: .recovery, offset: offset)
             }
         }

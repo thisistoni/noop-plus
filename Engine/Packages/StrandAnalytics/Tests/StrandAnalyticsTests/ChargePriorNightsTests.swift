@@ -84,6 +84,29 @@ final class ChargePriorNightsTests: XCTestCase {
         }
     }
 
+    /// A bad night that isn't rare for most people (HRV a fifth below normal) reads low, not as zero, in the first
+    /// weeks too. It was under 5 when the spread started at its smallest.
+    func testABadNightInTheFirstWeeksIsLowNotZero() {
+        for n in [4, 10, 20] {
+            let b = before((0..<n).map { night(day($0), hrv: 70 * exp(wobble[$0 % wobble.count])) }, day(n))
+            func score(_ hrv: Double) -> Double {
+                RecoveryScorer.recovery(hrv: log(hrv), rhr: 57, resp: nil, hrvBaseline: .init(mean: b.hrvLn.baseline, spread: b.hrvLn.spread),
+                                        rhrBaseline: .init(mean: b.restingHR.baseline, spread: b.restingHR.spread), respBaseline: nil, sleepPerf: 0.8)!
+            }
+            XCTAssertGreaterThan(score(56), 10, "\(n) nights"); XCTAssertLessThan(score(56), 34, "\(n) nights")
+            XCTAssertLessThan(score(38), 10, "half of it is still very low")
+            XCTAssertGreaterThan(score(90), 67)
+        }
+    }
+
+    /// The start is a guess that gives way: a very steady person's own spread is smaller, a restless one's bigger.
+    func testTheSpreadMovesToThePersonsOwn() {
+        func sigma(_ k: Double) -> Double { Baselines.sigma(before((0..<21).map { night(day($0), hrv: 70 * exp(wobble[$0 % wobble.count] * k)) }, day(21)).hrvLn) }
+        XCTAssertLessThan(sigma(0.2), 0.125)
+        XCTAssertGreaterThan(sigma(3), 0.2)
+        XCTAssertGreaterThanOrEqual(sigma(0), 1.253 * 0.07 - 1e-9)
+    }
+
     func testOneOddNightHardlyMovesTheNormal() {
         var rows = (0..<22).map { night(day($0), hrv: 70 * exp(wobble[$0 % wobble.count])) }
         let calm = before(rows, day(21)).hrvLn

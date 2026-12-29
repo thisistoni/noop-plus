@@ -40,14 +40,23 @@ final class AwakeRestingTests: XCTestCase {
 final class StrainTargetTests: XCTestCase {
     func testFirstDaysUseTheSharedBand() {
         let t = StrainTarget.make(recovery: 80, recent: [40, 50, 45], ratio: nil)
-        XCTAssertEqual(t.range, 67...86); XCTAssertEqual(t.weight, 0)
+        XCTAssertEqual(t.range, 42...60); XCTAssertEqual(t.weight, 0)
+    }
+
+    func testTheSharedBandIsAWorkoutNotARace() {
+        func strain(_ zone: Double, _ minutes: Double) -> Double { StrainScorer.trimpToStrain(zone * minutes) }
+        let r = StrainTarget.shared(.recovered)
+        XCTAssertTrue(r.contains(strain(2, 25)) && r.contains(strain(3, 30)) && r.contains(strain(3, 60)))
+        XCTAssertLessThan(r.upperBound, strain(3, 105), "a half marathon is past it")
+        XCTAssertLessThan(StrainTarget.shared(.steady).upperBound, r.upperBound)
+        XCTAssertLessThan(StrainTarget.shared(.runDown).upperBound, r.lowerBound)
     }
 
     func testOwnDaysSetTheBand() {
         let easy = (0..<28).map { 30 + Double($0 % 10) }          // someone whose days run 30 to 39
         let t = StrainTarget.make(recovery: 80, recent: easy, ratio: 1.0)
         XCTAssertEqual(t.weight, 1)
-        XCTAssertLessThanOrEqual(t.range.upperBound, 40, "not the shared 67 to 86")
+        XCTAssertLessThanOrEqual(t.range.upperBound, 40, "not the shared 42 to 60")
         XCTAssertGreaterThanOrEqual(t.range.lowerBound, 33)
         let hard = (0..<28).map { 70 + Double($0 % 10) }
         XCTAssertGreaterThan(StrainTarget.make(recovery: 80, recent: hard, ratio: 1.0).range.lowerBound, 72)

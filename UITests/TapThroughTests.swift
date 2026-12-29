@@ -63,6 +63,22 @@ final class TapThroughTests: XCTestCase {
         XCTAssert(app.staticTexts["Highest heart rate"].waitForExistence(timeout: 3))
     }
 
+    /// The two tiles open their pages, and a chart reads out the column under the finger while the page stays where it is.
+    func testScoresAndCharts() {
+        let tile = { (n: String) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", n + " ")).matching(NSPredicate(format: "label CONTAINS ', '")).firstMatch }
+        tile("Sleep").tap()
+        XCTAssert(app.buttons["Back to Today"].waitForExistence(timeout: 3))
+        let chart = app.otherElements.matching(NSPredicate(format: "label CONTAINS 'needed.'")).firstMatch
+        for _ in 0..<5 where !chart.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssert(chart.exists)
+        chart.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label MATCHES '.* h of .* h'")).firstMatch.waitForExistence(timeout: 2)); shot("hours")
+        for t in ["Week", "Year", "Month"] { app.buttons[t].firstMatch.tap() }
+        app.buttons["Back to Today"].tap()
+        tile("Strain").tap()
+        XCTAssert(app.buttons["Start a workout"].waitForExistence(timeout: 3)); shot("training")
+    }
+
     /// Link the simulator to a local server first: --link 127.0.0.1:8099=CODE
     func testServerPage() throws {
         app.buttons["Settings"].tap()

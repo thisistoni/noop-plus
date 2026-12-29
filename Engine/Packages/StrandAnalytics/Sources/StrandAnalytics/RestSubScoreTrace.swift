@@ -122,7 +122,7 @@ extension AnalyticsEngine.Rest {
             + "dur=\(r2(p.duration))*wDur=\(wDuration) "
             + "eff=\(r2(p.efficiency))*wEff=\(wEfficiency)*dur "
             + "restor=\(r2(p.restorative))*wRestor=\(wRestorative)*dur deepFactor=\(r2(deepFactor)) "
-            + "consist=\(r2(p.consistency))*wConsist=\(wConsistency) "
+            + "consist=\(r2(p.consistency))*wConsist=\(wConsistency)*dur "
             + "group=\(groupFragments) groupInBedMin=\(Int(groupInBedSeconds / 60))"
     }
 }

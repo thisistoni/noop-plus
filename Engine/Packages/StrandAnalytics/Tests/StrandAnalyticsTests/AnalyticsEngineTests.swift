@@ -383,8 +383,8 @@ final class AnalyticsEngineTests: XCTestCase {
         // sub-scores 0. Confirms the 0.50 duration weight and that over-need clamps at 1.0.
         let r = AnalyticsEngine.Rest.composite(
             tstSeconds: 8 * 3600, inBedSeconds: 99_999, efficiency: 0.0,
-            restorativeSeconds: 0.0, needHours: 8.0, consistency: 0.0)
-        XCTAssertEqual(r, 50.0, accuracy: 1e-9)
+            restorativeSeconds: 1, needHours: 8.0, consistency: 0.0)
+        XCTAssertEqual(r, 50.0, accuracy: 0.011)
         // Sleeping well over need does not push duration past 1.0.
         let over = AnalyticsEngine.Rest.composite(
             tstSeconds: 12 * 3600, inBedSeconds: 12 * 3600, efficiency: 1.0,
@@ -393,15 +393,15 @@ final class AnalyticsEngineTests: XCTestCase {
     }
 
     func testRestCompositeNilConsistencyIsNeutral() {
-        // A single day carries no regularity signal → nil consistency scores the neutral 0.5.
+        // A single day carries no regularity signal → nil consistency scores what's usual, 0.8.
         let withNil = AnalyticsEngine.Rest.composite(
             tstSeconds: 4 * 3600, inBedSeconds: 5 * 3600, efficiency: 0.8,
             restorativeSeconds: 1 * 3600, needHours: 8.0, consistency: nil)
-        let withHalf = AnalyticsEngine.Rest.composite(
+        let withUsual = AnalyticsEngine.Rest.composite(
             tstSeconds: 4 * 3600, inBedSeconds: 5 * 3600, efficiency: 0.8,
-            restorativeSeconds: 1 * 3600, needHours: 8.0, consistency: 0.5)
-        XCTAssertEqual(withNil, withHalf, accuracy: 1e-9)
-        XCTAssertEqual(withNil, 43.0, accuracy: 1e-9)
+            restorativeSeconds: 1 * 3600, needHours: 8.0, consistency: 0.8)
+        XCTAssertEqual(withNil, withUsual, accuracy: 1e-9)
+        XCTAssertEqual(withNil, 43.5, accuracy: 1e-9)
     }
 
     func testAShortNightCantScoreWellOnItsQuality() {
@@ -411,10 +411,31 @@ final class AnalyticsEngineTests: XCTestCase {
                                            restorativeSeconds: h * 1800, needHours: 8, consistency: 1, deepSeconds: h * 900)
         }
         XCTAssertEqual(score(8), 100, accuracy: 1e-9)
-        XCTAssertEqual(score(6), 77.5, accuracy: 1e-9)
-        XCTAssertEqual(score(4), 55, accuracy: 1e-9)
-        XCTAssertEqual(score(0), 10, accuracy: 1e-9)
+        XCTAssertEqual(score(6), 75, accuracy: 1e-9)
+        XCTAssertEqual(score(4), 50, accuracy: 1e-9)
+        XCTAssertEqual(score(0), 0, accuracy: 1e-9)
         for h in 1...8 { XCTAssertGreaterThan(score(Double(h)), score(Double(h - 1))) }
+    }
+
+    func testIrregularHoursCostMoreThanStagesThatAreOnlyEstimated() {
+        func score(rest: Double, regular: Double) -> Double {
+            AnalyticsEngine.Rest.composite(tstSeconds: 8 * 3600, inBedSeconds: 8 * 3600, efficiency: 0.95,
+                                           restorativeSeconds: 8 * 3600 * rest, needHours: 8, consistency: regular, deepSeconds: 8 * 3600 * 0.2)
+        }
+        XCTAssertEqual(score(rest: 0.5, regular: 0.8), 95, accuracy: 1e-9)
+        XCTAssertEqual(score(rest: 0.4, regular: 0.8), 93, accuracy: 1e-9)
+        XCTAssertEqual(score(rest: 0.5, regular: 0.4), 87, accuracy: 1e-9)
+    }
+
+    func testANightWithoutStagesLeavesThatPartOut() {
+        let none = AnalyticsEngine.Rest.parts(tstSeconds: 8 * 3600, efficiency: 1, restorativeSeconds: 0, needHours: 8, consistency: 1)
+        XCTAssertFalse(none.staged)
+        XCTAssertEqual(none.adds[2], 0)
+        XCTAssertEqual(none.adds.reduce(0, +), 1, accuracy: 1e-9)
+        XCTAssertEqual(none.weights.reduce(0, +), 1, accuracy: 1e-9)
+        let some = AnalyticsEngine.Rest.parts(tstSeconds: 8 * 3600, efficiency: 1, restorativeSeconds: 3600, needHours: 8, consistency: 1)
+        XCTAssertTrue(some.staged)
+        XCTAssertLessThan(some.adds.reduce(0, +), 1)
     }
 
     func testThePartsAddUpToTheScore() {

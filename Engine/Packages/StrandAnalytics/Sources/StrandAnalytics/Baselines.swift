@@ -25,10 +25,13 @@ public struct MetricCfg: Equatable, Sendable {
     public let winsorK: Double
     /// Noop+: false folds every night (clamped) instead of setting far-off ones aside. See `update`.
     public let rejectHardOutliers: Bool
+    /// Noop+: the dispersion a normal starts with, before the person's own is known. The floor when not given.
+    public let startSpread: Double
 
     public init(minVal: Double, maxVal: Double, floorSpread: Double,
                 halfLifeB: Double, halfLifeS: Double,
-                winsorK: Double = Baselines.winsorK, rejectHardOutliers: Bool = true) {
+                winsorK: Double = Baselines.winsorK, rejectHardOutliers: Bool = true,
+                startSpread: Double? = nil) {
         self.minVal = minVal
         self.maxVal = maxVal
         self.floorSpread = floorSpread
@@ -36,6 +39,7 @@ public struct MetricCfg: Equatable, Sendable {
         self.halfLifeS = halfLifeS
         self.winsorK = winsorK
         self.rejectHardOutliers = rejectHardOutliers
+        self.startSpread = max(floorSpread, startSpread ?? floorSpread)
     }
 }
 
@@ -240,12 +244,19 @@ public enum Baselines {
         // step reads 3.6 sigma the first morning, 1.75 after a week and 0.85 after two weeks, so three
         // quarters of it is the new normal by then. The old fold read 4.7 and still 3.1 after two weeks,
         // and only let go once the old nights had left the window. One odd night moves the normal by 0.15
-        // sigma. Floor 0.07 ln (a sigma of about 9 %): the spread starts at the floor and a 21-night window
-        // never gives it time to grow, so a lower floor made the first weeks too jumpy. Night-to-night HRV
-        // scatters about 0.09 to 0.10 ln on real WHOOP nights (see the readiness floor above).
+        // sigma.
+        //
+        // The spread starts at 0.12 ln (a sigma of about 15 %) and moves to the person's own from there, down to
+        // 0.07 (9 %) at the least. It used to start at 0.07, and as half of the start is still in it after three
+        // weeks, the window never let it grow: ordinary bad nights read as 4 sigma and recovery fell to 0 to 10.
+        // How much HRV scatters from night to night differs a lot between people and studies: about 10 % asleep
+        // in a small sports study (as cited in Mishica 2022), 12 % as the typical error of ln RMSSD (Buchheit
+        // 2014), and a single whole night agreeing with the next at an ICC of 0.80 (J Cardiovasc Dev Dis 2026,
+        // 13:589), which with the usual spread between people (about 0.5 ln) comes to 0.2 or more. 15 % is a
+        // choice between them, not a measurement.
         "charge_hrv_ln": MetricCfg(minVal: log(5.0), maxVal: log(250.0), floorSpread: 0.07,
                                    halfLifeB: 7.0, halfLifeS: 21.0,
-                                   winsorK: 2.0, rejectHardOutliers: false),
+                                   winsorK: 2.0, rejectHardOutliers: false, startSpread: 0.12),
 
         // Daytime/waking-hours configs (DaytimeStress baseline-relative mode, added alongside
         // the day-relative default). Distinct from "resting_hr"/"hrv" above, which each fold ONE
@@ -367,11 +378,11 @@ public enum Baselines {
         // First night ever.
         guard let state = state else {
             if let v = value, cfg.minVal <= v && v <= cfg.maxVal {
-                return BaselineState(baseline: v, spread: cfg.floorSpread, nValid: 1,
+                return BaselineState(baseline: v, spread: cfg.startSpread, nValid: 1,
                                      nightsSinceUpdate: 0, status: .calibrating)
             }
             let seed = (cfg.minVal + cfg.maxVal) / 2.0
-            return BaselineState(baseline: seed, spread: cfg.floorSpread, nValid: 0,
+            return BaselineState(baseline: seed, spread: cfg.startSpread, nValid: 0,
                                  nightsSinceUpdate: 1, status: .calibrating)
         }
 
@@ -422,7 +433,7 @@ public enum Baselines {
 
         // First real value after a None-placeholder seed: treat as clean first night.
         if state.nValid == 0 {
-            return BaselineState(baseline: value, spread: cfg.floorSpread, nValid: 1,
+            return BaselineState(baseline: value, spread: cfg.startSpread, nValid: 1,
                                  nightsSinceUpdate: 0, status: .calibrating)
         }
 
