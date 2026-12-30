@@ -72,7 +72,7 @@ If your recovery is 97, you can see that +2.03 came from your HRV, −0.06 from 
 
 Ask a question in your own words. The answer comes first, the reason after it, with a chart drawn from your readings. Your chats stay on the phone, so you can go back to them.
 
-Switch on insights, and the AI you connected also looks at your last weeks in the morning and evening. What it notices stands on Today, and a tap asks more about it.
+If you like, the AI you connected also writes the short lines under your scores, fresh in the morning and evening.
 
 You choose who answers: **Claude, ChatGPT, Gemini**, or a model on **your own machine** with Ollama or LM Studio. You use your own API key, and it stays in the iPhone's keychain.
 
@@ -136,7 +136,7 @@ The numbers aren't WHOOP's and will differ from them. Both judge the same signal
 - Your readings are stored on your iPhone.
 - If you link a server, a copy goes there.
 - If you use Ask, your question and recent readings go to the AI you picked.
-- If you switch on insights, your recent readings also go to that AI by themselves, usually twice a day. They are off until you turn them on, and switching them off deletes what it wrote.
+- If you let the AI write the lines under your scores, your recent readings also go to that AI by themselves, usually twice a day. They are off until you turn them on, and switching them off deletes what it wrote.
 - If you connect Apple Health, readings are shared with it in both directions.
 
 That's all. There is no analytics and no account.

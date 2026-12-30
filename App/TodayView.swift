@@ -157,10 +157,11 @@ private struct DayContent: View {
     var body: some View {
         scores
         headline
+            .background { if d.offset == 0 { InsightWatch(recovery: d.recovery) } }
         if store.oldest == 0, d.isEmpty {
             Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others", opens: true) { path.append(.bring) }.padding(.top, 24)
         }
-        if d.offset == 0 { InsightList(d: d); TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
+        if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
         if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
@@ -241,7 +242,7 @@ private struct DayContent: View {
         }
         let open = { path.append(.recovery(d.offset)) }
         // The morning's words are about a day still to come; once its strain is done they've had their time.
-        if let n = insights.today(d), n.late || !store.done(d) { return (n.head, n.line, open) }
+        if let n = insights.today(d), n.late || !store.done(d), let head = n[.head], let why = n[.why] { return (head, why, open) }
         return (d.offset > 0 ? Say.state(r) : store.advice(d), reason, open)
     }
     /// The reading that moved the score the most.

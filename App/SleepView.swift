@@ -12,6 +12,7 @@ struct SleepView: View {
     @State private var small = false
     @State private var draft: SleepDraft?
     @State private var poster: Poster?
+    @ObservedObject private var insights = Insights.shared
 
     init(offset: Int = 0, back: String? = nil, openAlarm: @escaping () -> Void = {}, openDebt: @escaping () -> Void = {}) { _offset = State(initialValue: offset); self.back = back; self.openAlarm = openAlarm; self.openDebt = openDebt }
 
@@ -107,7 +108,7 @@ struct SleepView: View {
     @ViewBuilder private func night(_ d: Day, _ min: Double) -> some View {
         let aim = d.book?.aim ?? SleepBook.prior(age: nil), short = aim.rounded() - min.rounded()          // from the minutes on screen, so 7:04 h less 6:49 h is 15 min
         Headline(value: d.sleepScore.map { String(Int($0.rounded())) } ?? "–", name: "Sleep score",
-                 line: store.rescoring ? "Working out your scores again." : d.night.map { "Asleep from \(Fmt.clock($0.start)) to \(Fmt.clock($0.end))" } ?? "Asleep for \(Fmt.span(min))",
+                 line: store.rescoring ? "Working out your scores again." : (d.night?.stages.isEmpty == false ? insights.line(.sleep, d) : nil) ?? d.night.map { "Asleep from \(Fmt.clock($0.start)) to \(Fmt.clock($0.end))" } ?? "Asleep for \(Fmt.span(min))",
                  info: { sheet = .sleep(d) })
         if let n = d.night, !n.stages.isEmpty { DepthChart(n: n, change: store.canEdit(n, d) ? { draft = SleepDraft(n, nap: false) } : nil) }
         // Minutes with no readings at all count as neither, so they're said once, quietly, when there are some.

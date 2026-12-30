@@ -400,7 +400,7 @@ struct TodayCard: View {
             } else if Calendar.current.component(.weekday, from: Date()) == 2, seenWeek != key, let w = store.week(1), w.days >= 4 {
                 card("Your week", w.line, "Open", { seenWeek = key; path.append(.week(1)) }, "Later") { seenWeek = key }
             } else if ai.ready, !insights.on, !seenInsights, store.today?.recovery != nil {
-                card("Should \(ai.brain.name) look at your days?", "It gets your readings in the morning and evening and tells you here what it notices. It runs on your own key.", "Turn on", { withAnimation(.snappy) { seenInsights = true; insights.on = true } }, "No thanks") { seenInsights = true }
+                card("Should \(ai.brain.name) write the lines under your scores?", "It gets your readings in the morning and evening and says what they mean that day. It runs on your own key.", "Turn on", { withAnimation(.snappy) { seenInsights = true; insights.on = true } }, "No thanks") { seenInsights = true }
             } else if alerts.allowed == nil, !seenAlerts, store.nightsLearned >= 4 {
                 card("Want to know when your recovery is ready?", "Noop+ can tell you in the morning, and when it’s time for bed.", "Allow", { seenAlerts = true; Task { await alerts.ask() } }, "No thanks") { seenAlerts = true }
             }

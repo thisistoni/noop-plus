@@ -335,7 +335,7 @@ struct AIView: View {
 
     var body: some View {
         Page { BackHeader("Back") } content: {
-            PageTitle("AI", "Ask and the insights on Today run on an AI you pick, with your own API key. You pay the provider directly.")
+            PageTitle("AI", "Ask and the lines under your scores run on an AI you pick, with your own API key. You pay the provider directly.")
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(Brain.allCases) { b in
@@ -371,7 +371,7 @@ struct AIView: View {
             }
             VStack(spacing: 0) {
                 if ai.ready {
-                    Toggle2("Insights on Today", "Sends your readings to \(ai.brain == .own ? "your server" : ai.brain.company) in the morning and evening", on: insights.on, first: true) { insights.on = $0; if !$0 { insights.forget() } }
+                    Toggle2("Write the lines under my scores", insights.problem.map { "Last time: \($0)" } ?? "Sends your readings to \(ai.brain == .own ? "your server" : ai.brain.company) in the morning and evening", on: insights.on, first: true) { insights.on = $0; if !$0 { insights.forget() } }
                     Row("Model", value: ai.model?.name ?? "") { picking = true }
                 } else if let u = ai.brain.keyPage {
                     Link(destination: u) { Row("Get a key from \(ai.brain.company)") }.buttonStyle(Press())
