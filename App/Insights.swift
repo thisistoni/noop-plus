@@ -117,7 +117,7 @@ import UIKit
         Answer in exactly this form, nothing before or after it:
         HEAD: what \(late ? "tonight" : "today") is good for, 3 to 5 short words, at most 28 letters with spaces
         WHY: the one thing behind it, with its number, at most 11 words
-        RECOVERY: what moved last night's recovery, at most 11 words
+        RECOVERY: the reading that moved today's recovery the most, its value and their normal, at most 11 words
         SLEEP: what stood out about last night's sleep, at most 11 words
         TRAINING: what kind of session, how long, and the suited strain as "X to Y", at most 11 words
 
@@ -126,7 +126,7 @@ import UIKit
         - Say something only they could have been told today. Never "steady", "keep it moderate", "keep it up", "listen to your body", "stay hydrated".
         - The five lines say five different things. Don't repeat a number or a reason in two of them. The score itself, the hours asleep and the bedtimes already stand next to your lines, so don't just say them again.
         - If something they logged yesterday, a late or hard workout, a late bedtime or a nap fits as the reason, name it, with "may" as you can't be sure.
-        - At most two numbers in a line. Never invent one, never blame a reading that is inside their normal range.
+        - At most two numbers in a line. Never invent one, never call a reading unusual that is inside their normal range. It may still have moved recovery the most, so name it with both numbers, and never answer that everything was normal.
         - Stay inside today's suited strain. Name a sport they do. If they marked themselves ill now, or recovery is below 34, rest or something very easy comes first; if there's no suited strain, write TRAINING: -
         - A difference too small to notice isn't worth a line: under 15 minutes of any kind of sleep, 5 ms of HRV, 3 bpm. No sleep debt under 1 h either.
         - A suited strain that begins at 0 is written "under Y".

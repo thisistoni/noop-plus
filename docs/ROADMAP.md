@@ -30,7 +30,7 @@ New on 29 Dec:
 - [ ] Sleep shows the hours slept in front of the hours needed over a week, a month or a year, with both averages
 - [ ] VoiceOver opens Recovery, Sleep and Strain on Today and the readings on Body. It read them out, but a double tap did nothing. Seen with `--press`, which presses buttons by their spoken label in the simulator; try it with VoiceOver on a phone
 - [ ] Rows that open a page have an arrow, rows that do something don't. The log on Today is one line to swipe through with the plus always there
-- [ ] Stress says "Tense, but less than usual" when the numbers under it say less than usual. Not seen on screen yet
+- [ ] The Stress page starts with the level right now, the heart rate it comes from and the person's calm one, then the day from getting up. What's usual shows from four hours on. The info button shows the limits in beats a minute. Seen in the simulator, not yet over a whole day on the phone
 - The pictures and the film in the README show the older charts and no insights
 - [ ] Recovery no longer falls close to 0 on an ordinary bad night in the first weeks: how much HRV usually varies starts at a middle value and moves to the person's own. A really bad night still reads under 10. Past days are worked out again
 - [ ] The sleep score: regular hours count 20% (were 10) and deep and REM, which are only estimated, 10% (were 20). Every part shrinks with a short night. A night without stages leaves that part out instead of counting 0
