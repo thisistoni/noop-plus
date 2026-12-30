@@ -21,16 +21,17 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 New on 29 Dec:
 
-- [ ] Insights: with an AI connected and the switch on (off at first), it looks at the last weeks in the morning and once later, and Today shows its headline and two or three things it noticed. A tap goes on in Ask. Its answers were checked on six made-up months; still to be seen in the app with a real key, and how often it asks over a real day
+- [ ] Insights: with an AI connected and the switch on (off at first), it looks at the last weeks in the morning and once later, and Today shows its headline and two or three things it noticed. A tap goes on in Ask. Its answers were checked on six made-up months; with a real key it started on the phone, but the first answer was lost when the app was left. It now goes on in the background and asks again on return. Still to be seen: a whole real answer, and how often it asks over a real day
 - [ ] Ask and insights now see what was logged the day before each morning. Before, alcohol was compared with the morning of the same day, so the AI could miss what it did
+- [ ] The daily backup to the server rests between pieces while the app is in the background. iOS had closed the app twice for compressing a large history in one go, and each time an unfinished file stayed on the phone; those are removed before the next backup. Still to be seen: a backup in the background on the phone
 - [ ] The sentence on Today comes from the day's own numbers for everyone: the best morning in so many days, a drop since yesterday, sleep owed, a short night, two hard days or three easy ones in a row. It said "Steady. Keep it moderate" on most days
-- [ ] Today opens with one big recovery score, the advice under it, and sleep and strain as two smaller tiles. Strain opens Training. Recovery and Training start with the same disc in their own colour, and the training disc marks the day's target. Seen in the simulator for a morning, a day past its target, a run-down day, no night yet, the first nights and large text
+- [ ] Today shows recovery, sleep and strain as three equal rings again, with the advice under them. Strain opens Training. Recovery and Training start with the same ring, larger, and the training ring marks the day's target. Seen in the simulator
 - [ ] Charts over time are plain columns with a scale and dates, for a week, a month or a year, and the choice stays the same on every page. The title says what they show, with the average, the stretch before and the highest under them. They sit near the top of Recovery, Sleep and Training
 - [ ] Sleep shows the hours slept in front of the hours needed over a week, a month or a year, with both averages
 - [ ] VoiceOver opens Recovery, Sleep and Strain on Today and the readings on Body. It read them out, but a double tap did nothing. Seen with `--press`, which presses buttons by their spoken label in the simulator; try it with VoiceOver on a phone
 - [ ] Rows that open a page have an arrow, rows that do something don't. The log on Today is one line to swipe through with the plus always there
 - [ ] Stress says "Tense, but less than usual" when the numbers under it say less than usual. Not seen on screen yet
-- The pictures and the film in the README still show Today with three rings
+- The pictures and the film in the README show the older charts and no insights
 - [ ] Recovery no longer falls close to 0 on an ordinary bad night in the first weeks: how much HRV usually varies starts at a middle value and moves to the person's own. A really bad night still reads under 10. Past days are worked out again
 - [ ] The sleep score: regular hours count 20% (were 10) and deep and REM, which are only estimated, 10% (were 20). Every part shrinks with a short night. A night without stages leaves that part out instead of counting 0
 - [ ] In the first three weeks a recovered day asks for a strain of 42 to 60, a normal workout. It asked for 67 to 86, more than a half marathon

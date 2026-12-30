@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// What the connected AI has to say about today, for those who switched it on: a headline of its own and two or three things
 /// it noticed in the last weeks. Asked for in the morning and once more when the day's strain is done or in the evening,
@@ -16,6 +17,8 @@ import SwiftUI
     @Published private(set) var busy = false
     @Published private(set) var problem: String?
     @Published var on = UserDefaults.standard.bool(forKey: Insights.key) { didSet { if !demo { UserDefaults.standard.set(on, forKey: Self.key) }; problem = nil; tried = nil } }
+    /// Goes up when a cut-off answer has to be asked for again and the app is already back.
+    @Published private(set) var returned = 0
     private var tried: Date?, demo = false
     private static let file = URL.applicationSupportDirectory.appending(path: "insights.json")
 
@@ -40,11 +43,12 @@ import SwiftUI
     func today(_ d: Day) -> Note? { on && d.offset == 0 ? notes.first { $0.day == d.key && $0.recovery == d.recovery } : nil }
 
     /// Asks if it's time to. Called when Today shows and when new readings are in.
-    func look(_ ai: AISettings, _ store: DayStore, _ model: AppModel) async {
+    /// `asked`: by a tap on Try again, which doesn't wait for the night to settle.
+    func look(_ ai: AISettings, _ store: DayStore, _ model: AppModel, asked: Bool = false) async {
         guard on, !busy, store.loaded, let d = store.today, let r = d.recovery else { return }
         let now = Date(), hour = Calendar.current.component(.hour, from: now)
         // The first version of a night can still grow, and its recovery with it.
-        if let n = d.night, now.timeIntervalSince1970 - Double(n.end) < 1200 { return }
+        if !asked, let n = d.night, now.timeIntervalSince1970 - Double(n.end) < 1200 { return }
         let late = store.done(d) || hour >= 18, mine = notes.filter { $0.day == d.key }
         // One for the morning, one for later. A recovery worked out again gets a new one, four a day at the very most.
         guard mine.count < 4, !mine.contains(where: { $0.recovery == r && $0.late == late }), !(mine.contains { $0.recovery == r && $0.late }) else { return }
@@ -54,13 +58,24 @@ import SwiftUI
         #endif
         guard ai.ready, let m = ai.model else { return }
         tried = now; busy = true; problem = nil
-        defer { busy = false }
+        // Whoever leaves the app while it's thinking still gets the answer, as long as iOS allows.
+        var bg = UIBackgroundTaskIdentifier.invalid
+        let end = { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid } }
+        bg = UIApplication.shared.beginBackgroundTask { end() }
+        var left = false
+        let gone = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in left = true }
+        defer { busy = false; end(); NotificationCenter.default.removeObserver(gone) }
         let before = notes.prefix(6).map(\.head)
         let text = Self.rules(late: late, before: before) + "\n\n" + AskContext.context(await AskContext.facts(store, model))
         var all = ""
         do {
             for try await x in Wire.ask(ai.brain, key: ai.key, address: ai.address, model: m.id, depth: .thorough, system: text, [.init(mine: true, text: late ? "What should I know this evening?" : "What should I know today?")]) { all += x }
-        } catch { if !(error is CancellationError) { problem = error.localizedDescription }; return }
+        } catch {
+            // Cut off because the app was left: no error to show, it asks again on the way back.
+            if left { tried = nil } else if !(error is CancellationError) { problem = error.localizedDescription }
+            if left, UIApplication.shared.applicationState == .active { returned += 1 }
+            return
+        }
         // Readings may have changed while it was thinking, or it was switched off.
         guard on, store.today?.key == d.key, store.today?.recovery == r else { return }
         if let n = Self.parse(all, day: d.key, late: late, recovery: r, by: ai.brain.name) { put(n, keep: true) } else { problem = "\(ai.brain.name)’s answer couldn’t be read." }
@@ -159,11 +174,11 @@ struct InsightList: View {
                     Text("\(ai.brain.name) is reading your last weeks.").font(.g(17)).foregroundStyle(C.grey).padding(.vertical, 10)
                 } else if let p = insights.problem {
                     Section2("Insights")
-                    Row("Try again", p, first: true) { insights.again(); Task { await insights.look(ai, store, model) } }
+                    Row("Try again", p, first: true) { insights.again(); Task { await insights.look(ai, store, model, asked: true) } }
                 }
             }
         }
-        .task(id: "\(store.version) \(phase == .active) \(insights.on) \(ai.ready) \(d.recovery ?? -1)") {
+        .task(id: "\(store.version) \(phase == .active) \(insights.on) \(insights.returned) \(ai.ready) \(d.recovery ?? -1)") {
             guard phase == .active else { return }
             try? await Task.sleep(for: .seconds(1.5))          // until a sync has come to rest
             // Its own task: a reading that comes in meanwhile starts this one over, and would throw a paid answer away.

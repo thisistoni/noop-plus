@@ -18,7 +18,7 @@ It runs on the engine of [Noop](https://github.com/ryanbr/noop), the open-source
 
 ### One look in the morning
 
-Recovery as a disc of light with one sentence on what it means, sleep and strain under it, and what suits today. Every reading has its own colour and chart, and they move when the day changes.
+Recovery, sleep and strain as three rings of light, one sentence on what they mean, and what suits today. Every reading has its own colour and chart, and they move when the day changes.
 
 - **Today**: recovery, sleep, strain, a plan, stress, your steps against a usual day, and your heart rate over 24 hours or down to 10 minutes, with marks for what happened when
 - **Sleep**: your night in stages, what you needed and what you got, naps included. What you need is learned from your own nights. Wrong times? Correct them, and the scores follow
