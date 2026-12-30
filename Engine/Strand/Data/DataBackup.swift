@@ -246,10 +246,13 @@ enum DataBackup {
         // SQLite's own backup copies one consistent state; that copy is checked and then archived.
         let copy = NoopScratch.file("backup-\(UUID().uuidString).sqlite")
         defer { for s in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: copy.path + s) } }
+        let easy = BackgroundPace()
         try consistentCopy(of: dbURL, to: copy)
+        easy.rest()
         if let complaint = DatabaseIntegrity.quickCheckFailure(atPath: copy.path) {
             throw ExportIntegrityFailure(complaint: complaint)
         }
+        easy.rest()
         try writeBackupZip(dbURL: copy, to: dest, settingsJSON: settingsJSON, manifestJSON: currentManifestJSON())
         switch verifyWrittenBackup(at: dest) {
         case .intact:
@@ -285,7 +288,18 @@ enum DataBackup {
 
     private static func writeBackupZip(dbURL: URL, to dest: URL, settingsJSON: Data?, manifestJSON: Data) throws {
         let archive = try Archive(url: dest, accessMode: .create)
-        try archive.addEntry(with: backupEntryName, fileURL: dbURL, compressionMethod: .deflate)
+        // Noop change: read in pieces with rests between them. Compressing hundreds of MB in one go while the app is in
+        // the background goes over iOS's limit (80% of a core for a minute), and iOS killed the app for it (2026-12-25).
+        let source = try FileHandle(forReadingFrom: dbURL)
+        defer { try? source.close() }
+        let easy = BackgroundPace()
+        try archive.addEntry(with: backupEntryName, type: .file, uncompressedSize: Int64(source.seekToEnd()),
+                             compressionMethod: .deflate, bufferSize: 1 << 20) { position, size in
+            if position % (8 << 20) == 0 { easy.rest() }
+            try source.seek(toOffset: UInt64(position))
+            return try source.read(upToCount: size) ?? Data()
+        }
+        easy.rest()
         let fm = FileManager.default
         // Stage each JSON through a temp file so it uses the exact same file-URL addEntry idiom as the DB
         // entry (one container code path, no provider-API variant to drift).

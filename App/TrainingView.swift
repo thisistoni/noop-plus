@@ -54,6 +54,7 @@ struct TrainingView: View {
     @EnvironmentObject private var session: Session
     @State private var sheet: How?
     @State private var poster: Poster?
+    @ObservedObject private var insights = Insights.shared
 
     var body: some View {
         Page {
@@ -116,6 +117,8 @@ struct TrainingView: View {
         if store.isIll(d) { return "You’re ill, so there’s no target. Rest is training too." }
         guard let r = d.recovery, let t = store.target(d)?.range else { return "It builds up as your heart works." }
         let v = Int(s.rounded())
+        // Only while there's something left to do, and with the target of right now in it.
+        if v < t.lowerBound, let l = insights.line(.training, d), l.contains("\(t.upperBound)") { return l }
         if r < 34 { return v > t.upperBound ? "That’s enough for today. Under \(t.upperBound) suits you." : "You’re run down. Stay under \(t.upperBound)." }
         if v > t.upperBound { return "\(v - t.upperBound) past the \(t.lowerBound) to \(t.upperBound) that suits today. Rest now." }
         return v >= t.lowerBound ? "Target reached. It was \(t.lowerBound) to \(t.upperBound)." : "Aim for \(t.lowerBound) to \(t.upperBound) today."

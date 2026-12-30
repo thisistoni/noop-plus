@@ -157,11 +157,11 @@ private struct DayContent: View {
     var body: some View {
         scores
         headline
-        others
+            .background { if d.offset == 0 { InsightWatch(recovery: d.recovery) } }
         if store.oldest == 0, d.isEmpty {
             Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others", opens: true) { path.append(.bring) }.padding(.top, 24)
         }
-        if d.offset == 0 { InsightList(d: d); TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
+        if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
         if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
@@ -177,23 +177,19 @@ private struct DayContent: View {
 
     private var scores: some View {
         let learning = d.recovery == nil && store.nightsLearned < 4 && !(store.oldest == 0 && d.isEmpty) ? store.nightsLearned : nil
-        return Button { Haptic.tick(); if d.recovery != nil { path.append(.recovery(d.offset)) } else { sheet = .first(store.nightsLearned) } } label: {
-            ScoreDisc(value: d.recovery, name: "Recovery", col: d.recovery.map(RGB.recovery) ?? .slate, learning: learning, waits: true)
-        }
-        .buttonStyle(Press()).padding(.top, 18)
-        .accessibilityLabel("Recovery \(d.recovery.map(String.init) ?? "not available"), \(recoveryNote)").accessibilityAddTraits(.isButton)
-        .task(id: "\(d.key) \(store.version)") { await store.lookWhy(d) }
-    }
-    private var others: some View {
-        HStack(spacing: 10) {
-            tile(d.sleepScore.map { Int($0.rounded()) }, .blue, "Sleep", d.sleepMin.map(Fmt.hours) ?? store.noScore(.sleep, d).few ?? (d.offset == 0 ? "no night yet" : "no night"), order: 1) {
+        return HStack(alignment: .top, spacing: 20) {
+            tile(d.recovery, d.recovery.map(RGB.recovery) ?? .slate, "Recovery", recoveryNote, learning: learning, order: 0) {
+                if d.recovery != nil { path.append(.recovery(d.offset)) } else { sheet = .first(store.nightsLearned) }
+            }
+            tile(d.sleepScore.map { Int($0.rounded()) }, .blue, "Sleep", d.sleepMin.map { Fmt.hours($0) + " asleep" } ?? store.noScore(.sleep, d).few ?? (d.offset == 0 ? "no night yet" : "no night"), order: 1) {
                 if d.sleepMin != nil || d.offset > 0 { path.append(.sleep(d.offset)) } else { openSleep() }
             }
             tile(strain.map { Int($0.rounded()) }, .amber, "Strain", strainNote, aim: d.offset == 0 && d.recovery != nil ? target : nil, order: 2) {
                 if d.offset == 0 { openTraining() } else if strain != nil { sheet = .strain(d) }
             }
         }
-        .padding(.top, 14).dynamicTypeSize(...DynamicTypeSize.large)
+        .padding(.top, 12).dynamicTypeSize(...DynamicTypeSize.large)
+        .task(id: "\(d.key) \(store.version)") { await store.lookWhy(d) }
     }
     private var recoveryNote: String {
         if d.recovery != nil { return store.average(d.offset).map { "average is \($0)" } ?? "learning you" }
@@ -206,17 +202,14 @@ private struct DayContent: View {
         guard let t = target, let r = d.recovery else { return "so far today" }
         return r < 34 ? "stay under \(t.upperBound)" : "aim \(t.lowerBound) to \(t.upperBound)"
     }
-    private func tile(_ v: Int?, _ col: RGB, _ name: String, _ note: String, aim: ClosedRange<Int>? = nil, order: Int, _ tap: @escaping () -> Void) -> some View {
+    private func tile(_ v: Int?, _ col: RGB, _ name: String, _ note: String, aim: ClosedRange<Int>? = nil, learning: Int? = nil, order: Int, _ tap: @escaping () -> Void) -> some View {
         Button { Haptic.tick(); tap() } label: {
-            HStack(spacing: 11) {
-                ScoreRing(value: v, col: col, aim: aim, order: order, size: 21).frame(width: 58, height: 58)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(.g(17, .medium))
-                    Text(note).font(.g(14)).foregroundStyle(C.grey).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-                }
-                Spacer(minLength: 0)
+            VStack(spacing: 0) {
+                ScoreRing(value: v, col: col, aim: aim, learning: learning, order: order).frame(maxWidth: 104)
+                Text(name).font(.g(16, .medium)).frame(height: 22).padding(.top, 10)
+                Text(note).font(.g(14)).foregroundStyle(C.grey).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).frame(height: 18)
             }
-            .padding(.leading, 12).padding(.trailing, 8).frame(height: 86).background(C.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 24))
+            .frame(maxWidth: .infinity).contentShape(Rectangle())
         }
         .buttonStyle(Press())
         .accessibilityLabel("\(name) \(v.map(String.init) ?? "not available"), \(note)").accessibilityAddTraits(.isButton)
@@ -227,13 +220,13 @@ private struct DayContent: View {
     private var headline: some View {
         let w = words
         return Button { Haptic.tick(); w.2() } label: {
-            VStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(w.0).font(.g(28, .medium)).tracking(-0.7)
                 Text(w.1).font(.g(17)).foregroundStyle(C.sub)
             }
-            .multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 84, alignment: .top)
+            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
         }
-        .buttonStyle(Press()).padding(.top, 14)
+        .buttonStyle(Press()).padding(.top, 22)
     }
     private var words: (String, String, () -> Void) {
         guard let r = d.recovery else {
@@ -249,7 +242,7 @@ private struct DayContent: View {
         }
         let open = { path.append(.recovery(d.offset)) }
         // The morning's words are about a day still to come; once its strain is done they've had their time.
-        if let n = insights.today(d), n.late || !store.done(d) { return (n.head, n.line, open) }
+        if let n = insights.today(d), n.late || !store.done(d), let head = n[.head], let why = n[.why] { return (head, why, open) }
         return (d.offset > 0 ? Say.state(r) : store.advice(d), reason, open)
     }
     /// The reading that moved the score the most.

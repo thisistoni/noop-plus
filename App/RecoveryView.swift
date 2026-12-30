@@ -4,6 +4,7 @@ struct RecoveryView: View {
     let offset: Int
     @EnvironmentObject private var store: DayStore
     @State private var sheet: How?
+    @ObservedObject private var insights = Insights.shared
 
     var body: some View {
         Page { BackHeader(store.day(offset)?.short ?? "Back") } content: {
@@ -24,6 +25,7 @@ struct RecoveryView: View {
         .task(id: "\(offset) \(store.version)") { if let d = store.day(offset) { await store.lookWhy(d) } }
     }
     private func line(_ d: Day, _ r: Int) -> String {
+        if let t = insights.line(.recovery, d) { return t }
         guard let a = store.average(offset) else { return "\(Say.state(r)) Your average needs four mornings." }
         return "\(Say.state(r)) " + (r == a ? "Right at your average." : "\(abs(r - a)) \(r < a ? "below" : "above") your average.")
     }

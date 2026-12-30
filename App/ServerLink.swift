@@ -347,6 +347,10 @@ final class ServerLink: ObservableObject {
     // MARK: Backups
 
     private func backUp() async throws {
+        // What a stopped backup left behind, each as large as a whole one. Only one runs at a time.
+        for old in (try? FileManager.default.contentsOfDirectory(at: .temporaryDirectory, includingPropertiesForKeys: nil)) ?? [] where old.lastPathComponent.hasPrefix("server-") && old.pathExtension == "noopbak" {
+            try? FileManager.default.removeItem(at: old)
+        }
         let f = URL.temporaryDirectory.appending(path: "server-\(UUID().uuidString).noopbak")
         defer { try? FileManager.default.removeItem(at: f) }
         let repo = model.repo
