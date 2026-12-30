@@ -5,7 +5,7 @@ private typealias R = AnalyticsEngine.Rest
 
 /// The formula behind a score, filled in with that day's numbers.
 enum How: Identifiable {
-    case recovery(Day), sleep(Day), night(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal), need, debt, learned, fitness
+    case recovery(Day), sleep(Day), night(Day), strain(Day), workout(Workout, WorkoutDetail), first(Int), range(Signal), need, debt, learned, fitness, stress(calm: Double?)
     var id: String {
         switch self {
         case .recovery(let d): "r\(d.key)"
@@ -19,6 +19,7 @@ enum How: Identifiable {
         case .debt: "d"
         case .learned: "u"
         case .fitness: "fa"
+        case .stress: "st"
         }
     }
 }
@@ -58,6 +59,7 @@ private struct FormulaView: View {
             if let t = store.target(d) { target(t, d) } else if store.isIll(d) { note("You marked yourself ill, so there’s no target until you end it.").padding(.top, 14) }
         case .fitness: if let f = store.fitness() { fitness(f) }
         case .range(let s): range(s)
+        case .stress(let c): stress(c)
         case .need: if let n = store.tonight { need(n) }
         case .debt: debt
         case .learned: if let n = store.tonight?.need { learned(n) }
@@ -224,6 +226,17 @@ private struct FormulaView: View {
                + [("Today", "\(t.range.lowerBound) to \(t.range.upperBound)")])
         if t.braked, let r = t.ratio { note("Your last week was \(Int((r * 100).rounded()))% of your usual load, more than 130%, so a recovered day gets the steady band: your body is still catching up.").padding(.bottom, 10) }
         note("Your own days count fully from 21 days; until then it leans on the band that’s the same for everyone. The plan, the ring and the notification all use this one.")
+    }
+
+    @ViewBuilder private func stress(_ calm: Double?) -> some View {
+        let low = DaytimeStress.baselineRelativeLowMarginBPM, high = DaytimeStress.baselineRelativeHighMarginBPM
+        title("How stress is worked out")
+        note("Your average heart rate over an hour, against your own calm heart rate while awake. Time asleep, walking or training is left out.")
+        if let calm {
+            result([("Your calm heart rate", "\(Int(calm.rounded())) bpm"), ("Low", "up to \(Int((calm + low).rounded())) bpm"),
+                    ("Medium", "\(Int((calm + low).rounded())) to \(Int((calm + high).rounded())) bpm"), ("High", "over \(Int((calm + high).rounded())) bpm")])
+        } else { note("Your calm heart rate isn’t known yet, so for the first days each hour is compared with the calmest hours of the same day.").padding(.top, 10) }
+        note("It can’t tell why your heart beats faster. Coffee, excitement, heat and illness raise it too.").padding(.top, 10)
     }
 
     @ViewBuilder private func fitness(_ f: Fitness) -> some View {

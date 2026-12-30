@@ -6,6 +6,8 @@ import Foundation
 struct Awake {
     let from: Int, to: Int, naps: [(Int, Int)], past: Bool
     var r = DaytimeStress.Result.empty
+    /// The person's own calm heart rate awake, which the levels are measured from. Nothing in the first days.
+    var calm: Double?
     /// How it is right now: the newest scored hour, if it ended at most 45 minutes ago. Older than that, nothing:
     /// "right now" would be wrong (it used to allow three hours).
     var now: Double? { past ? nil : r.timeline.last { $0.hasData && $0.startTs + 3600 >= to - Self.freshFor }?.level }
@@ -69,6 +71,7 @@ struct Awake {
         let gravity = await repo.gravitySamplesUnion(from: from, to: to, limit: 200_000)
         let start = Date(timeIntervalSince1970: Double(from)), tz = TimeZone.current.secondsFromGMT(for: start)
         let mode = await DaytimeStressMode.selected(repo: repo, startOfToday: Calendar.current.startOfDay(for: start), personalBaseline: true)
+        if case .baselineRelative(let hr, _) = mode { a.calm = hr.baseline }
         // The naps are taken out off the main thread too: a day can have tens of thousands of readings.
         a.r = await Task.detached(priority: .utility) {
             let hr = naps.isEmpty ? all : all.filter { s in !naps.contains { $0.0 <= s.ts && s.ts <= $0.1 } }
