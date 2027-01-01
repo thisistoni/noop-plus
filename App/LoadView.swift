@@ -81,6 +81,17 @@ struct LoadChart: View {
                 if big { Scrub { f in let k = f.map { min(s.count - 1, max(0, Int(($0 * g.size.width / w * n).rounded()))) }; if k != at { if k != nil { Haptic.tick() }; at = k } } }
             }
             .frame(height: tall)
+            if big {
+                // A date every three weeks back from today, under its place on the line.
+                GeometryReader { g in
+                    ForEach(Array(stride(from: s.count - 1, through: 8, by: -21)), id: \.self) { i in
+                        let w = g.size.width - 48, today = i == s.count - 1
+                        Text(today ? "Today" : Fmt.string(s[i].day.date, "d MMM")).font(.g(13)).foregroundStyle(C.grey).fixedSize()
+                            .position(x: min(CGFloat(i) / n * w, w - 10), y: 8)
+                    }
+                }
+                .frame(height: 16).padding(.top, 14).dynamicTypeSize(...DynamicTypeSize.large)
+            }
         }
         .accessibilityElement().accessibilityLabel("Training load. \(l.title). \(l.line)")
     }

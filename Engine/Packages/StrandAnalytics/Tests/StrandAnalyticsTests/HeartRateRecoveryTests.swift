@@ -35,6 +35,12 @@ final class HeartRateRecoveryTests: XCTestCase {
         XCTAssertEqual(result, .init(endHR: 170, after1Minute: 24, after2Minutes: 38, after5Minutes: 58))
     }
 
+    func testTheReadingAfterAMinuteIsNotTheDrop() {
+        let r = result(for: denseEligible())          // ends at 170, reads 140 a minute later
+        XCTAssertEqual(r?.after1Minute, 30)
+        XCTAssertEqual(r?.bpmAfter1Minute, 140)
+    }
+
     func testRequiresSustainedHighIntensityRatherThanOnePeak() {
         var samples = (end - 300...end).map { HRSample(ts: $0, bpm: 120) }
         samples.append(HRSample(ts: end, bpm: 190))
@@ -129,5 +135,6 @@ final class HeartRateRecoveryTests: XCTestCase {
         let result = HeartRateRecovery.calculate(samples: samples, workoutStart: end - 300,
                                                  workoutEnd: end, maxHR: 200)
         XCTAssertEqual(result?.after1Minute, -5)
+        XCTAssertEqual(result?.bpmAfter1Minute, 165)
     }
 }

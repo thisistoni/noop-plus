@@ -23,7 +23,7 @@ struct SettingsView: View {
         Page { BackHeader("Today") } content: {
             PageTitle("Settings").padding(.bottom, 14)
             Row("Strap", live.connected ? "\(live.advertisingName ?? "WHOOP"), connected" : "Not connected",
-                value: (live.batteryPct ?? store.savedBattery).map { "\(Int($0.rounded()))%" } ?? "") { path.append(.strap) }
+                value: (live.batteryPct ?? store.savedBattery).map { "\(Int($0.rounded()))%" } ?? "", opens: true) { path.append(.strap) }
             Row("Profile", "\(profile.age) years, \(UnitText.height(profile.heightCm)), \(UnitText.weight(profile.weightKg))", opens: true) { path.append(.profile) }
             Row("AI", ai.ready ? "\(ai.brain.name), \(ai.model?.name ?? "")" : "Not connected", opens: true) { path.append(.ai) }
             Row("Notifications", alerts.allowed == true ? Alert.allCases.filter(alerts.on).count.formatted() + " of \(Alert.allCases.count) on" : "Off", opens: true) { path.append(.alerts) }
@@ -127,7 +127,7 @@ struct ProfileFields: View {
             Row(title: "Sex") {
                 Picker("Sex", selection: $p.sex) { Text("Male").tag("male"); Text("Female").tag("female"); Text("Nonbinary").tag("nonbinary") }.tint(.white)
             }
-            if p.cycleAwarenessApplies { Row(title: "Cycle tracking", sub: "On the Body page") { Toggle("", isOn: $cycles).labelsHidden().tint(C.blue) } }
+            if p.cycleAwarenessApplies { Row(title: "Cycle tracking", sub: "On the Body page") { Toggle("", isOn: $cycles).labelsHidden().tint(C.ok) } }
             step("Highest heart rate", "\(p.hrMax) bpm", p.hrMaxOverride > 0 ? "Set by you" : ask && !chosen ? "Follows your birth date" : "208 − 0.7 × your age") { p.hrMaxOverride = min(230, max(130, p.hrMax + Int($0))) }
             if p.hrMaxOverride > 0 { Row("Use the formula again") { p.hrMaxOverride = 0 } }
         }

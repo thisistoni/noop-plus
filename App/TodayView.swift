@@ -2,7 +2,7 @@ import StrandAnalytics
 import SwiftUI
 import WhoopStore
 
-enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workout(Workout), signal(Signal), ai, server, health, journal, week(Int), moments, alerts, share, load, fitness, ecg, ecgOne(Ecg), breathe, stress, habits, answers, chats, alarm, workoutSettings, debt, month(Int), cycle, ask }
+enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workoutsWeek(Int), workout(Workout), signal(Signal), ai, server, health, journal, week(Int), moments, alerts, share, load, fitness, ecg, ecgOne(Ecg), breathe, stress, habits, answers, chats, alarm, workoutSettings, debt, month(Int), cycle, ask }
 
 /// The home page, and the same page for any past day.
 struct DayView: View {
@@ -166,7 +166,7 @@ private struct DayContent: View {
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
         if let p = Poster.day(d, store) {
-            Row("Share this day") { poster = p }.padding(.top, 24).posterSheet($poster)
+            ShareRow("Share this day") { poster = p }.padding(.top, 24).posterSheet($poster)
                 #if DEBUG
                 .task { if Debug.arg("--poster-sheet") == "rings" { try? await Task.sleep(for: .seconds(3)); poster = p } }
                 #endif
@@ -276,7 +276,12 @@ private struct DayContent: View {
                 }
             }
             if let b = bed, let w = store.wake {
-                Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(((w - b - 10) % 1440 + 1440) % 1440))), up at \(Fmt.clock(minutes: w))", first: !train && !ill, opens: true) { path.append(.alarm) }
+                let day = Calendar.current.dateComponents([.hour, .minute], from: Date()), now = (day.hour ?? 0) * 60 + (day.minute ?? 0)
+                if let left = BedPlan.left(now: now, bed: b, wake: w, slept: d.night.map { Date().timeIntervalSince1970 - Double($0.end) < 6 * 3600 } ?? false) {
+                    Row("Bedtime was \(Fmt.clock(minutes: b))", "\(Fmt.span(Double(left))) left until \(Fmt.clock(minutes: w))", first: !train && !ill, opens: true) { path.append(.alarm) }
+                } else {
+                    Row("Be in bed by \(Fmt.clock(minutes: b))", "For \(Fmt.span(Double(((w - b - 10) % 1440 + 1440) % 1440))), up at \(Fmt.clock(minutes: w))", first: !train && !ill, opens: true) { path.append(.alarm) }
+                }
             }
         }
     }
@@ -292,7 +297,7 @@ private struct RightNow: View {
         Section2("Right now")
         HStack(alignment: .top, spacing: 0) {
             let bpm = live.connected ? model.bpm ?? live.heartRate : nil
-            item(bpm.map(String.init), "Heart rate", beat: bpm)
+            item(bpm.map(String.init), "Heart rate, bpm", beat: bpm)
             if let s = store.details[d.key]?.stress { Button { Haptic.tick(); openStress() } label: { item(s < 1 ? "Low" : s < 2 ? "Medium" : "High", "Stress", opens: true) }.buttonStyle(Press()) }
             if let b = body_ { Button { Haptic.tick(); openBody() } label: { item(b, "Body", opens: true) }.buttonStyle(Press()) }
         }
@@ -618,16 +623,17 @@ private struct DayChart: View {
         }
 
         VStack(spacing: 0) {
-            ForEach(Array(x.workouts.enumerated()), id: \.offset) { i, w in
-                Row(Say.sport(w.sport), "\(when(w.startTs))\(Fmt.clock(w.startTs)) to \(Fmt.clock(w.endTs))",
-                    value: w.strain.map { String(Int($0.rounded())) } ?? "", glyph: (.sport(w.sport), C.amber)) { path.append(.workout(Workout(row: w))) }
-            }
-            ForEach(marks, id: \.self) { m in MomentRow(at: m) { open = Marked(at: m) } }
-            if let m = d.sleepMin, let n = d.night {
-                Row("Slept \(Fmt.hours(m))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue), opens: true) { path.append(.sleep(d.offset)) }
-            }
-            ForEach(d.naps, id: \.start) { n in
-                Row("\(d.night == nil ? "Napped" : "Also slept") \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue), opens: true) { path.append(.sleep(d.offset)) }
+            ForEach(events(x), id: \.id) { e in
+                switch e {
+                case .workout(let w):
+                    Row(title: Say.sport(w.sport), sub: "\(when(w.startTs))\(Fmt.clock(w.startTs)) to \(Fmt.clock(w.endTs))",
+                        glyph: (.sport(w.sport), C.amber), opens: true, action: { path.append(.workout(Workout(row: w))) }) { StrainValue(v: w.strain) }
+                case .moment(let m): MomentRow(at: m) { open = Marked(at: m) }
+                case .night(let n, let min):
+                    Row("Slept \(Fmt.hours(min))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue), opens: true) { path.append(.sleep(d.offset)) }
+                case .nap(let n):
+                    Row("Napped \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue), opens: true) { path.append(.sleep(d.offset)) }
+                }
             }
         }
         .padding(.top, 14)
@@ -647,6 +653,24 @@ private struct DayChart: View {
             if !Task.isCancelled { near = h }
         }
     }
+    /// The day's events in the order they happened, as the chart above shows them from left to right.
+    private enum Event {
+        case workout(WorkoutRow), moment(Date), night(Night, Double), nap(Night)
+        var start: Int { switch self { case .workout(let w): w.startTs; case .moment(let m): Int(m.timeIntervalSince1970); case .night(let n, _), .nap(let n): n.start } }
+        var id: String {
+            switch self {
+            case .workout(let w): "w\(w.startTs)\(w.sport)"
+            case .moment(let m): "m\(m.timeIntervalSince1970)"
+            case .night(let n, _): "s\(n.start)"
+            case .nap(let n): "n\(n.start)"
+            }
+        }
+    }
+    private func events(_ x: DayDetail) -> [Event] {
+        var e: [Event] = x.workouts.map { .workout($0) } + marks.map { .moment($0) } + d.naps.map { .nap($0) }
+        if let m = d.sleepMin, let n = d.night { e.append(.night(n, m)) }
+        return e.sorted { $0.start < $1.start }
+    }
     private func when(_ ts: Int) -> String {
         d.offset == 0 && !Calendar.current.isDateInToday(Date(timeIntervalSince1970: TimeInterval(ts))) ? "Yesterday, " : ""
     }
@@ -661,7 +685,7 @@ private struct DayChart: View {
             let logged = hap.logged(t, step).joined(separator: ", ")
             return a + AttributedString("  \(k)  \(h.bpm) bpm\(h.top > h.bpm ? ", up to \(h.top)" : "")") + AttributedString(logged.isEmpty ? "" : ", \(logged)")
         }
-        if let l = w.low, let h = w.high { return AttributedString("\(l) to \(h) bpm\(w.peak.map { ", highest at \(Fmt.clock($0))" } ?? "")") }
+        if let l = w.low, let h = w.high { return AttributedString("Heart rate \(l) to \(h) bpm\(w.peak.map { ", highest at \(Fmt.clock($0))" } ?? "")") }
         return AttributedString(store.details[d.key] == nil ? " " : "No heart rate recorded")
     }
 }

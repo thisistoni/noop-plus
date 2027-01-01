@@ -115,7 +115,7 @@ struct DraftSheet: View {
             }
             .frame(height: 96).padding(.top, 16).accessibilityHidden(true)
             .overlay { if line.isEmpty { Text("No heart rate recorded then").font(.g(15)).foregroundStyle(C.grey) } }
-            Three([(row?.strain.map { String(Int($0.rounded())) } ?? "–", "Strain"), (row?.avgHr.map(String.init) ?? "–", "Average bpm"), (row?.maxHr.map(String.init) ?? "–", "Highest")]).padding(.top, 14).padding(.bottom, 10)
+            Three([(row?.strain.map { String(Int($0.rounded())) } ?? "–", "Strain"), (row?.avgHr.map(String.init) ?? "–", "Average bpm"), (row?.maxHr.map(String.init) ?? "–", "Highest bpm")]).padding(.top, 14).padding(.bottom, 10)
             if d.kind != .edit { Row("Sport", d.kind == .found && !d.sure ? d.sport == "Other" ? "Tap to pick it" : "A guess, tap to change it" : "", value: d.sport == "Other" ? "" : d.sport) { withAnimation(.snappy) { picking = true } } }
             Row(title: "Start") { DatePicker("", selection: $d.start, in: ...Date()).labelsHidden().tint(C.blue) }
             Row(title: "End") { DatePicker("", selection: $d.end, in: ...Date()).labelsHidden().tint(C.blue) }

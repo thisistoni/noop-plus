@@ -33,13 +33,15 @@ struct FitnessView: View {
                 Row("Active days", "With a strain of 30 or more, in the last 7 days", value: "\(f.active)")
                 Text("Compared with a typical \(p.age)-year-old: 65 bpm at rest, and a few workouts a week.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 Section2("VO₂ max")
-                Row("How much oxygen you can use", f.rough ? "A rough estimate from your heart rate" : "Estimated from waist, resting heart rate and activity", value: f.vo2.map { "\(Int($0.rounded()))" } ?? "–", first: true)
+                Row("Oxygen you can use", f.rough ? "Roughly, from heart rate" : "From waist, heart rate and activity", value: f.vo2.map { "\(Int($0.rounded())) ml/kg/min" } ?? "–", first: true)
                 Row(title: "Waist", sub: p.waistCm > 0 ? "" : "Makes the estimate better") {
-                    HStack(spacing: 8) {
+                    if p.waistCm == 0 {
+                        Button("Add") { Haptic.tick(); withAnimation(.snappy(duration: 0.2)) { p.waistCm = 85 } }.font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(C.pill, in: Capsule()).frame(height: 44).buttonStyle(Press())
+                    } else { HStack(spacing: 8) {
                         round("minus", "Less") { p.waistCm = p.waistCm == 0 ? 85 : max(50, p.waistCm - 1) }
                         Text(p.waistCm > 0 ? UnitText.length(p.waistCm) : "–").frame(minWidth: 70).contentTransition(.numericText())
                         round("plus", "More") { p.waistCm = p.waistCm == 0 ? 85 : min(180, p.waistCm + 1) }
-                    }
+                    } }
                 }
             } else { PageTitle("Not enough nights yet.", "Your fitness age needs three nights within a week.") }
         }

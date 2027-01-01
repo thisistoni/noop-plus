@@ -27,6 +27,13 @@ enum Signal: String, CaseIterable, Identifiable {
         default: "\(Int(v.rounded()))"
         }
     }
+    /// Whether a reading is in the range, both as they're shown: one that reads 51 is inside "51 to 61".
+    func holds(_ v: Double, _ n: Normal) -> Bool {
+        let r = { (x: Double) -> Double in
+            switch self { case .temp: (UnitText.temperature(x) * 10).rounded(); case .resp: (x * 10).rounded(); default: x.rounded() }
+        }
+        return r(v) >= r(n.low) && r(v) <= r(n.high)
+    }
     /// The smallest gap the axis shows, so a steady reading looks steady.
     var least: Double {
         switch self { case .hrv: 20; case .rhr: 10; case .resp: 3; case .temp: 1.5; case .ox: 6; case .steps: 4000 }
@@ -37,7 +44,6 @@ enum Signal: String, CaseIterable, Identifiable {
 struct Normal: Equatable {
     var middle: Double, low: Double, high: Double
     var change: Double?                      // usual change from night to night, where the range comes from one
-    func holds(_ v: Double) -> Bool { v >= low && v <= high }
 }
 
 @MainActor
@@ -102,7 +108,7 @@ extension DayStore {
     }
     /// Days a month's chart covers: all 30 once they exist, and before that only those there are, so it always fills the width.
     var span30: Int { min(30, max(7, (days.prefix(30).last { d in Signal.allCases.contains { value($0, d) != nil } }?.offset ?? 0) + 1)) }
-    func unusual(_ s: Signal, _ v: Double) -> Bool { s != .steps && normal(s).map { !$0.holds(v) } ?? false }
+    func unusual(_ s: Signal, _ v: Double) -> Bool { s != .steps && normal(s).map { !s.holds(v, $0) } ?? false }
 
     /// The strap's readings from the newest night that are outside of their normal range.
     func unusualNow() -> [Signal] {
@@ -155,7 +161,7 @@ struct BodyView: View {
         if store.nightsLearned < 4, store.normal(.hrv) == nil { return "Learning what’s normal for you." }
         let u = store.unusualNow()
         switch u.count {
-        case 0: return "Everything is in your normal range."
+        case 0: return "Your overnight readings are normal for you."
         case 1: return "\(u[0].name) is unusual."
         default: return "\(u.count) readings are unusual."
         }
@@ -177,7 +183,7 @@ private struct SignalRow: View {
 
     var body: some View {
         if let (day, v) = store.latest(s) {
-            let hot = store.normal(s).map { !$0.holds(v) } ?? false, n = store.span30
+            let hot = store.normal(s).map { !s.holds(v, $0) } ?? false, n = store.span30
             Button { Haptic.tick(); open() } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -247,10 +253,10 @@ struct SignalView: View {
         let when = d.offset == 0 ? "" : d.offset == 1 ? "Yesterday. " : "From \(d.short). "
         if s == .steps { return (d.offset == 0 ? "So far today." : when) + (store.usesPhone(d) ? " From Apple Health." : "") }
         guard let n = store.normal(s) else { return when + "Your normal needs four nights." }
-        if s == .ox { return when + (n.holds(v) ? "Normal. 95 or more is usual for adults." : "Lower than the 95 or more that’s usual for adults.") }
-        if s == .temp { return when + (!n.holds(v) ? (v > 0 ? "Warmer than usual for you." : "Colder than usual for you.") : abs(v) < 0.15 ? "Right at your normal." : "Slightly \(v > 0 ? "warm" : "cool"), still normal.") }
+        if s == .ox { return when + (s.holds(v, n) ? "Normal. 95 or more is usual for adults." : "Lower than the 95 or more that’s usual for adults.") }
+        if s == .temp { return when + (!s.holds(v, n) ? (v > 0 ? "Warmer than usual for you." : "Colder than usual for you.") : abs(v) < 0.15 ? "Right at your normal." : "Slightly \(v > 0 ? "warm" : "cool"), still normal.") }
         let a = s.text(n.middle), side = s.text(v) == a ? "Right at your normal." : "\(v < n.middle ? "Below" : "Above") your normal of \(a)"
-        return when + (s.text(v) == a ? side : side + (n.holds(v) ? ", but within your range." : ", and outside of your range."))
+        return when + (s.text(v) == a ? side : side + (s.holds(v, n) ? ", but within your range." : ", and outside of your range."))
     }
 }
 

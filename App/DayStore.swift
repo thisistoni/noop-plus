@@ -389,6 +389,10 @@ final class DayStore: ObservableObject {
             if let m = all[i].metric, let (b, second) = scoredWith[all[i].key] {
                 let t = Self.terms(m, b, secondHalf: second, sleep: e.score)
                 if let rec = m.recovery, !t.isEmpty, abs(Self.score(t.reduce(0) { $0 + $1.adds }) - rec) < 0.01 { all[i].terms = t }
+                #if DEBUG
+                // `--demo-terms`: made-up days show what moved their recovery too, though their score wasn't worked out from it.
+                if CommandLine.arguments.contains("--demo-terms"), !t.isEmpty { all[i].terms = t }
+                #endif
             }
         }
         days = all
@@ -543,7 +547,7 @@ final class DayStore: ObservableObject {
             t.append(("Resting heart rate", "\(rhr) bpm, normally \(n(b.restingHR.baseline))", -z(Double(rhr), b.restingHR), R.wRHR))
         }
         if let s = sleep ?? m.efficiency.map({ $0 * 100 }) {
-            t.append(("Sleep score", "\(n(s)) for the night, a good night is \(n(R.sleepPerfCenter * 100))", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
+            t.append(("Sleep score", "\(n(s)), a good night is \(n(R.sleepPerfCenter * 100))", (s / 100 - R.sleepPerfCenter) / R.sleepPerfScale, R.wSleep))
         }
         if let r = m.respRateBpm, b.resp.usable {
             t.append(("Breathing rate", "\(n(r, 1)) a minute, normally \(n(b.resp.baseline, 1))",
@@ -755,7 +759,7 @@ final class DayStore: ObservableObject {
         }
         let hr = await repo.hrSamples(from: r.startTs, to: r.endTs, limit: 200_000), rest = x.resting, top = x.highest
         if hr.count > 1 { x.zones = await Task.detached(priority: .userInitiated) { Self.zoneMinutes(hr, rest: rest, top: top) }.value }
-        if let f = await repo.workoutHeartRateRecovery(from: r.startTs, to: r.endTs, maxHR: top, source: r.source), let one = f.after1Minute {
+        if let f = await repo.workoutHeartRateRecovery(from: r.startTs, to: r.endTs, maxHR: top, source: r.source), let one = f.bpmAfter1Minute {
             x.drop = (f.endHR, one)
         }
         if (r.distanceM ?? 0) >= 50, let route = RouteStore.load(startTs: r.startTs, sport: r.sport) { x.route = RouteMath.decode(route.polyline) }

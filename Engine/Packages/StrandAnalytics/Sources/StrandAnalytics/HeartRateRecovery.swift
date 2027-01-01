@@ -24,6 +24,9 @@ public enum HeartRateRecovery {
             self.after5Minutes = after5Minutes
         }
 
+        /// Where heart rate stood after a minute. `after1Minute` is how far it fell, not where it got to.
+        public var bpmAfter1Minute: Int? { after1Minute.map { endHR - $0 } }
+
         public var hasMeasurement: Bool {
             after1Minute != nil || after2Minutes != nil || after5Minutes != nil
         }

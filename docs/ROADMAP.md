@@ -17,7 +17,25 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 - The log: heart rate in the hour after is compared with the 20 minutes before, so something always done at the same time of day, like coffee on getting up, can take credit for what the body does then anyway. Compare with the same hour on days without it
 
+- From the look through the whole app in January, next to WHOOP, Oura, Bevel, Garmin and others. Larger changes, waiting for a decision:
+  - Strain gets its own page for a day: the target, effort through the day, workouts and the rest of the day, minutes in each zone, the trend. The strain ring opens it, as the other two rings open theirs
+  - Today in this order: the rings and the advice, the plan for training and bed, live pulse and stress, the log, then the day's activities with Start and Add, steps and heart rate
+  - Sleep: the night's heart rate under the stages on the same time line, with the lowest point marked
+  - "Your log": a short list of what goes with better or worse nights, each with its own unit and "No clear pattern" where there is none, the map of squares one tap deeper
+  - Stress over a week and a month, with how much of each day was measured
+  - Sharing at the same place on every page, and for a week
+- Workouts are listed on the day by a window that starts at 22:00 the evening before, so one late in the evening may show on the wrong day. Check and decide on one rule
+- The month on its first days says it has changed against the month before from a day or two. Show only what's there until there are enough days, in the PDF too
+
 ## Built, but not yet proven on a real strap and iPhone
+
+New on 2 Jan:
+
+- [ ] The fall in heart rate in the first minute after a workout is the fall itself. It showed the fall as the heart rate reached and the other way round ("fell by 146, to 24 bpm" for a fall of 24). Proven in the engine's tests; look at a real workout
+- [ ] Recovery's "What moved it" shows the night's own readings next to the usual ones, before only behind the info button
+- [ ] Today lists the day's workouts, naps and log in the order they happened, each workout with its strain. Once bedtime has passed, the plan says how much sleep is left until the alarm or the usual time to get up
+- [ ] Body only calls a reading outside the normal range when the numbers shown say so too
+- [ ] Workouts of a week open from the week's page. Heart rates say bpm, distances km or mi, VO₂ max its unit, the zones include the time below them, and everything that shares has the share icon
 
 New on 29 Dec:
 

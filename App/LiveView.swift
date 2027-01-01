@@ -35,7 +35,7 @@ struct LiveView: View {
             Text(w.isPaused ? "Paused" : bpm != nil ? Say.zones[z] : live.connected ? "Waiting for your heart rate" : "Your strap isn’t connected")
                 .font(.g(28, .medium)).tracking(-0.7).frame(height: 36)
             LiveLine(w: w, h: h).frame(height: 130).padding(.top, 22)
-            Three([(String(Int(w.liveStrain.rounded())), "Strain"), (w.peakHr > 0 ? String(w.peakHr) : "–", "Highest"), (w.avgHr > 0 ? String(w.avgHr) : "–", "Average")]).padding(.top, 24)
+            Three([(String(Int(w.liveStrain.rounded())), "Strain"), (w.peakHr > 0 ? String(w.peakHr) : "–", "Highest bpm"), (w.avgHr > 0 ? String(w.avgHr) : "–", "Average bpm")]).padding(.top, 24)
             if WorkoutCatalog.sport(named: w.sport)?.isDistanceSport == true {
                 Distance(gps: model.gpsRecorder, onFoot: WorkoutCatalog.isOnFoot(w.sport), w: w).padding(.top, 14)
             }

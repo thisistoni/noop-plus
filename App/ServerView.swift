@@ -81,7 +81,7 @@ struct ServerView: View {
         Section2("AI apps")
         Row(title: "Let other AI apps read my data", sub: "For Claude or ChatGPT outside of Noop+. They can’t change anything.", first: true) {
             Toggle("Let other AI apps read my data", isOn: Binding(get: { server.remote?.mcp.on ?? false }, set: { v in Haptic.tick(); Task { await server.setAccess(v) } }))
-                .labelsHidden().tint(C.blue).disabled(server.remote == nil)
+                .labelsHidden().tint(C.ok).disabled(server.remote == nil)
         }
         ForEach(server.remote?.asks ?? []) { a in AskCard(a: a).padding(.top, 10).padding(.bottom, 8).transition(.opacity) }
         if let m = server.remote?.mcp, m.on {

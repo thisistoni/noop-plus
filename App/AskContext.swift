@@ -288,7 +288,7 @@ enum AskContext {
         if out.isEmpty { out.append("Nothing stands out: every night was recorded and long enough, little sleep debt, no long naps, readings within their normal ranges, no big strain days, nothing logged.") }
         // Said outright, so a reading that is fine today isn't taken for a cause because it differs from the last few days.
         if let r = window.first {
-            let fine = [Signal.hrv, .rhr, .resp, .temp].compactMap { s in r.value(s).flatMap { v in f.normal(s).flatMap { $0.holds(v) ? "\(s.name.prefix(1).lowercased() + s.name.dropFirst()) \(s.text(v)) \(s.unit)" : nil } } }
+            let fine = [Signal.hrv, .rhr, .resp, .temp].compactMap { s in r.value(s).flatMap { v in f.normal(s).flatMap { s.holds(v, $0) ? "\(s.name.prefix(1).lowercased() + s.name.dropFirst()) \(s.text(v)) \(s.unit)" : nil } } }
             if !fine.isEmpty { out.append("Inside their normal range today: \(list(fine)).") }
         }
         return out.joined(separator: "\n")

@@ -457,7 +457,7 @@ struct ChatsView: View {
                         .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { withAnimation(.snappy) { chat.delete(t) } } }
                 }
             }
-            if hits.isEmpty { Text("Nothing found.").font(.g(17)).foregroundStyle(C.grey) } else { Text("Hold a chat to delete it.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 14) }
+            if hits.isEmpty { Text(chat.talks.isEmpty ? "No chats yet." : "Nothing found.").font(.g(17)).foregroundStyle(C.grey) } else { Text("Hold a chat to delete it.").font(.g(15)).foregroundStyle(C.grey).padding(.top, 14) }
         }
     }
     private func when(_ d: Date) -> String {

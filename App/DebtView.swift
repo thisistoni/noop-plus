@@ -28,15 +28,19 @@ struct DebtView: View {
             let owed = store.debt() ?? 0
             Headline(value: Fmt.hm(owed), name: "Sleep debt", line: line(owed), unit: "h", info: { sheet = .debt })
             chart.padding(.top, 30)
-            Section2("How it goes away")
-            if let n = store.tonight, let b = store.bedtime {
-                Row("Sleep as planned tonight", "In bed by \(Fmt.clock(minutes: b)), for \(Fmt.hours(n.aim))", value: owed < 1 ? "Stays at 0" : word(after(owed, n)), first: true)
+            // With nothing owed and nothing building up, there's nothing to say about it going away.
+            if owed >= 1 || usual.map({ m in store.need.map { settled(owed, m, $0.minutes) >= 1 } ?? false }) ?? false {
+            Section2(owed < 1 ? "What comes next" : "How it goes away")
+            if let n = store.tonight, let b = store.bedtime, let w = store.wake {
+                // The same minutes as on Sleep and Today: from that bedtime to the wake-up, less ten to fall asleep.
+                Row("Sleep as planned tonight", "In bed by \(Fmt.clock(minutes: b)), for \(Fmt.hours(Double(((w - b - 10) % 1440 + 1440) % 1440)))", value: owed < 1 ? "Stays at 0" : word(after(owed, n)), first: true)
             }
             if let m = usual, let n = store.need {
                 let end = settled(owed, m, n.minutes)
                 Row("Go on like lately", "\(Fmt.hours(m)) a night on average", value: owed < 1 && end < 1 ? "Stays at 0" : abs(end - owed) < 10 ? "Stays the same" : end < 0.5 ? "Gone in two weeks" : "\(end < owed ? "Falls" : "Grows") to \(Fmt.hours(end))")
             }
             Text("Going to bed earlier works better than sleeping in, because your rhythm stays the same.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 12)
+            }
             if let n = store.need { NeedSection(need: n) { sheet = .learned } }
         }
         .formulaSheet($sheet)
