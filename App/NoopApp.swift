@@ -275,6 +275,7 @@ struct RootView: View {
         case .profile: ProfileView()
         case .bring: ImportView()
         case .workouts: WorkoutsView(path: path)
+        case .workoutsWeek(let n): WorkoutsView(path: path, week: n)
         case .workout(let w): WorkoutView(w: w)
         case .signal(let s): SignalView(s: s, back: tab == .body ? "Body" : "Back")
         case .ai: AIView()

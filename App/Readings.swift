@@ -28,7 +28,7 @@ struct ReadingChart: View {
     /// Steps swing a lot from day to day, so only a day far beyond the usual ones counts as outside.
     private func hot(_ v: Double) -> Bool {
         guard let n = normal else { return false }
-        return s == .steps ? v > n.high * 1.25 || v < n.low * 0.6 : !n.holds(v)
+        return s == .steps ? v > n.high * 1.25 || v < n.low * 0.6 : !s.holds(v, n)
     }
     /// Of each run of places outside the usual, the one farthest out. The newest one's value is already written above the chart.
     private var named: Set<Int> {

@@ -37,7 +37,7 @@ struct RecoveryView: View {
         for t in d.terms {
             z += t.adds
             let n = Int(DayStore.score(z).rounded())
-            out.append(.init(name: t.name, value: n == c ? "0" : Fmt.signed(Double(n - c)), from: min(c, n), to: max(c, n), color: Tint.of(t.name).base))
+            out.append(.init(name: t.name, value: n == c ? "0" : Fmt.signed(Double(n - c)), detail: t.detail, from: min(c, n), to: max(c, n), color: Tint.of(t.name).base))
             c = n
         }
         out.append(.init(name: d.name, value: "\(r)", from: 0, to: r, color: .recovery(r)))
@@ -47,14 +47,20 @@ struct RecoveryView: View {
 
 /// Each reading in its own colour, lit over the part of the scale it moved the score by.
 struct Waterfall: View {
-    struct Step: Identifiable { let name: String, value: String; let from: Int, to: Int; let color: RGB; var id: String { name } }
+    struct Step: Identifiable { let name: String, value: String; var detail = ""; let from: Int, to: Int; let color: RGB; var id: String { name } }
     let steps: [Step]
     var body: some View {
         let mid = steps.dropFirst().dropLast()
         let lo = Double((mid.map(\.from) + [steps.last!.to]).min()! - 14), hi = Double(steps.map(\.to).max()! + 4)
         ForEach(Array(steps.enumerated()), id: \.element.id) { i, s in
             VStack(alignment: .leading, spacing: 5) {
-                HStack { Text(s.name); Spacer(); Text(s.value).monospacedDigit() }.font(.g(17, .medium))
+                HStack(alignment: .firstTextBaseline) {
+                    Text(s.name).lineLimit(1)
+                    // The reading itself and the usual one, as the stages have theirs on Sleep.
+                    if !s.detail.isEmpty { Text(s.detail).font(.g(15)).foregroundStyle(C.grey).lineLimit(1).minimumScaleFactor(0.75) }
+                    Spacer(minLength: 4); Text(s.value).fixedSize()
+                }
+                .font(.g(17, .medium)).monospacedDigit()
                 DotBar(from: max(0, (Double(s.from) - lo) / (hi - lo)), to: (Double(s.to) - lo) / (hi - lo), col: s.color, order: i)
             }
             .padding(.vertical, 9).accessibilityElement(children: .combine)

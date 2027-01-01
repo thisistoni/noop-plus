@@ -71,7 +71,7 @@ struct WeekView: View {
                     .font(.g(13)).foregroundStyle(C.grey).padding(.leading, 118).padding(.top, 10).accessibilityHidden(true)
                 Section2("What stood out")
                 let f = facts(w)
-                ForEach(Array(f.enumerated()), id: \.offset) { i, x in Row(x.0, x.1, dot: x.2, first: i == 0, action: x.3) }
+                ForEach(Array(f.enumerated()), id: \.offset) { i, x in Row(x.0, x.1, dot: x.2, first: i == 0, opens: x.3 != nil, action: x.3) }
                 if f.isEmpty { Text("Not enough days yet.").font(.g(17)).foregroundStyle(C.sub) }
             }
         }
@@ -115,7 +115,7 @@ struct WeekView: View {
         if let b = d.filter({ $0.sleepMin != nil }).max(by: { $0.sleepMin! < $1.sleepMin! }), d.count > 1 { out.append(("Longest night: \(Fmt.hours(b.sleepMin!))", name(b), C.blue, { path.append(.sleep(b.offset)) })) }
         if !w.workouts.isEmpty {
             let m = w.workouts.reduce(0) { $0 + $1.minutes }
-            out.append(("\(w.workouts.count) workout\(w.workouts.count == 1 ? "" : "s")", "\(Fmt.span(m)) in all", C.amber, w.workouts.count == 1 ? { path.append(.workout(w.workouts[0])) } : { path.append(.workouts) }))
+            out.append(("\(w.workouts.count) workout\(w.workouts.count == 1 ? "" : "s")", "\(Fmt.span(m)) in all", C.amber, w.workouts.count == 1 ? { path.append(.workout(w.workouts[0])) } : { path.append(.workoutsWeek(back)) }))
         }
         let n = d.compactMap { $0.night }.map { n -> Double in let t = Date(timeIntervalSince1970: Double(n.start)); return t.timeIntervalSince(Calendar.current.startOfDay(for: t.addingTimeInterval(43_200))) / 60 }
         if n.count >= 4, let a = n.min(), let b = n.max() { out.append(("Asleep between \(Fmt.clock(minutes: Int(a))) and \(Fmt.clock(minutes: Int(b)))", b - a <= 60 ? "Very regular, that helps recovery" : "\(Fmt.span(b - a)) apart. Regular hours help recovery", C.blue, nil)) }

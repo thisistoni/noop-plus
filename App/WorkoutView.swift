@@ -101,7 +101,7 @@ struct WorkoutView: View {
             if let x {
                 if x.line.count > 2 { WorkoutChart(x: x, from: r.startTs, to: r.endTs).padding(.top, 26) }
                 let was = earlier
-                Three([(r.avgHr.map(String.init) ?? "–", "Average bpm"), (r.maxHr.map(String.init) ?? "–", "Highest"), w.minutes < 60 ? (String(Int(w.minutes.rounded())), "Minutes") : (Fmt.hm(w.minutes), "Hours")],
+                Three([(r.avgHr.map(String.init) ?? "–", "Average bpm"), (r.maxHr.map(String.init) ?? "–", "Highest bpm"), w.minutes < 60 ? (String(Int(w.minutes.rounded())), "Minutes") : (Fmt.hm(w.minutes), "Hours")],
                       notes: [r.avgHr.flatMap { Self.than(Double($0), was.compactMap { $0.avgHr.map(Double.init) }) { "\(Int($0.rounded()))" } },
                               r.maxHr.flatMap { Self.than(Double($0), was.compactMap { $0.maxHr.map(Double.init) }) { "\(Int($0.rounded()))" } },
                               Self.than(w.minutes, was.map { Workout(row: $0).minutes }) { "\(Int($0.rounded())) min" }]).padding(.top, 28)
@@ -110,15 +110,15 @@ struct WorkoutView: View {
                     Three([(UnitText.far(m), UnitText.farName),
                            onFoot ? (UnitText.pace(w.minutes * 60 / km), UnitText.paceName) : (UnitText.speed(m / (w.minutes * 60)), UnitText.speedName),
                            (r.energyKcal.map { String(Int($0.rounded())) } ?? "–", "Calories")],
-                          notes: [Self.than(m, was.compactMap(\.distanceM), still: UnitText.imperial ? 160.9 : 100) { UnitText.far($0) }]).padding(.top, 20)
+                          notes: [Self.than(m, was.compactMap(\.distanceM), still: UnitText.imperial ? 160.9 : 100) { "\(UnitText.far($0)) \(UnitText.farShort)" }]).padding(.top, 20)
                 } else if let k = r.energyKcal {
                     Three([(String(Int(k.rounded())), "Calories")]).padding(.top, 20)
                 }
                 if x.route.count > 1 { Section2("Route"); RouteShape(p: x.route) }
-                if x.zones.dropFirst().reduce(0, +) >= 0.5 { Section2("Time in each zone"); ZoneBars(zones: x.zones, resting: x.resting, highest: x.highest) }
+                if x.zones.dropFirst().reduce(0, +) >= 0.5 { Section2("Time in each zone"); ZoneBars(zones: x.zones, resting: x.resting, highest: x.highest, below: true) }
                 if let d = x.drop, d.end > d.after {
                     Section2("After you stopped")
-                    Row("Your heart rate fell by \(d.end - d.after)", "In the first minute, from \(d.end) to \(d.after) bpm. The faster, the fitter.", first: true)
+                    Row("Your heart rate fell by \(d.end - d.after) bpm", "From \(d.end) to \(d.after) in the first minute", first: true)
                 }
             }
             if mine {

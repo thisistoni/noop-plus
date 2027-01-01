@@ -30,7 +30,7 @@ struct SleepView: View {
                 let share = d.sleepMin != nil && d.night?.stages.isEmpty == false, add = offset < DayStore.editable && store.oldest > 0
                 if share || add {
                     VStack(spacing: 0) {
-                        if share { Row("Share this night") { poster = .night(d) } }
+                        if share { ShareRow("Share this night") { poster = .night(d) } }
                         if add { Row("Add missing sleep") { draft = blank(d) } }
                     }
                     .padding(.top, 24)
@@ -215,7 +215,7 @@ struct SleepView: View {
             .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
             Text("Gives you \(Fmt.span(Double(w - b - 10))), with 10 minutes to fall asleep: \(plan(n))").fixedSize(horizontal: false, vertical: true).font(.g(15)).foregroundStyle(C.grey).padding(.top, 12)
             if charge(b, w) { Text("Charge your strap before bed").font(.g(15, .medium)).foregroundStyle(C.runDownText).padding(.top, 8) }
-            if let o = store.debt() { Row("Sleep debt", o < 1 ? "Nothing owed" : store.debtFull() ? "A night’s worth, the most it counts" : "Built up over the last two weeks", value: Fmt.hours(o), opens: true, action: openDebt).padding(.top, 14) }
+            if let o = store.debt() { Row("Sleep debt", o < 1 ? (n.catchUp >= 5 && n.naps >= 5 ? "Your nap made up for it" : "Nothing owed") : store.debtFull() ? "A night’s worth, the most it counts" : "Built up over the last two weeks", value: Fmt.hours(o), opens: true, action: openDebt).padding(.top, 14) }
         }
     }
     /// Which numbers tonight's aim is made of, in the words the other pages use.

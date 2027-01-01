@@ -125,7 +125,7 @@ struct SignalIcon: View {
 /// Our own small drawings for sports, sleep and what was logged. Same grid and line as the tab bar.
 enum Glyph: String, CaseIterable {
     case run, walk, hike, bike, swim, paddle, strength, hiit, yoga, racket, ball, fight, snow, golf, dance, any
-    case moon, sun, cup, glass, drop, mark
+    case moon, sun, cup, glass, drop, meal, heat, tense, mark
 
     /// The drawing for a sport, by the words in its name. Anything without one of its own gets the flame.
     static func sport(_ name: String) -> Glyph {
@@ -148,11 +148,13 @@ enum Glyph: String, CaseIterable {
         if has("ball", "soccer", "rugby", "cricket", "hockey", "lacrosse", "hurling", "frisbee") { return .ball }
         return .any
     }
-    /// The drawing for something logged: a cup for coffee, a glass for a drink, a drop for cold water, a ring for the rest.
+    /// The drawing for something logged: a cup for coffee, a glass for a drink, a drop for cold water, a fork and knife for a meal, a ring for the rest.
     static func logged(_ tag: String) -> Glyph {
         let s = tag.lowercased()
         return s.contains("coffee") || s.contains("caffeine") || s.contains("tea") ? .cup : s.contains("alcohol") || s.contains("wine") || s.contains("beer") || s.contains("drink") ? .glass
-            : s.contains("cold") || s.contains("shower") || s.contains("swim") ? .drop : .mark
+            : s.contains("cold") || s.contains("shower") || s.contains("swim") ? .drop
+            : ["meal", "food", "dinner", "lunch", "breakfast", "snack"].contains(where: s.contains) ? .meal
+            : ["sauna", "hot bath", "steam"].contains(where: s.contains) ? .heat : ["stress", "argument"].contains(where: s.contains) ? .tense : .mark
     }
 
     var path: Path {
@@ -253,6 +255,15 @@ enum Glyph: String, CaseIterable {
             p.move(to: pt(12, 3.2)); p.addCurve(to: pt(18.2, 14.1), control1: pt(15.6, 7.5), control2: pt(18.2, 10.8))
             p.addArc(center: pt(12, 14.1), radius: 6.2, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
             p.addCurve(to: pt(12, 3.2), control1: pt(5.8, 10.8), control2: pt(8.4, 7.5)); p.closeSubpath()
+        case .meal:
+            p.move(to: pt(5, 3)); p.addLine(to: pt(5, 7.5)); p.addQuadCurve(to: pt(7.75, 10.5), control: pt(5, 10.5)); p.addQuadCurve(to: pt(10.5, 7.5), control: pt(10.5, 10.5)); p.addLine(to: pt(10.5, 3))
+            p.move(to: pt(7.75, 3)); p.addLine(to: pt(7.75, 21))
+            p.move(to: pt(17, 21)); p.addLine(to: pt(17, 3)); p.addCurve(to: pt(13.8, 11), control1: pt(14.8, 4.5), control2: pt(13.8, 7.5)); p.addLine(to: pt(13.8, 13.5)); p.addLine(to: pt(17, 13.5))
+        case .heat:
+            // Steam, rising.
+            for x in [6.5, 12, 17.5] as [CGFloat] { p.move(to: pt(x, 20)); p.addCurve(to: pt(x, 12), control1: pt(x - 3.4, 17), control2: pt(x + 3.4, 15)); p.addCurve(to: pt(x, 4), control1: pt(x - 3.4, 9), control2: pt(x + 3.4, 7)) }
+        case .tense:
+            p.move(to: pt(13.5, 2.8)); p.addLine(to: pt(5.5, 13.2)); p.addLine(to: pt(11.3, 13.2)); p.addLine(to: pt(10.3, 21.2)); p.addLine(to: pt(18.5, 10.4)); p.addLine(to: pt(12.6, 10.4)); p.closeSubpath()
         case .mark:
             p.addEllipse(in: CGRect(x: 7.5, y: 7.5, width: 9, height: 9))
         }

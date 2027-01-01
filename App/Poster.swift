@@ -191,6 +191,15 @@ struct ShareIcon: View {
     }
 }
 
+/// The same at the end of a page: the words, and the icon where the arrows stand.
+struct ShareRow: View {
+    let title: String, tap: () -> Void
+    init(_ title: String, tap: @escaping () -> Void) { self.title = title; self.tap = tap }
+    var body: some View {
+        Row(title: title, action: tap) { Image(systemName: "square.and.arrow.up").font(.system(size: 18, weight: .medium)).accessibilityHidden(true) }
+    }
+}
+
 extension View {
     func posterSheet(_ p: Binding<Poster?>) -> some View { sheet(item: p) { p in Sheet { PosterSheet(p: p) } } }
 }
@@ -239,7 +248,7 @@ private struct PosterSheet: View {
         if !numbers.isEmpty { offLine }
         HStack(alignment: .top, spacing: 18) { ForEach(Poster.Ink.allCases, id: \.self) { choice($0) } }.frame(maxWidth: .infinity).padding(.top, 18)
         Text(line).font(.g(15)).foregroundStyle(C.grey).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity).padding(.top, 12)
-        ShareLink(item: PosterFile { [p, ink, look] in p.png(ink, look) }, preview: SharePreview(p.name, image: Image(uiImage: shared ?? UIImage()))) { Text("Share") }
+        ShareLink(item: PosterFile { [p, ink, look] in p.png(ink, look) }, preview: SharePreview(p.name, image: Image(uiImage: shared ?? UIImage()))) { Label("Share", systemImage: "square.and.arrow.up") }
             .buttonStyle(Big()).padding(.top, 20)
             .task(id: Shown(ink: ink, look: look)) {
                 try? await Task.sleep(for: .milliseconds(300)); guard !Task.isCancelled else { return }
@@ -257,7 +266,7 @@ private struct PosterSheet: View {
 
     private var about: String { ink == .black ? "on black" : "in \(ink == .light ? "white" : "dark") text, \(look.photo == nil ? "see-through" : "on your photo")" }
     private var line: String {
-        guard ink.clear else { return look.photo == nil ? "The picture as it is." : "On black, without your photo." }
+        guard ink.clear else { return look.photo == nil ? " " : "On black, without your photo." }
         guard let ph = look.photo else { return "See-through, to lay on a photo in another app." }
         return ph.slack > 1 ? "On your photo. Drag it sideways to move it." : "On your photo."
     }

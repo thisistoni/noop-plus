@@ -149,8 +149,16 @@ struct WorkoutLine: View {
     var first = false
     let open: () -> Void
     var body: some View {
-        Row(w.name, "\(w.when), \(Fmt.span(w.minutes).replacingOccurrences(of: " minutes", with: " min"))",
-            value: w.row.strain.map { String(Int($0.rounded())) } ?? "", glyph: (.sport(w.row.sport), C.amber), first: first, opens: true, action: open)
+        Row(title: w.name, sub: "\(w.when), \(Fmt.span(w.minutes).replacingOccurrences(of: " minutes", with: " min"))",
+            glyph: (.sport(w.row.sport), C.amber), first: first, opens: true, action: open) { StrainValue(v: w.row.strain) }
+    }
+}
+
+/// A workout's strain at the end of its row, with its name.
+struct StrainValue: View {
+    let v: Double?
+    var body: some View {
+        if let v { HStack(alignment: .firstTextBaseline, spacing: 6) { Text("Strain").font(.g(15)).foregroundStyle(C.grey); Text("\(Int(v.rounded()))") }.fixedSize() }
     }
 }
 
@@ -219,25 +227,26 @@ struct WorkoutSquares: View {
     }
 }
 
-/// One bar for each of the five zones.
+/// One bar for each of the five zones, and with `below` one for the time under the first, so the rows add up to the whole.
 struct ZoneBars: View {
     let zones: [Double]
     var resting: Double?, highest: Double?
+    var below = false
     var body: some View {
-        let top = max(1, zones.dropFirst().max() ?? 1)
-        ForEach(1..<6, id: \.self) { i in
+        let first = below && (zones.first ?? 0) >= 0.5 ? 0 : 1, top = max(1, zones.dropFirst(first).max() ?? 1)
+        ForEach(Array(first..<6), id: \.self) { i in
             if zones.count == 6 {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(Say.zones[i]).font(.g(17, .medium))
+                        Text(i == 0 ? "Very light" : Say.zones[i]).font(.g(17, .medium))
                         if let r = resting, let h = highest, h > r {
                             let edge = { (k: Int) in Int((r + (h - r) * Double(40 + k * 10) / 100).rounded(.up)) }
-                            Text(i == 5 ? "\(edge(5)) bpm and up" : "\(edge(i)) to \(edge(i + 1) - 1) bpm").font(.g(15)).foregroundStyle(C.grey).monospacedDigit()
+                            Text(i == 0 ? "under \(edge(1)) bpm" : i == 5 ? "\(edge(5)) bpm and up" : "\(edge(i)) to \(edge(i + 1) - 1) bpm").font(.g(15)).foregroundStyle(C.grey).monospacedDigit()
                         }
                         Spacer(); Text(time(zones[i])).font(.g(17, .medium)).monospacedDigit()
                     }
                     // In dots, like the sleep stages: the longest zone fills the row.
-                    DotBar(from: 0, to: zones[i] >= 0.5 ? zones[i] / top : 0, col: RGB.zones[i], order: i - 1)
+                    DotBar(from: 0, to: zones[i] >= 0.5 ? zones[i] / top : 0, col: RGB.zones[i], order: i - first)
                 }
                 .padding(.vertical, 9).accessibilityElement(children: .combine)
             }
@@ -248,11 +257,13 @@ struct ZoneBars: View {
 
 struct WorkoutsView: View {
     @Binding var path: [Route]
+    var week: Int?                              // only those of that many weeks ago
     @EnvironmentObject private var store: DayStore
     var body: some View {
-        let months = Dictionary(grouping: store.workouts) { Fmt.string($0.start, "yyyy-MM") }.sorted { $0.key > $1.key }
-        Page { BackHeader("Training") } content: {
-            PageTitle("All workouts", store.workouts.count == 1 ? "1 workout" : "\(store.workouts.count) workouts")
+        let w = week.flatMap { store.week($0) }, all = w?.workouts ?? store.workouts
+        let months = Dictionary(grouping: all) { Fmt.string($0.start, "yyyy-MM") }.sorted { $0.key > $1.key }
+        Page { BackHeader(w == nil ? "Training" : "Back") } content: {
+            PageTitle(w?.name ?? "All workouts", all.count == 1 ? "1 workout" : "\(all.count) workouts")
             LazyVStack(spacing: 0) {
                 ForEach(months, id: \.key) { m in
                     Section2(Fmt.string(m.value[0].start, "MMMM yyyy"))
