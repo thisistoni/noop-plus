@@ -72,7 +72,7 @@ If your recovery is 97, you can see that +2.03 came from your HRV, −0.06 from 
 
 Ask a question in your own words. The answer comes first, the reason after it, with a chart drawn from your readings. Your chats stay on the phone, so you can go back to them.
 
-If you like, the AI you connected also writes the short lines under your scores, fresh in the morning and evening.
+If you like, the AI you connected also writes the short lines under your scores, fresh in the morning and evening. Each of those is tagged AI.
 
 You choose who answers: **Claude, ChatGPT, Gemini**, or a model on **your own machine** with Ollama or LM Studio. You use your own API key, and it stays in the iPhone's keychain.
 
