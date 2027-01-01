@@ -247,7 +247,7 @@ struct ShareHeartView: View {
     }
     private var status: String {
         if !live.connected { return "Connect your strap first" }
-        guard asked > 0 else { return "Saved on your strap" }          // never empty, so the page stays still when it changes
+        guard asked > 0 else { return "Works with Noop+ closed too" }          // never empty, so the page stays still when it changes
         guard let sure = live.sharing else { return late ? "Your strap didn’t answer. Try once more" : "Telling your strap" }
         return sure ? "Your strap confirmed it’s \(on ? "on" : "off")" : "Your strap didn’t confirm it. Try once more"
     }
