@@ -118,7 +118,7 @@ struct Headline: View {
                 }
             }
             .padding(.top, 4)
-            if !line.isEmpty { Text(line).font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 2) }
+            if !line.isEmpty { ScoreLine(text: line).font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 2) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -15,7 +15,7 @@ struct Hero: View {
                     }
                 }
             Text(name).font(.g(20, .medium)).padding(.top, 18)
-            Text(line).font(.g(17)).foregroundStyle(C.sub).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).padding(.top, 4)
+            ScoreLine(text: line).font(.g(17)).foregroundStyle(C.sub).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).padding(.top, 4)
         }
         .padding(.top, 24)
         .accessibilityElement(children: .contain)

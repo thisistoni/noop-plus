@@ -48,6 +48,8 @@ import UIKit
     /// Today's, while it still speaks about the numbers on screen.
     func today(_ d: Day) -> Note? { on && d.offset == 0 ? notes.first { $0.day == d.key && $0.recovery == d.recovery } : nil }
     func line(_ p: Place, _ d: Day) -> String? { today(d)?[p] }
+    /// Whether the AI wrote this line, or the app did.
+    func wrote(_ line: String) -> Bool { on && notes.contains { $0.lines.values.contains(line) } }
 
     /// Asks if it's time to. Called when Today shows and when new readings are in.
     func look(_ ai: AISettings, _ store: DayStore, _ model: AppModel) async {
@@ -135,6 +137,24 @@ import UIKit
         - Plain words, no jargon beyond the app's own names, no markdown, no emoji, no dashes inside a sentence. Times as 23:15, lengths as 6:45 h or 45 minutes. English.
         \(before.isEmpty ? "" : "- Your last headlines, so say it differently: " + before.map { "\"\($0)\"" }.joined(separator: ", ") + ".\n")- Recovery, sleep score and strain each go from 0 to 100. Recovery from 67 is recovered, 34 to 66 steady, below 34 run down. HRV is more than half of recovery. An empty field means it wasn't measured. Today's row is still growing.
         """
+    }
+}
+
+/// A line under a score, with a small "AI" before it if the AI wrote it.
+struct ScoreLine: View {
+    let text: String
+    @ObservedObject private var insights = Insights.shared
+    @ScaledMetric(relativeTo: .body) private var size = 11.0
+    @Environment(\.displayScale) private var scale
+    var body: some View {
+        if insights.wrote(text), let tag { (Text(tag).baselineOffset(-size * 0.22) + Text("\u{00A0}") + Text(text)).accessibilityLabel("Written by AI: \(text)") } else { Text(text) }
+    }
+    /// A picture, so it stands in the sentence and the sentence wraps around it.
+    private var tag: Image? {
+        let r = ImageRenderer(content: Text("AI").font(.system(size: size, weight: .semibold)).foregroundStyle(.white)
+            .padding(.horizontal, size * 0.45).padding(.vertical, size * 0.14).background(C.pill, in: RoundedRectangle(cornerRadius: size * 0.42)))
+        r.scale = scale
+        return r.cgImage.map { Image(decorative: $0, scale: scale) }
     }
 }
 

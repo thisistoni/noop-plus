@@ -222,7 +222,7 @@ private struct DayContent: View {
         return Button { Haptic.tick(); w.2() } label: {
             VStack(alignment: .leading, spacing: 5) {
                 Text(w.0).font(.g(28, .medium)).tracking(-0.7)
-                Text(w.1).font(.g(17)).foregroundStyle(C.sub)
+                ScoreLine(text: w.1).font(.g(17)).foregroundStyle(C.sub)
             }
             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
         }

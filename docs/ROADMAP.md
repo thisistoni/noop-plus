@@ -21,7 +21,7 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 
 New on 29 Dec:
 
-- [ ] With an AI connected and the switch on (off at first), it writes the short lines under the scores on Today, Recovery, Sleep and Training, in the morning and once later. The app's own lines stand there when it has none. It goes on in the background and asks again on return when cut off. Still to be seen: how the lines read over a few real days, and how often it asks
+- [ ] With an AI connected and the switch on (off at first), it writes the short lines under the scores on Today, Recovery, Sleep and Training, in the morning and once later, each with a small AI tag before it. The app's own lines stand there when it has none. It goes on in the background and asks again on return when cut off. Still to be seen: how the lines read over a few real days, and how often it asks
 - [ ] Ask and insights now see what was logged the day before each morning. Before, alcohol was compared with the morning of the same day, so the AI could miss what it did
 - [ ] The daily backup to the server rests between pieces while the app is in the background. iOS had closed the app twice for compressing a large history in one go, and each time an unfinished file stayed on the phone; those are removed before the next backup. Still to be seen: a backup in the background on the phone
 - [ ] The sentence on Today comes from the day's own numbers for everyone: the best morning in so many days, a drop since yesterday, sleep owed, a short night, two hard days or three easy ones in a row. It said "Steady. Keep it moderate" on most days
