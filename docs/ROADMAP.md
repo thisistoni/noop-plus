@@ -113,6 +113,8 @@ From before:
 
 - [ ] Alarm: a fixed one with the iPhone locked, and the iPhone ringing three minutes later
 - [ ] Alarm: a smart one that wakes early
+- [ ] The sharing page says whether the strap confirmed it, for off as well as on. To be seen with a real strap
+- A strap gives its name, live heart rate, serial number and firmware version to any device nearby, without pairing. Tried with a Mac on one MG: it also announces itself as a heart rate sensor with sharing switched off. History and events were refused without pairing; sending commands and pairing mode weren't tried. It's the strap's own firmware, Noop+ can't lock it
 - [ ] Heart rate sharing with another app (Hevy, Strava) and a gym machine
 - [ ] Buzz at a new heart rate zone, and the breathing guide
 - [ ] Recognised workouts: are they found, and is the sport right. The limit is now stricter, as a busy day looked like a workout of ten hours

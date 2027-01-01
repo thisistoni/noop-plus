@@ -194,7 +194,7 @@ struct StrapView: View {
             }
             if live.connected {
                 Section2("Strap")
-                Row("Name", "Also shown in your iPhone’s Bluetooth settings", value: live.advertisingName ?? "–", first: true) { renaming = true }
+                Row("Name", "Any phone nearby can see it", value: live.advertisingName ?? "–", first: true) { renaming = true }
                 Row("Model", value: UserDefaults.standard.string(forKey: "selectedWhoopModel") ?? "WHOOP")
                 Row("Last synced", live.backfilling ? "Reading its history now" : "", value: synced)
                 Row("Find your strap", "Makes it buzz") { model.buzzStrapOnce() }
@@ -228,10 +228,14 @@ struct ShareHeartView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var live: LiveState
     @AppStorage(PuffinExperiment.broadcastHrKey) private var on = false
+    /// How often it was switched while this page is open; what the strap said about an earlier time isn't shown.
+    @State private var asked = 0
+    @State private var late = false
     var body: some View {
         Page { BackHeader("Back") } content: {
             PageTitle("Share your heart rate", "Your strap then works like a chest strap for other apps and machines, while Noop+ keeps recording.").padding(.bottom, 14)
-            Toggle2("Share it", status, on: on, first: true) { v in on = v; live.sharing = nil; model.ble.setBroadcastHr(v) }.disabled(!live.connected).opacity(live.connected ? 1 : 0.4)
+            Toggle2("Share it", status, on: on, first: true) { v in on = v; live.sharing = nil; late = false; asked += 1; model.ble.setBroadcastHr(v) }.disabled(!live.connected).opacity(live.connected ? 1 : 0.4)
+                .task(id: asked) { if asked > 0 { try? await Task.sleep(for: .seconds(12)); if !Task.isCancelled { late = true } } }
             Section2("In the other app")
             Text("Add a Bluetooth heart rate sensor and pick \(live.advertisingName.map { "“\($0)”" } ?? "your strap"). It comes straight from the strap, so it doesn’t matter whether the app knows Noop+ or WHOOP.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true)
             Section2("Where to find it")
@@ -243,8 +247,9 @@ struct ShareHeartView: View {
     }
     private var status: String {
         if !live.connected { return "Connect your strap first" }
-        guard on else { return "" }
-        return live.sharing == nil ? "Telling your strap" : live.sharing! ? "Your strap confirmed it" : "Your strap didn’t confirm it. Try once more"
+        guard asked > 0 else { return "Saved on your strap" }          // never empty, so the page stays still when it changes
+        guard let sure = live.sharing else { return late ? "Your strap didn’t answer. Try once more" : "Telling your strap" }
+        return sure ? "Your strap confirmed it’s \(on ? "on" : "off")" : "Your strap didn’t confirm it. Try once more"
     }
 }
 
