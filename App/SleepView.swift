@@ -27,14 +27,7 @@ struct SleepView: View {
                 SleepHours(offset: offset)
                 TrendSection(score: .sleep, offset: offset)
                 if d.sleepMin != nil { week(d) }
-                let share = d.sleepMin != nil && d.night?.stages.isEmpty == false, add = offset < DayStore.editable && store.oldest > 0
-                if share || add {
-                    VStack(spacing: 0) {
-                        if share { ShareRow("Share this night") { poster = .night(d) } }
-                        if add { Row("Add missing sleep") { draft = blank(d) } }
-                    }
-                    .padding(.top, 24)
-                }
+                if offset < DayStore.editable, store.oldest > 0 { Row("Add missing sleep") { draft = blank(d) }.padding(.top, 24) }
             }
         }
         .background(Color.black.ignoresSafeArea())
@@ -59,7 +52,8 @@ struct SleepView: View {
         HStack(spacing: 0) {
             if let back { BackButton(back) } else { Text(store.day(offset).map { $0.offset == 0 ? "Last night" : $0.short } ?? "Last night").font(.g(17, .semi)).contentTransition(.numericText()) }
             Spacer(minLength: 0)
-            if back == nil { AlarmChip(open: openAlarm).padding(.trailing, 6); step(1, "Night before", false); step(-1, "Night after", true) }
+            if back == nil { AlarmChip(open: openAlarm).padding(.trailing, 4); step(1, "Night before", false); step(-1, "Night after", true) }
+            if let d = store.day(offset), d.sleepMin != nil, d.night?.stages.isEmpty == false { ShareIcon { poster = .night(d) }.padding(.leading, back == nil ? -8 : 0) }
         }
         .dynamicTypeSize(...DynamicTypeSize.large)
     }
@@ -340,7 +334,9 @@ private struct NapLine: View {
 struct DepthChart: View {
     let n: Night
     var change: (() -> Void)?
+    @EnvironmentObject private var model: AppModel
     @State private var at: Int?
+    @State private var pulse: NightPulse?        // nil while it's being read, so the page doesn't move when it's in
     private static let cols = 44
     private var stages: [String] { Self.slices(n) }
     /// The stage that fills most of each slice of the night. The sleep widget shows the same.
@@ -366,7 +362,7 @@ struct DepthChart: View {
         let st = stages, wk = woke, w = Double(n.end - n.start) / Double(Self.cols)
         Text(at.map { c in
             let t = n.start + Int(Double(c) * w), up = wk.first { $0.end > t && $0.start < t + Int(w) }
-            return "\(Fmt.clock(n.start + Int((Double(c) + 0.5) * w)))  " + (up.map { "Awake for \(max(1, ($0.end - $0.start + 30) / 60)) min" } ?? name(st[c]))
+            return "\(Fmt.clock(n.start + Int((Double(c) + 0.5) * w)))  " + (up.map { "Awake for \(max(1, ($0.end - $0.start + 30) / 60)) min" } ?? name(st[c])) + (pulse?.near(n.start + Int((Double(c) + 0.5) * w)).map { "  \($0) bpm" } ?? "")
         } ?? (wk.isEmpty ? "The lower, the deeper you slept" : "Woke up \(wk.count == 1 ? "once" : "\(wk.count) times"). The lower, the deeper you slept"))
             .font(.g(15)).foregroundStyle(at == nil ? C.grey : .white).monospacedDigit().padding(.top, 24)
         Dots("\(n.start)\(n.end)\(st.joined())") { s in
@@ -392,8 +388,29 @@ struct DepthChart: View {
         } }
         .overlay { GeometryReader { g in
             if let at { Rectangle().fill(.white.opacity(0.35)).frame(width: 1).position(x: (CGFloat(at) + 0.5) * g.size.width / 44, y: g.size.height / 2) }
-            Scrub { f in let v = f.map { min(Self.cols - 1, max(0, Int($0 * CGFloat(Self.cols)))) }; if v != at { if v != nil { Haptic.tick() }; at = v } }
+            scrub
         } }
+        // The heart rate on the same line of time, so a column and the pulse under it are the same minutes.
+        if pulse?.lines.isEmpty != true {
+            GeometryReader { g in
+                if let p = pulse {
+                    let x = { (t: Int) in CGFloat(t - n.start) / CGFloat(max(1, n.end - n.start)) * g.size.width }
+                    ForEach(Array(p.lines.enumerated()), id: \.offset) { i, l in
+                        Glow(token: "\(n.start) \(i) \(l.count)", at: l.map { CGPoint(x: x($0.ts) / max(1, g.size.width), y: p.height($0.bpm)) }, tint: Signal.rhr.tint, end: false)
+                    }
+                    if let m = p.low {
+                        let q = CGPoint(x: x(m.ts), y: (1 - p.height(m.bpm)) * g.size.height), half: CGFloat = 76
+                        Circle().fill(.white).frame(width: 9, height: 9).shadow(color: Signal.rhr.tint.color.opacity(0.9), radius: 5).position(q)
+                        Text("Lowest \(Int(m.bpm.rounded())) bpm at \(Fmt.clock(m.ts))").font(.g(13, .medium)).monospacedDigit().fixedSize()
+                            .position(x: min(max(half, q.x), g.size.width - half), y: q.y + 20)
+                    }
+                }
+                if let at { Rectangle().fill(.white.opacity(0.35)).frame(width: 1).position(x: (CGFloat(at) + 0.5) * g.size.width / 44, y: g.size.height / 2) }
+                scrub
+            }
+            .frame(height: 74).padding(.top, 18).padding(.bottom, 28).dynamicTypeSize(...DynamicTypeSize.large)
+            .accessibilityElement().accessibilityLabel(pulse?.low.map { "Heart rate in the night, lowest \(Int($0.bpm.rounded())) at \(Fmt.clock($0.ts))" } ?? "Heart rate in the night")
+        }
         HStack {
             Text(Fmt.clock(n.start)); Spacer()
             if let change { Button { Haptic.tick(); change() } label: { Text("Not right?").font(.g(13, .semi)).foregroundStyle(C.sub).padding(.horizontal, 14).frame(height: 44) }.buttonStyle(Press()).padding(.vertical, -14) }
@@ -401,6 +418,29 @@ struct DepthChart: View {
         }
         .font(.g(13)).foregroundStyle(C.grey).padding(.top, 12)
             .onChange(of: n.start) { at = nil }
+            .task(id: "\(n.start) \(n.end)") {
+                let b = await model.repo.hrBuckets(from: n.start, to: n.end, bucketSeconds: 300).map { HeartPoint(ts: $0.ts + 150, bpm: $0.bpm) }
+                if !Task.isCancelled { pulse = NightPulse(b.filter { $0.ts <= n.end }, from: n.start, to: n.end) }
+            }
+    }
+    private var scrub: some View {
+        Scrub { f in let v = f.map { min(Self.cols - 1, max(0, Int($0 * CGFloat(Self.cols)))) }; if v != at { if v != nil { Haptic.tick() }; at = v } }
     }
     private func name(_ s: String) -> String { s == "wake" ? "Awake" : s == "rem" ? "REM sleep" : s == "deep" ? "Deep sleep" : "Light sleep" }
+}
+
+/// A night's heart rate in averages of five minutes, in pieces where the strap has none, and its lowest one.
+struct NightPulse {
+    private(set) var lines: [[HeartPoint]] = [], low: HeartPoint?
+    private var bottom = 0.0, top = 1.0
+
+    /// Nothing when less than half of the night has readings.
+    init(_ b: [HeartPoint], from: Int, to: Int) {
+        guard b.count > 5, b.count * 600 >= to - from, let m = b.min(by: { $0.bpm < $1.bpm }), let h = b.max(by: { $0.bpm < $1.bpm }) else { return }
+        for p in b { if let l = lines.last?.last, p.ts - l.ts <= 900 { lines[lines.count - 1].append(p) } else { lines.append([p]) } }
+        lines.removeAll { $0.count < 2 }
+        low = m; bottom = m.bpm; top = max(m.bpm + 12, h.bpm)
+    }
+    func height(_ v: Double) -> CGFloat { CGFloat((v - bottom) / (top - bottom)) }
+    func near(_ t: Int) -> Int? { lines.joined().min { abs($0.ts - t) < abs($1.ts - t) }.flatMap { abs($0.ts - t) <= 450 ? Int($0.bpm.rounded()) : nil } }
 }

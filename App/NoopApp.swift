@@ -248,7 +248,7 @@ struct RootView: View {
     private var today: some View {
         NavigationStack(path: $path) {
             DayView(offset: 0, path: $path, openSleep: { withAnimation(.snappy(duration: 0.35)) { tab = .sleep } },
-                    openBody: { withAnimation(.snappy(duration: 0.35)) { tab = .body } }, openTraining: { withAnimation(.snappy(duration: 0.35)) { tab = .training } })
+                    openBody: { withAnimation(.snappy(duration: 0.35)) { tab = .body } })
                 .navigationDestination(for: Route.self) { go($0, $path) }
         }
     }
@@ -268,6 +268,7 @@ struct RootView: View {
         case .history: HistoryView(path: path)
         case .day(let o): DayView(offset: o, fromHistory: true, path: path)
         case .recovery(let o): RecoveryView(offset: o)
+        case .strain(let o): StrainView(offset: o, back: tab == .training ? "Training" : nil, path: path)
         case .sleep(let o): SleepView(offset: o, back: store.day(o)?.short ?? "Back", openDebt: { path.wrappedValue.append(.debt) })
         case .settings: SettingsView(path: path)
         case .strap: StrapView(path: path)
@@ -942,6 +943,7 @@ enum Debug {
             case "history": return .history
             case "day": return .day(n)
             case "recovery": return .recovery(n)
+            case "strain": return .strain(n)
             case "sleep": return .sleep(n)
             case "settings": return .settings
             case "strap": return .strap

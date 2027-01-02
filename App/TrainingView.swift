@@ -69,11 +69,10 @@ struct TrainingView: View {
         } content: {
             if let d = store.today {
                 let s = store.strain(d)
-                Hero(value: s.map { Int($0.rounded()) }, name: "Strain today", line: line(d, s ?? 0), col: .amber, aim: d.recovery == nil || store.isIll(d) ? nil : store.target(d)?.range, info: s == nil ? nil : { sheet = .strain(d) })
+                Hero(value: s.map { Int($0.rounded()) }, name: "Strain today", line: s == nil ? "It builds up as your heart works." : store.strainWords(d), col: .amber, aim: d.recovery == nil || store.isIll(d) ? nil : store.target(d)?.range, info: s == nil ? nil : { sheet = .strain(d) }, open: { path.append(.strain(0)) })
             }
             Button(model.activeWorkout == nil ? "Start a workout" : "Back to your workout") { Haptic.tick(); session.start(model) }
                 .buttonStyle(Big()).padding(.top, 28)
-            TrendSection(score: .strain)
             if !store.workouts.isEmpty {
                 Section2("Recent")
                 ForEach(Array(store.workouts.prefix(5).enumerated()), id: \.element.id) { i, w in WorkoutLine(w: w, first: i == 0) { path.append(.workout(w)) } }
@@ -111,17 +110,6 @@ struct TrainingView: View {
         if let d = Debug.squares { return d }
         #endif
         return store.workouts
-    }
-
-    private func line(_ d: Day, _ s: Double) -> String {
-        if store.isIll(d) { return "You’re ill, so there’s no target. Rest is training too." }
-        guard let r = d.recovery, let t = store.target(d)?.range else { return "It builds up as your heart works." }
-        let v = Int(s.rounded())
-        // Only while there's something left to do, and with the target of right now in it.
-        if v < t.lowerBound, let l = insights.line(.training, d), l.contains("\(t.upperBound)") { return l }
-        if r < 34 { return v > t.upperBound ? "That’s enough for today. Under \(t.upperBound) suits you." : "You’re run down. Stay under \(t.upperBound)." }
-        if v > t.upperBound { return "\(v - t.upperBound) past the \(t.lowerBound) to \(t.upperBound) that suits today. Rest now." }
-        return v >= t.lowerBound ? "Target reached. It was \(t.lowerBound) to \(t.upperBound)." : "Aim for \(t.lowerBound) to \(t.upperBound) today."
     }
 }
 
