@@ -364,7 +364,7 @@ struct DepthChart: View {
             let t = n.start + Int(Double(c) * w), up = wk.first { $0.end > t && $0.start < t + Int(w) }
             return "\(Fmt.clock(n.start + Int((Double(c) + 0.5) * w)))  " + (up.map { "Awake for \(max(1, ($0.end - $0.start + 30) / 60)) min" } ?? name(st[c])) + (pulse?.near(n.start + Int((Double(c) + 0.5) * w)).map { "  \($0) bpm" } ?? "")
         } ?? (wk.isEmpty ? "The lower, the deeper you slept" : "Woke up \(wk.count == 1 ? "once" : "\(wk.count) times"). The lower, the deeper you slept"))
-            .font(.g(15)).foregroundStyle(at == nil ? C.grey : .white).monospacedDigit().padding(.top, 24)
+            .font(.g(15)).foregroundStyle(at == nil ? C.grey : .white).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).padding(.top, 24)
         Dots("\(n.start)\(n.end)\(st.joined())") { s in
             st.enumerated().flatMap { c, q in
                 let m = q == "wake" ? 1 : q == "rem" ? 4 : q == "light" ? 7 : 12

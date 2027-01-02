@@ -191,15 +191,6 @@ struct ShareIcon: View {
     }
 }
 
-/// The same at the end of a page: the words, and the icon where the arrows stand.
-struct ShareRow: View {
-    let title: String, tap: () -> Void
-    init(_ title: String, tap: @escaping () -> Void) { self.title = title; self.tap = tap }
-    var body: some View {
-        Row(title: title, action: tap) { Image(systemName: "square.and.arrow.up").font(.system(size: 18, weight: .medium)).accessibilityHidden(true) }
-    }
-}
-
 extension View {
     func posterSheet(_ p: Binding<Poster?>) -> some View { sheet(item: p) { p in Sheet { PosterSheet(p: p) } } }
 }

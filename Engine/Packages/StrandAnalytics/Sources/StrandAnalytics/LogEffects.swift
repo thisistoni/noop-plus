@@ -60,6 +60,24 @@ public enum LogEffects {
         }
     }
 
+    /// Where one thing stands for one reading, for a list that says something about each.
+    public enum Standing: Equatable, Sendable {
+        case clear(Double)
+        /// Enough days, and no difference that's both clear and worth noticing.
+        case unclear
+        /// This many more with it, or without it, before it's compared.
+        case needs(Int), needsWithout(Int)
+        /// Logged often enough, but too few of those days have the reading.
+        case unread
+    }
+    /// `with`: how often it was logged so far, for when there's no result yet.
+    public static func standing(_ r: Result?, with: Int) -> Standing {
+        guard let r else { return with < minDays ? .needs(minDays - with) : .unread }
+        if r.nWith < minDays { return .needs(minDays - r.nWith) }
+        if r.nWithout < minDays { return .needsWithout(minDays - r.nWithout) }
+        return r.shown ? .clear(r.delta) : .unclear
+    }
+
     public static func run(_ tests: [Test], changes: [Changes] = []) -> [Result] {
         var out = tests.compactMap(one)
         for c in changes where c.values.count >= 3 {

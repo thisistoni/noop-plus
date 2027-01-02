@@ -191,7 +191,8 @@ struct AddLog: View {
     }
 }
 
-/// What each logged thing does: to the heart right after, to stress in the hours after, and to the night and morning after.
+/// What each logged thing does to one reading, in one list: the night after, or the hours right after. The title is the
+/// reading, and a tap on it picks another. Each thing opens its own page (`LoggedView`).
 struct LogView: View {
     @Binding var path: [Route]
     @EnvironmentObject private var model: AppModel
@@ -199,10 +200,12 @@ struct LogView: View {
     @ObservedObject private var notes = Moments.shared
     @ObservedObject private var tags = Tags.shared
     @ObservedObject private var spells = SpellStore.shared
+    @AppStorage("log.reading") private var reading = LogCard.Reading.sleep
     @State private var cards: [LogCard]? = LogCard.shown
     @State private var answers = false
 
     var body: some View {
+        let list = cards.map { rows($0) }
         Page {
             HStack(spacing: 0) {
                 BackButton("Back"); Spacer()
@@ -214,45 +217,132 @@ struct LogView: View {
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         } content: {
-            PageTitle("Your log", "What each thing does to your heart, your stress, your sleep and your recovery.").padding(.bottom, 6)
-            if let c = cards {
-                if c.isEmpty { Text("Nothing logged yet. Tap Coffee or anything else on Today when it happens, and it builds up here.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 10) }
-                if !c.isEmpty { LogKey().padding(.top, 22) }
-                ForEach(c) { LogCardView(c: $0) }
-                if !c.isEmpty {
-                    Text("An effect shows once it’s clearly bigger than your everyday ups and downs. Heart rate is compared with the 20 minutes before, the rest with similar days without it. Days while ill are left out.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+            if cards?.isEmpty == true {
+                PageTitle("Your log")
+                Text("Nothing logged yet. Tap Coffee or anything else on Today when it happens, and it builds up here.").font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+            } else {
+                picker
+                Text(reading.against).font(.g(17)).foregroundStyle(C.sub).fixedSize(horizontal: false, vertical: true).padding(.top, 2).padding(.bottom, 18)
+                if let list {
+                    // The side says more or less, so the colour's meaning is named, and only where there is one.
+                    if reading.better != nil { key.padding(.bottom, 14) }
+                    ForEach(list) { c in
+                        Button { Haptic.tick(); path.append(.logged(c.tag)) } label: { LogLine(c: c, reading: reading, top: top(list)) }.buttonStyle(Press())
+                    }
+                    if list.isEmpty { Text("Nothing you log has a time of day for this.").font(.g(17)).foregroundStyle(C.grey) }
                 }
             }
             Section2("More")
             Row("All entries", "Also the moments you marked on the strap", first: true, opens: true) { path.append(.moments) }
             if answers { Row("Your daily answers", "From earlier answers and imports", opens: true) { path.append(.answers) } }
         }
+        #if DEBUG
+        .onAppear { if let r = Debug.arg("--reading").flatMap(LogCard.Reading.init) { reading = r } }
+        #endif
         .task(id: "\(store.version) \(model.moments.count) \(spells.version) \(tags.order.count)") {
             guard store.loaded else { return }
             answers = !(await model.repo.journalEntries()).isEmpty
-            let all = notes.entries(model), t0 = Date()
-            // Heart rate around each entry is read once. Stress needs each earlier day worked out once: a few new ones are
-            // read before the page shows, so on most days it shows once and stays. After an update the rest follow in the
-            // background, and the page changes once, when they're all in.
-            let keys = LogCard.stressKeys(all, store), heart = await LogCard.hearts(all, model.repo)
-            var s = await store.stressLevels(keys, most: 3)
-            let stretches = spells.stretches(ill: false)
-            if cards == nil || s.owed == 0 { show(await LogCard.make(all, store, heart: heart, stress: s.days, stretches: stretches)) }
-            #if DEBUG
-            print("LOG shown in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress, \(s.owed) to read")
-            #endif
-            guard s.owed > 0 else { return }
-            while s.owed > 0, !Task.isCancelled { s = await store.stressLevels(keys, most: 20) }
-            guard !Task.isCancelled else { return }
-            show(await LogCard.make(all, store, heart: heart, stress: s.days, stretches: stretches))
-            #if DEBUG
-            print("LOG done in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress")
-            #endif
+            await LogCard.load(store, model, first: cards == nil, show)
         }
     }
-    private func show(_ c: [LogCard]) {
-        LogCard.shown = c
-        if cards == nil { cards = c } else { withAnimation(.snappy) { cards = c } }
+
+    private var picker: some View {
+        Menu {
+            Picker("Reading", selection: $reading) { ForEach(LogCard.Reading.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+        } label: {
+            HStack(spacing: 10) {
+                Text(reading.rawValue).font(.g(30, .medium)).tracking(-0.45).lineLimit(1).minimumScaleFactor(0.7)
+                Chevron(size: 16).rotationEffect(.degrees(-90)).foregroundStyle(C.grey)
+            }
+            .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }
+        .padding(.top, 2).onChange(of: reading) { Haptic.tick() }
+        .accessibilityLabel(reading.rawValue).accessibilityHint("Picks another reading").accessibilityAddTraits(.isHeader)
+    }
+    private var key: some View {
+        HStack(spacing: 16) {
+            ForEach([("Better", LogLine.better), ("Worse", LogLine.worse)], id: \.0) { t, c in HStack(spacing: 6) { Circle().fill(c.color).frame(width: 9, height: 9); Text(t) } }
+        }
+        .font(.g(15)).foregroundStyle(C.grey).accessibilityHidden(true)
+    }
+    /// The clear ones first, the biggest at the top, then the ones without a pattern, then those still to come.
+    private func rows(_ c: [LogCard]) -> [LogCard] {
+        func rank(_ s: LogEffects.Standing?) -> (Int, Double) {
+            switch s { case .clear(let d): (0, -abs(d)); case .unclear: (1, 0); case .needsWithout(let n): (2, Double(n)); case .needs(let n): (3, Double(n)); case .unread, nil: (4, 0) }
+        }
+        return c.filter { $0.standing[reading] != nil }.enumerated().sorted { a, b in
+            let x = rank(a.element.standing[reading]), y = rank(b.element.standing[reading])
+            return x != y ? x < y : a.offset < b.offset
+        }.map(\.element)
+    }
+    /// What a whole side stands for: the same for every thing on the page, and never so little that a small effect looks big.
+    private func top(_ c: [LogCard]) -> Double {
+        c.compactMap { if case .clear(let d) = $0.standing[reading] { abs(d) } else { nil } }.reduce(reading.scale, max)
+    }
+    private func show(_ c: [LogCard]) { if cards == nil { cards = c } else { withAnimation(.snappy) { cards = c } } }
+}
+
+/// One thing in the list: its name, on how many nights, the difference, and the same as dots to the left or right of a middle.
+private struct LogLine: View {
+    let c: LogCard, reading: LogCard.Reading, top: Double
+    static let better = RGB.white, worse = RGB.red
+    private static let side = 20
+    var body: some View {
+        let s = c.standing[reading] ?? .unread, d: Double? = if case .clear(let d) = s { d } else { nil }
+        let n = c.times[reading] ?? 0
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(c.tag).font(.g(17)).lineLimit(1)
+                if n > 0 { Text(reading.count(n)).font(.g(15)).foregroundStyle(C.grey).lineLimit(1).fixedSize() }
+                Spacer(minLength: 8)
+                Text(words(s)).font(.g(17, d == nil ? .regular : .medium)).foregroundStyle(d == nil ? C.grey : .white).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+            }
+            .monospacedDigit()
+            Dots("\(reading)\(d ?? 0)\(top)") { z in
+                let step = z.width / CGFloat(Self.side * 2), lit = d.map { max(1, Int((abs($0) / top * Double(Self.side)).rounded())) } ?? 0
+                let col = d.flatMap { d in reading.better.map { (d > 0) == $0 ? Self.better : Self.worse } } ?? .white
+                return [Dot(x: z.width / 2, y: z.height / 2, r: 2, c: RGB(0x939AA5))] + (1...Self.side).flatMap { i in
+                    [-1, 1].map { way in
+                        let on = i <= lit && (d ?? 0) * Double(way) > 0
+                        return Dot(x: z.width / 2 + (CGFloat(i * way)) * step * 0.98, y: z.height / 2, r: on ? 3 : 1.2, c: on ? col : .dim, delay: Double(i) * 0.012)
+                    }
+                }
+            }
+            .frame(height: 8)
+        }
+        .padding(.vertical, 12).contentShape(Rectangle()).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+    }
+    private func words(_ s: LogEffects.Standing) -> String {
+        switch s {
+        case .clear(let d): LogCard.amount(d, reading)
+        case .unclear: "No clear pattern"
+        case .needs(let n): "\(n) more \(reading.one)\(n == 1 ? "" : "s") to go"
+        case .needsWithout(let n): "\(n) more without it"
+        case .unread: "Too few readings"
+        }
+    }
+}
+
+/// Everything about one logged thing: the days it was on, and what it does to each reading.
+struct LoggedView: View {
+    let tag: String
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var store: DayStore
+    @State private var c: LogCard?
+    init(tag: String) { self.tag = tag; _c = State(initialValue: LogCard.shown?.first { $0.tag == tag }) }
+    var body: some View {
+        Page { BackHeader("Back") } content: {
+            PageTitle(tag)
+            if let c {
+                LogCardView(c: c)
+                Text("An effect shows once it’s clearly bigger than your everyday ups and downs. Heart rate is compared with the 20 minutes before, the rest with similar days without it. Days while ill are left out.").font(.g(15)).foregroundStyle(C.grey).fixedSize(horizontal: false, vertical: true).padding(.top, 24)
+            }
+        }
+        .task(id: "\(store.version) \(model.moments.count)") {
+            guard store.loaded else { return }
+            await LogCard.load(store, model, first: c == nil) { all in c = all.first { $0.tag == tag } ?? c }
+        }
     }
 }
 
@@ -266,7 +356,31 @@ struct LogCard: Identifiable {
     var missing = 0               // days with it still needed before the morning after says anything
     var days: Set<String> = []    // a lasting one: the days it was on (`yyyy-MM-dd`)
     var onNow = false
+    /// For each reading, where it stands and on how many nights, days or times that rests. None: it can't have one.
+    var standing: [Reading: LogEffects.Standing] = [:], times: [Reading: Int] = [:]
     var id: String { tag }
+
+    /// What the log can be read by. The names are the tests' (`LogEffects.Result.outcome`).
+    enum Reading: String, CaseIterable, Sendable {
+        case sleep = "Sleep score", recovery = "Recovery", hrv = "Heart rate variability", rhr = "Resting heart rate", stress = "Stress", heart = "Heart rate"
+        /// Whether higher is better. Neither for the pulse right after.
+        var better: Bool? { switch self { case .sleep, .recovery, .hrv: true; case .rhr, .stress: false; case .heart: nil } }
+        var against: String {
+            switch self {
+            case .stress: "In the four hours after, against days without it"
+            case .heart: "In the hour after, against the 20 minutes before"
+            default: "Nights after it, against nights without it"
+            }
+        }
+        var one: String { switch self { case .stress: "day"; case .heart: "time"; default: "night" } }
+        func count(_ n: Int) -> String { "\(n) \(one)\(n == 1 ? "" : "s")" }
+        var digits: Int { self == .stress ? 1 : 0 }
+        func unit(_ shown: String) -> String {
+            switch self { case .sleep, .recovery: shown.dropFirst() == "1" ? " point" : " points"; case .hrv: " ms"; case .rhr, .heart: " bpm"; case .stress: " of 3" }
+        }
+        /// The least a whole side of the dots stands for.
+        var scale: Double { switch self { case .sleep, .recovery, .hrv: 10; case .rhr: 5; case .stress: 1; case .heart: 15 } }
+    }
 
     /// A lasting one's days, when it was last on, and whether it's on now.
     struct Stretch: Sendable { let days: Set<String>, last: Date, on: Bool }
@@ -286,6 +400,27 @@ struct LogCard: Identifiable {
     @MainActor static var shown: [LogCard]?
     /// Heart rate in the hour after each entry against the 20 minutes before, by entry, once it's there.
     @MainActor private static var kept: [Double: Double] = [:]
+
+    /// Works the cards out and hands them on. Heart rate around each entry is read once. Stress needs each earlier day worked
+    /// out once: a few new ones are read before the page shows, so on most days it shows once and stays. After an update the
+    /// rest follow in the background, and the page changes once, when they're all in.
+    @MainActor static func load(_ store: DayStore, _ model: AppModel, first: Bool, _ show: ([LogCard]) -> Void) async {
+        let all = Moments.shared.entries(model), t0 = Date(), keys = stressKeys(all, store), heart = await hearts(all, model.repo)
+        var s = await store.stressLevels(keys, most: 3)
+        let stretches = SpellStore.shared.stretches(ill: false)
+        func done(_ c: [LogCard]) { guard !Task.isCancelled else { return }; shown = c; show(c) }
+        if first || s.owed == 0 { done(await make(all, store, heart: heart, stress: s.days, stretches: stretches)) }
+        #if DEBUG
+        print("LOG shown in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress, \(s.owed) to read")
+        #endif
+        guard s.owed > 0 else { return }
+        while s.owed > 0, !Task.isCancelled { s = await store.stressLevels(keys, most: 20) }
+        guard !Task.isCancelled else { return }
+        done(await make(all, store, heart: heart, stress: s.days, stretches: stretches))
+        #if DEBUG
+        print("LOG done in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, \(s.days.count) days of stress")
+        #endif
+    }
 
     /// Right after: the hour after against the 20 minutes before, each time a change of its own. The last 30 of each.
     @MainActor static func hearts(_ all: [Entry], _ repo: Repository) async -> [String: [Double]] {
@@ -349,11 +484,13 @@ struct LogCard: Identifiable {
             guard !e.isEmpty || !on.isEmpty else { continue }
             var c = LogCard(tag: tag, count: e.count, last: max(e.last?.at ?? .distantPast, lasting[tag]?.last ?? .distantPast))
             c.at = e.map(\.at); c.days = on; c.onNow = lasting[tag]?.on ?? false
+            if !e.isEmpty { c.times[.heart] = heart[tag]?.count ?? 0 }
             if let d = heart[tag], d.count >= 3 { changes.append(.init(tag: tag, outcome: "Heart rate", values: d, worth: 3)) }
             // The hours after: from the first time each day, against the same hours on days without it (`LogStress`).
             var at: [String: Int] = [:]
             for x in e { let k = Repository.localDayKey(x.at); if at[k] == nil, stress[k] != nil, !ill.contains(k) { at[k] = LogStress.slot(x.at) } }
             if !e.isEmpty {
+                c.times[.stress] = at.count
                 let tapped = Set(e.map { Repository.localDayKey($0.at) }).union(on), from = Repository.localDayKey(e[0].at)
                 let free = Set(stress.keys.filter { $0 >= from && !tapped.contains($0) && !ill.contains($0) })
                 if let s = LogStress.changes(tag: tag, at: at, days: stress, without: free, group: groups) { changes.append(s) }
@@ -362,6 +499,7 @@ struct LogCard: Identifiable {
             let with = Set(e.compactMap { morning($0.at) }).union(on).subtracting(ill)
             let first = ([e.first.map { Repository.localDayKey($0.at) }].compactMap { $0 } + [on.min()].compactMap { $0 }).min() ?? ""
             let since = Set(days.filter { $0.key >= first && !with.contains($0.key) && !ill.contains($0.key) }.map(\.key))
+            for q in [Reading.sleep, .recovery, .hrv, .rhr] { c.times[q] = with.count }
             c.missing = max(0, need - with.count)
             if c.missing == 0 {
                 for (i, o) in outcomes.enumerated() { tests.append(.init(tag: tag, outcome: o.0, with: with, without: since, values: values[i], group: groups)) }
@@ -372,16 +510,21 @@ struct LogCard: Identifiable {
         let results = LogEffects.run(tests, changes: changes)
         var out: [LogCard] = []
         for var c in cards {
+            for (q, n) in c.times {
+                let r = results.first { $0.tag == c.tag && $0.outcome == q.rawValue }
+                c.standing[q] = LogEffects.standing(r, with: n)
+                if let r, r.nWith >= LogEffects.minDays { c.times[q] = r.nWith }
+            }
             for r in results where r.tag == c.tag && r.shown {
                 let up = r.delta > 0, how = up ? "Higher" : "Lower"
                 switch r.outcome {
                 case "Heart rate":
-                    c.lines.append(.init(name: "Heart rate", short: amount(r.delta, 0), text: "\(how) in the hour after. \(r.nWith) times.", sure: true, good: nil))
+                    c.lines.append(.init(name: "Heart rate", short: amount(r.delta, .heart), text: "\(how) in the hour after. \(r.nWith) times.", sure: true, good: nil))
                 case "Stress":
-                    c.lines.append(.init(name: "Stress", short: amount(r.delta, 1), text: "\(how) in the four hours after. \(r.nWith) days with, \(r.nWithout) without.", sure: true, good: !up))
+                    c.lines.append(.init(name: "Stress", short: amount(r.delta, .stress), text: "\(how) in the four hours after. \(r.nWith) days with, \(r.nWithout) without.", sure: true, good: !up))
                 default:
                     let better = outcomes.first { $0.0 == r.outcome }?.2 ?? true
-                    c.lines.append(.init(name: r.outcome, short: amount(r.delta, 0), text: "\(how) the morning after. \(r.nWith) mornings with, \(r.nWithout) without.", sure: true, good: up == better))
+                    c.lines.append(.init(name: r.outcome, short: Reading(rawValue: r.outcome).map { amount(r.delta, $0) } ?? amount(r.delta, 0), text: "\(how) the night after. \(r.nWith) nights with, \(r.nWithout) without.", sure: true, good: up == better))
                 }
             }
             func rank(_ n: String) -> Int { n == "Heart rate" ? -2 : n == "Stress" ? -1 : outcomes.firstIndex { $0.0 == n } ?? 9 }
@@ -403,6 +546,8 @@ struct LogCard: Identifiable {
         }
     }
 
+    /// "+5 points", "−3 bpm".
+    nonisolated static func amount(_ v: Double, _ r: Reading) -> String { let a = amount(v, r.digits); return a + r.unit(a) }
     /// "+0.3", "−4": to `digits`, and one or two more when that would read as nothing.
     nonisolated static func amount(_ v: Double, _ digits: Int) -> String {
         var k = digits
@@ -418,12 +563,12 @@ private struct LogCardView: View {
         let days = Dictionary(grouping: c.at) { Repository.localDayKey($0) }
         let levels = days.mapValues { min(4, $0.count) }.merging(c.days.map { ($0, 1) }) { a, b in max(a, b) }
         VStack(alignment: .leading, spacing: 0) {
-            Section2(c.tag)
             // The same line reads a day while one is picked on the map, so nothing moves.
             Text(pick.map { said($0, days[$0] ?? []) } ?? summary)
-                .font(.g(15)).foregroundStyle(pick == nil ? C.grey : .white).lineLimit(1).minimumScaleFactor(0.7)
+                .font(.g(17)).foregroundStyle(pick == nil ? C.sub : .white).lineLimit(1).minimumScaleFactor(0.7)
             Squares(levels: levels, pick: $pick).padding(.top, 14).padding(.bottom, 6)
                 .accessibilityElement(children: .ignore).accessibilityLabel("\(c.tag) by day, last 26 weeks: on \(levels.count) day\(levels.count == 1 ? "" : "s")")
+            LogKey().padding(.top, 8).padding(.bottom, c.lines.isEmpty ? 8 : 14)
             ForEach(Array(c.lines.enumerated()), id: \.offset) { i, l in
                 Row(title: l.name, sub: l.text, first: i == 0) {
                     Text(l.short).foregroundStyle(!l.sure ? C.grey : l.good == false ? C.runDownText : .white).fixedSize()
