@@ -2,7 +2,7 @@ import StrandAnalytics
 import SwiftUI
 import WhoopStore
 
-enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), settings, strap, connect, profile, bring, workouts, workoutsWeek(Int), workout(Workout), signal(Signal), ai, server, health, journal, week(Int), moments, alerts, share, load, fitness, ecg, ecgOne(Ecg), breathe, stress, habits, answers, chats, alarm, workoutSettings, debt, month(Int), cycle, ask }
+enum Route: Hashable { case history, day(Int), recovery(Int), sleep(Int), strain(Int), settings, strap, connect, profile, bring, workouts, workoutsWeek(Int), workout(Workout), signal(Signal), logged(String), ai, server, health, journal, week(Int), moments, alerts, share, load, fitness, ecg, ecgOne(Ecg), breathe, stress, habits, answers, chats, alarm, workoutSettings, debt, month(Int), cycle, ask }
 
 /// The home page, and the same page for any past day.
 struct DayView: View {
@@ -11,14 +11,14 @@ struct DayView: View {
     @Binding var path: [Route]
     var openSleep: () -> Void = {}
     var openBody: () -> Void = {}
-    var openTraining: () -> Void = {}
     @EnvironmentObject private var store: DayStore
     @State private var small = false
     @State private var sheet: How?
+    @State private var poster: Poster?
     @ObservedObject private var door = Door.shared
 
-    init(offset: Int, fromHistory: Bool = false, path: Binding<[Route]>, openSleep: @escaping () -> Void = {}, openBody: @escaping () -> Void = {}, openTraining: @escaping () -> Void = {}) {
-        self.openSleep = openSleep; self.openBody = openBody; self.openTraining = openTraining
+    init(offset: Int, fromHistory: Bool = false, path: Binding<[Route]>, openSleep: @escaping () -> Void = {}, openBody: @escaping () -> Void = {}) {
+        self.openSleep = openSleep; self.openBody = openBody
         _offset = State(initialValue: offset); self.fromHistory = fromHistory; _path = path
     }
 
@@ -27,12 +27,13 @@ struct DayView: View {
             let s = y > 250
             if s != small { withAnimation(.easeOut(duration: 0.2)) { small = s } }
         }) { header } content: {
-            if store.loaded, let d = store.day(offset) { DayContent(d: d, path: $path, sheet: $sheet, openSleep: openSleep, openBody: openBody, openTraining: openTraining).transition(.opacity) }      // no "Connect your strap" while the history is still being read
+            if store.loaded, let d = store.day(offset) { DayContent(d: d, path: $path, sheet: $sheet, openSleep: openSleep, openBody: openBody).transition(.opacity) }      // no "Connect your strap" while the history is still being read
         }
         .onChange(of: door.log, initial: true) { if !fromHistory, door.log != nil, offset != 0 { withAnimation(.snappy(duration: 0.35)) { offset = 0 } } }
         .task(id: [offset, store.version]) { if store.day(offset).map({ store.details[$0.key] == nil }) ?? false { await store.loadDetail(offset, join: true) } }
-        .formulaSheet($sheet)
+        .formulaSheet($sheet).posterSheet($poster)
         #if DEBUG
+        .task { if Debug.arg("--poster-sheet") == "rings" { try? await Task.sleep(for: .seconds(3)); poster = store.day(offset).flatMap { Poster.day($0, store) } } }
         .onReceive(NotificationCenter.default.publisher(for: Debug.film)) { n in
             if !fromHistory, let o = n.object as? Int, o >= 0 { withAnimation(.snappy(duration: 0.35)) { offset = o } }
         }
@@ -43,9 +44,9 @@ struct DayView: View {
         HStack(spacing: 0) {
             if fromHistory { BackButton("History") } else {
                 Button { Haptic.tick(); path.append(.history) } label: {
-                    HStack(spacing: 7) {
-                        Text(store.day(offset)?.short ?? "Today").font(.g(17, .semi)).contentTransition(.numericText())
-                        Chevron(size: 13).rotationEffect(.degrees(-90))
+                    HStack(spacing: 8) {
+                        Image(systemName: "calendar").font(.system(size: 18, weight: .medium))
+                        Text(store.day(offset)?.short ?? "Today").font(.g(17, .semi)).contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .frame(height: 44)
                 }
@@ -59,6 +60,7 @@ struct DayView: View {
                         Text(store.day(offset)?.short ?? "").font(.g(17, .semi)).frame(width: 96).contentTransition(.numericText())
                     }
                     step(-1, "Day after", flip: true)
+                    share
                     if !fromHistory { StrapBadge { path.append(.strap) } }
                 }
                 .opacity(small ? 0 : 1).allowsHitTesting(!small).accessibilityHidden(small)
@@ -68,7 +70,7 @@ struct DayView: View {
             }
             if !fromHistory {
                 Button { Haptic.tick(); path.append(.settings) } label: {
-                    Image(systemName: "gearshape").font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44, alignment: .trailing)
+                    Image(systemName: "gearshape").font(.system(size: 20, weight: .medium)).frame(width: 36, height: 44, alignment: .trailing)
                 }
                 .buttonStyle(Press()).accessibilityLabel("Settings")
             }
@@ -76,10 +78,16 @@ struct DayView: View {
         .dynamicTypeSize(...DynamicTypeSize.large)
     }
 
+    private var share: some View {
+        let p = store.day(offset).flatMap { Poster.day($0, store) }
+        return Button { Haptic.tick(); poster = p } label: { Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .medium)).frame(width: 36, height: 44).offset(y: -1) }
+            .buttonStyle(Press()).foregroundStyle(p == nil ? Color(hex: 0x3B4049) : .white).disabled(p == nil).accessibilityLabel("Share as a picture")
+    }
+
     private func step(_ by: Int, _ label: String, flip: Bool) -> some View {
         let to = offset + by, ok = to >= (fromHistory ? 1 : 0) && to <= store.oldest
         return Button { Haptic.tick(); withAnimation(.snappy(duration: 0.35)) { offset = to } } label: {
-            Chevron(flip: flip).frame(width: 40, height: 44)
+            Chevron(flip: flip).frame(width: 36, height: 44)
         }
         .buttonStyle(Press()).foregroundStyle(ok ? .white : Color(hex: 0x3B4049)).disabled(!ok).accessibilityLabel(label)
     }
@@ -121,7 +129,7 @@ struct StrapBadge: View {
                 Image(systemName: "applewatch.side.right").font(.system(size: 17)).hidden().overlay { StrapGlyph() }
                 Text(pct.map { "\(Int($0.rounded()))%" } ?? "–").font(.g(15, .medium)).monospacedDigit()
             }
-            .frame(width: 70, height: 44, alignment: .trailing).foregroundStyle(live.isCharging ? C.ok : (pct ?? 100) < 15 ? C.runDownText : live.connected ? .white : C.grey)
+            .frame(width: 64, height: 44, alignment: .trailing).foregroundStyle(live.isCharging ? C.ok : (pct ?? 100) < 15 ? C.runDownText : live.connected ? .white : C.grey)
         }
         .buttonStyle(Press())
         .accessibilityLabel(pct.map { "Strap battery \(Int($0.rounded())) percent\(live.isCharging ? ", charging" : $0 < 15 ? ", low" : "")" } ?? "Strap, not connected")
@@ -144,11 +152,10 @@ private struct DayContent: View {
     @Binding var path: [Route]
     @Binding var sheet: How?
     let openSleep: () -> Void
-    let openBody: () -> Void, openTraining: () -> Void
+    let openBody: () -> Void
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var model: AppModel
-    @State private var poster: Poster?
     @ObservedObject private var insights = Insights.shared
 
     private var strain: Double? { store.strain(d) }
@@ -161,16 +168,11 @@ private struct DayContent: View {
         if store.oldest == 0, d.isEmpty {
             Row("Bring your history", "From a Noop backup, WHOOP, Apple Health and others", opens: true) { path.append(.bring) }.padding(.top, 24)
         }
-        if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d, openBody: openBody) { path.append(.stress) } }
+        if d.offset == 0 { TodayCard(path: $path, openBody: openBody); plan; RightNow(d: d) { path.append(.stress) } }
         if d.offset < 31, store.oldest > 0 { LogChips(d: d, path: $path) }
+        YourDay(d: d, path: $path)
         if store.latest(.steps) != nil { StepsRow(d: d) { path.append(.signal(.steps)) } }
         DayChart(d: d, path: $path)
-        if let p = Poster.day(d, store) {
-            ShareRow("Share this day") { poster = p }.padding(.top, 24).posterSheet($poster)
-                #if DEBUG
-                .task { if Debug.arg("--poster-sheet") == "rings" { try? await Task.sleep(for: .seconds(3)); poster = p } }
-                #endif
-        }
     }
 
     // MARK: The three scores
@@ -185,7 +187,7 @@ private struct DayContent: View {
                 if d.sleepMin != nil || d.offset > 0 { path.append(.sleep(d.offset)) } else { openSleep() }
             }
             tile(strain.map { Int($0.rounded()) }, .amber, "Strain", strainNote, aim: d.offset == 0 && d.recovery != nil ? target : nil, order: 2) {
-                if d.offset == 0 { openTraining() } else if strain != nil { sheet = .strain(d) }
+                path.append(.strain(d.offset))
             }
         }
         .padding(.top, 12).dynamicTypeSize(...DynamicTypeSize.large)
@@ -262,18 +264,16 @@ private struct DayContent: View {
     @ViewBuilder private var plan: some View {
         // Once the day's strain is done, the headline has said so.
         let done = target.map { t in Int((strain ?? 0).rounded()) >= (d.recovery ?? 0 < 34 ? t.upperBound : t.lowerBound) } ?? true
-        let bed = store.bedtime, ill = store.isIll(d), train = !done || (target != nil && model.activeWorkout != nil)
+        let bed = store.bedtime, ill = store.isIll(d), train = !done
         if train || bed != nil || ill {
             Section2("Today’s plan")
             if ill {
                 Row("Rest while you’re ill", "No strain target until you’re better. Tap Ill in your log to end it.", first: true)
             }
             if train, let t = target, let r = d.recovery {
-                Row(title: r >= 67 ? "Train hard" : r >= 34 ? "Train moderately" : "Keep it light",
-                    sub: r < 34 ? "Stay under a strain of \(t.upperBound)" : "A strain of \(t.lowerBound) to \(t.upperBound) suits today", first: true,
-                    action: { session.start(model) }) {
-                    Text(model.activeWorkout == nil ? "Start" : "Open").font(.g(15, .semi)).padding(.horizontal, 16).frame(height: 36).background(C.pill, in: Capsule())
-                }
+                let v = Int((strain ?? 0).rounded())
+                Row(r < 34 ? "Keep it light" : v < 5 ? "Get to a strain of \(t.lowerBound)" : "\(t.lowerBound - v) more strain to your target",
+                    r < 34 ? "Stay under a strain of \(t.upperBound)" : store.session(d) ?? "A strain of \(t.lowerBound) to \(t.upperBound) suits today", first: true, opens: true) { path.append(.strain(0)) }
             }
             if let b = bed, let w = store.wake {
                 let day = Calendar.current.dateComponents([.hour, .minute], from: Date()), now = (day.hour ?? 0) * 60 + (day.minute ?? 0)
@@ -289,7 +289,7 @@ private struct DayContent: View {
 
 private struct RightNow: View {
     let d: Day
-    let openBody: () -> Void, openStress: () -> Void
+    let openStress: () -> Void
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var live: LiveState
     @EnvironmentObject private var model: AppModel
@@ -299,12 +299,8 @@ private struct RightNow: View {
             let bpm = live.connected ? model.bpm ?? live.heartRate : nil
             item(bpm.map(String.init), "Heart rate, bpm", beat: bpm)
             if let s = store.details[d.key]?.stress { Button { Haptic.tick(); openStress() } label: { item(s < 1 ? "Low" : s < 2 ? "Medium" : "High", "Stress", opens: true) }.buttonStyle(Press()) }
-            if let b = body_ { Button { Haptic.tick(); openBody() } label: { item(b, "Body", opens: true) }.buttonStyle(Press()) }
         }
         .padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.xLarge)
-    }
-    private var body_: String? {
-        store.latest(.hrv).map { $0.day.offset < 2 } ?? false && store.normal(.hrv) != nil ? (store.unusualNow().isEmpty ? "Normal" : "Unusual") : nil
     }
     private func item(_ v: String?, _ n: String, beat: Int?? = .none, opens: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -501,13 +497,82 @@ private struct UsualLine: Shape {
     func path(in rect: CGRect) -> Path { Curve(p).path }
 }
 
+/// What happened on the day, in order: the night, workouts, naps and what was logged, and the way to add a workout.
+private struct YourDay: View {
+    let d: Day
+    @Binding var path: [Route]
+    @EnvironmentObject private var store: DayStore
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var session: Session
+    @State private var open: Marked?
+
+    private enum Event {
+        case workout(Workout), moment(Date), night(Night, Double), nap(Night)
+        var start: Int { switch self { case .workout(let w): w.row.startTs; case .moment(let m): Int(m.timeIntervalSince1970); case .night(let n, _), .nap(let n): n.start } }
+        var id: String {
+            switch self {
+            case .workout(let w): "w\(w.id)"
+            case .moment(let m): "m\(m.timeIntervalSince1970)"
+            case .night(let n, _): "s\(n.start)"
+            case .nap(let n): "n\(n.start)"
+            }
+        }
+    }
+    /// From midnight on, and until now on a day that isn't over. The night and naps belong to the day they ended on.
+    private var events: [Event] {
+        let a = Calendar.current.startOfDay(for: d.date), b = d.offset == 0 ? Date() : Calendar.current.date(byAdding: .day, value: 1, to: a) ?? a
+        var e: [Event] = store.workouts.filter { $0.start >= a && $0.start < b }.map { .workout($0) } + model.moments.filter { $0 >= a && $0 < b }.map { .moment($0) } + d.naps.map { .nap($0) }
+        if let m = d.sleepMin, let n = d.night { e.append(.night(n, m)) }
+        return e.sorted { $0.start < $1.start }
+    }
+    private func times(_ a: Int, _ b: Int) -> String { "\(Fmt.clock(a)) to \(Fmt.clock(b))" }
+
+    var body: some View {
+        let e = events
+        if !e.isEmpty || d.offset == 0 {
+            Section2(d.offset == 0 ? "Your day" : "That day")
+            VStack(spacing: 0) {
+                ForEach(Array(e.enumerated()), id: \.element.id) { i, x in
+                    switch x {
+                    case .workout(let w):
+                        Row(title: w.name, sub: times(w.row.startTs, w.row.endTs), glyph: (.sport(w.row.sport), C.amber), first: i == 0, opens: true, action: { path.append(.workout(w)) }) { StrainValue(v: w.row.strain) }
+                    case .moment(let m): MomentRow(at: m, first: i == 0) { open = Marked(at: m) }
+                    case .night(let n, let min):
+                        Row("Slept \(Fmt.hours(min))", times(n.start, n.end), glyph: (.moon, C.blue), first: i == 0, opens: true) { path.append(.sleep(d.offset)) }
+                    case .nap(let n):
+                        Row("Napped \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", times(n.start, n.end), glyph: (.moon, C.blue), first: i == 0, opens: true) { path.append(.sleep(d.offset)) }
+                    }
+                }
+            }
+            .sheet(item: $open) { m in Sheet { MomentSheet(mark: m) } }
+            HStack(spacing: 10) {
+                if d.offset == 0 { Button(model.activeWorkout == nil ? "Start a workout" : "Back to it") { Haptic.tick(); session.start(model) } }
+                Button("Add a workout") { Haptic.tick(); session.draft = blank }
+            }
+            .buttonStyle(Halves()).padding(.top, 12)
+        }
+    }
+    /// An hour that ended half an hour ago, or at six in the evening on an earlier day.
+    private var blank: Draft {
+        let end = d.offset == 0 ? Date().addingTimeInterval(-1800) : Calendar.current.date(bySettingHour: 18, minute: 0, second: 0, of: d.date) ?? d.date
+        return Draft(kind: .new, start: end.addingTimeInterval(-3600), end: end, sport: store.workouts.first.map { Say.sport($0.row.sport) }.flatMap { $0 == "Workout" ? nil : $0 } ?? "Strength")
+    }
+}
+
+/// Two quiet buttons side by side.
+private struct Halves: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.g(16, .medium)).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity).frame(height: 48)
+            .background(C.card, in: Capsule()).opacity(configuration.isPressed ? 0.6 : 1).animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
 /// Heart rate in columns: bright up to the average, faint up to the highest reading.
 private struct DayChart: View {
     let d: Day
     @Binding var path: [Route]
     @EnvironmentObject private var store: DayStore
     @EnvironmentObject private var model: AppModel
-    @State private var open: Marked?
     @State private var at: Int?
     @State private var zoom = Zoom.day
     @State private var from = 0                  // where the zoomed-in part starts
@@ -515,7 +580,6 @@ private struct DayChart: View {
     @State private var touched: Int?             // the time last looked at, so zooming in goes there
     private static let axis: CGFloat = 34
 
-    private var marks: [Date] { model.moments.filter { $0.timeIntervalSince1970 >= Double(x.from) && $0.timeIntervalSince1970 < Double(x.from + 86_400) && x.from > 0 }.sorted() }
     private var x: DayDetail { store.details[d.key] ?? DayDetail() }
     private var w: HeartWindow { zoom == .day ? x.heart : near ?? x.heart }
 
@@ -622,22 +686,7 @@ private struct DayChart: View {
         .frame(height: 18).padding(.top, 12).dynamicTypeSize(...DynamicTypeSize.large).accessibilityHidden(true)
         }
 
-        VStack(spacing: 0) {
-            ForEach(events(x), id: \.id) { e in
-                switch e {
-                case .workout(let w):
-                    Row(title: Say.sport(w.sport), sub: "\(when(w.startTs))\(Fmt.clock(w.startTs)) to \(Fmt.clock(w.endTs))",
-                        glyph: (.sport(w.sport), C.amber), opens: true, action: { path.append(.workout(Workout(row: w))) }) { StrainValue(v: w.strain) }
-                case .moment(let m): MomentRow(at: m) { open = Marked(at: m) }
-                case .night(let n, let min):
-                    Row("Slept \(Fmt.hours(min))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue), opens: true) { path.append(.sleep(d.offset)) }
-                case .nap(let n):
-                    Row("Napped \(n.asleepMin < 59.5 ? Fmt.span(n.asleepMin) : Fmt.hours(n.asleepMin))", "\(Fmt.clock(n.start)) to \(Fmt.clock(n.end))", glyph: (.moon, C.blue), opens: true) { path.append(.sleep(d.offset)) }
-                }
-            }
-        }
-        .padding(.top, 14)
-        .sheet(item: $open) { m in Sheet { MomentSheet(mark: m) } }
+        Color.clear.frame(height: 0)
         .onChange(of: d.key) { at = nil; touched = nil; zoom = .day; near = nil }
         #if DEBUG
         .task {
@@ -652,27 +701,6 @@ private struct DayChart: View {
             let h = await store.heart(d, zoom, from: from, workouts: x.workouts)
             if !Task.isCancelled { near = h }
         }
-    }
-    /// The day's events in the order they happened, as the chart above shows them from left to right.
-    private enum Event {
-        case workout(WorkoutRow), moment(Date), night(Night, Double), nap(Night)
-        var start: Int { switch self { case .workout(let w): w.startTs; case .moment(let m): Int(m.timeIntervalSince1970); case .night(let n, _), .nap(let n): n.start } }
-        var id: String {
-            switch self {
-            case .workout(let w): "w\(w.startTs)\(w.sport)"
-            case .moment(let m): "m\(m.timeIntervalSince1970)"
-            case .night(let n, _): "s\(n.start)"
-            case .nap(let n): "n\(n.start)"
-            }
-        }
-    }
-    private func events(_ x: DayDetail) -> [Event] {
-        var e: [Event] = x.workouts.map { .workout($0) } + marks.map { .moment($0) } + d.naps.map { .nap($0) }
-        if let m = d.sleepMin, let n = d.night { e.append(.night(n, m)) }
-        return e.sorted { $0.start < $1.start }
-    }
-    private func when(_ ts: Int) -> String {
-        d.offset == 0 && !Calendar.current.isDateInToday(Date(timeIntervalSince1970: TimeInterval(ts))) ? "Yesterday, " : ""
     }
     private func read(_ x: DayDetail, _ w: HeartWindow, _ hap: Happened) -> AttributedString {
         let step = w.zoom.step

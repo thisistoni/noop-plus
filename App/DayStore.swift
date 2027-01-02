@@ -157,6 +157,8 @@ struct DayDetail {
     var liveStrain: Double?
     var zones: [Double] = []                 // minutes: below zone 1, then zones 1 to 5
     var resting = 60.0, highest = 190.0
+    var built: StrainThroughDay.Result?      // how the strain came together, from midnight on
+    var own: [WorkoutRow] = []               // the workouts of the day itself, from midnight to midnight
     var stress: Double?
     var steps: Int?                          // counted fresh for today, the saved number can be an hour old
     var stepLine: StepsThroughDay.Curve?     // today's steps through the day, from the same samples as `steps`
@@ -280,7 +282,10 @@ final class DayStore: ObservableObject {
                      strains: before.prefix(3).map { x in whole(x.flatMap { strain($0) }) }, asleepMin: d.sleepMin, needMin: d.book?.need.minutes, debtMin: d.offset == 0 ? debt() ?? 0 : 0)
     }
     func strain(_ d: Day) -> Double? {
-        StrainScorer.effectiveEffort(live: d.offset == 0 ? details[d.key]?.liveStrain : nil, stored: d.strain)
+        #if DEBUG
+        if d.offset == 0, let v = Debug.arg("--demo-strain").flatMap(Double.init) { return v }
+        #endif
+        return StrainScorer.effectiveEffort(live: d.offset == 0 ? details[d.key]?.liveStrain : nil, stored: d.strain)
     }
 
     // MARK: Days
@@ -344,6 +349,12 @@ final class DayStore: ObservableObject {
         // `--demo-gap 0:off,2:charging,4:battery` takes those days' nights away, as if the strap had seen none. `nap` leaves the naps.
         for (o, g) in Self.demoGaps where built.indices.contains(o) {
             let d = built[o]; built[o] = Day(key: d.key, offset: o, date: d.date, metric: nil, night: nil, naps: g == "nap" ? d.naps : [], recovery: nil, hrvNormal: nil, hrvMorning: nil, terms: [])
+        }
+        #endif
+        #if DEBUG
+        // `--demo-recovery 72`: this morning's recovery, to see what the day asks for then.
+        if let r = Debug.arg("--demo-recovery").flatMap(Int.init) {
+            let d = built[0]; built[0] = Day(key: d.key, offset: 0, date: d.date, metric: d.metric, night: d.night, naps: d.naps, recovery: r, hrvNormal: d.hrvNormal, hrvMorning: d.hrvMorning, terms: [])
         }
         #endif
         days = built
@@ -662,10 +673,13 @@ final class DayStore: ObservableObject {
         let hr = await repo.hrSamples(from: a, to: b, limit: 200_000)
         let rest = resting(d), top = highest, sex = profile.sex
         x.resting = rest; x.highest = top
-        let r = await Task.detached(priority: .userInitiated) { () -> (Double?, [Double]) in
-            (StrainScorer.strain(hr, maxHR: top, restingHR: rest, method: .edwards, sex: sex), Self.zoneMinutes(hr, rest: rest, top: top))
+        x.own = allRows.filter { $0.endTs > a && $0.startTs <= b && Self.counts($0) }.sorted { $0.startTs < $1.startTs }
+        let spans = x.own.map { $0.startTs..<max($0.startTs + 1, $0.endTs) }, quarters = StepsThroughDay.marks(day: d.date, calendar: .current)
+        let r = await Task.detached(priority: .userInitiated) { () -> (Double?, [Double], StrainThroughDay.Result?) in
+            (StrainScorer.strain(hr, maxHR: top, restingHR: rest, method: .edwards, sex: sex), Self.zoneMinutes(hr, rest: rest, top: top),
+             StrainThroughDay.make(hr, marks: quarters, until: b, workouts: spans, restingHR: rest, maxHR: top))
         }.value
-        x.liveStrain = r.0; x.zones = r.1
+        x.liveStrain = r.0; x.zones = r.1; x.built = r.2
         if o == 0 { x.stress = details[d.key].map(\.stress) ?? Self.lastStress }
         if o == 0, let s = await repo.storeHandle(), let t = try? await s.stepSamples(deviceId: repo.deviceId, from: a, to: b, limit: 120_000) {
             let per = max(profile.stepTicksPerStep, 0.5), m = StepsThroughDay.marks(day: d.date, calendar: .current)

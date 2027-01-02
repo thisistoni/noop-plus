@@ -46,6 +46,8 @@ struct Glow: View {
     var big = true
     /// The point under the finger.
     var pick: Int?
+    /// The newest point lights up. Not for a stretch that's over, like a night.
+    var end = true
     /// Another line to measure this one against, 0 to 1 like `at`. The field of dots ends a little above it and never goes on
     /// under it, so the dots show how far this line is ahead, and two kinds of dots never mix.
     var lane: [CGPoint] = []
@@ -146,7 +148,7 @@ struct Glow: View {
                     Rectangle().fill(.black.opacity(0.62)).frame(width: max(0, g.size.width - q.x + pad), height: g.size.height + 2 * edge).offset(x: q.x, y: -edge)
                     Rectangle().fill(LinearGradient(colors: [.white.opacity(0), .white.opacity(0.7), .white.opacity(0)], startPoint: .top, endPoint: .bottom)).frame(width: 1, height: g.size.height + 2 * edge).position(x: q.x, y: g.size.height / 2)
                     light(heat(q.y, g.size.height) > 0, 6).position(q)
-                } else if let q = p.last {
+                } else if end, let q = p.last {
                     light(heat(q.y, g.size.height) > 0, big ? 6 : 4.2).position(q).opacity(lit ? 1 : 0).scaleEffect(lit ? 1 : 0.3, anchor: UnitPoint(x: q.x / max(1, g.size.width), y: q.y / max(1, g.size.height)))
                 }
             }

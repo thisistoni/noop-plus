@@ -4,9 +4,10 @@ import SwiftUI
 /// Week, month or year, under a chart.
 struct RangePicker: View {
     @Binding var days: Int
+    var year = true
     var body: some View {
         HStack(spacing: 0) {
-            ForEach([(7, "Week"), (30, "Month"), (365, "Year")], id: \.0) { n, t in
+            ForEach([(7, "Week"), (30, "Month"), (365, "Year")].filter { year || $0.0 < 365 }, id: \.0) { n, t in
                 Button { Haptic.tick(); days = n } label: {
                     Text(t).font(.g(15, .semi)).frame(maxWidth: .infinity).frame(height: 44)
                         .background(days == n ? .white : .clear, in: Capsule()).foregroundStyle(days == n ? .black : C.grey)
@@ -155,6 +156,40 @@ struct TrendSection: View {
                 .onAppear { if let r = Debug.arg("--range").flatMap({ Int($0) }) { days = r }; if let k = Debug.arg("--pick").flatMap({ Int($0) }) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { at = k } } }
             #endif
         }
+    }
+}
+
+/// Stress over a week or a month: each day's average, in the colours of the day chart. A year would take reading a year of
+/// heart rate second by second. Today is drawn but not counted, as it isn't over.
+struct StressOverTime: View {
+    /// By days ago; what isn't read yet is missing. `done` once everything for two months is in.
+    let days: [Int: StressTrend.Day], done: Bool
+    @EnvironmentObject private var store: DayStore
+    @AppStorage("trend.days") private var range = 30
+    @State private var at: Int?
+    private var count: Int { min(30, range) }
+
+    static func tint(_ v: Double) -> RGB { v < 1 ? .slate : v < 2 ? .white : .red }
+    private func title(_ t: StressTrend?, _ s: Stretch) -> String {
+        guard let c = t?.change, let same = t?.isSteady, done else { return "Stress over time" }
+        return same ? "Stress is steady this \(s.word)" : "Stress is \(c > 0 ? "up" : "down") \(String(format: "%.1f", abs(c))) this \(s.word)"
+    }
+    private func one(_ v: Double?) -> String { v.map { String(format: "%.1f", $0) } ?? "–" }
+
+    var body: some View {
+        let s = Stretch(days: count, offset: 0, oldest: store.oldest), t = StressTrend(now: (0..<count).map { $0 == 0 ? nil : days[$0] }, before: (count..<2 * count).map { days[$0] })
+        let b = (0..<count).compactMap { i in days[s.back(i).lowerBound]?.average.map { Columns.Bar(i: i, v: $0, col: Self.tint($0)) } }
+        Section2(title(t, s))
+        Group {
+            if let x = at.flatMap({ a in b.first { $0.i == a } }) { Text("\(s.said(x.i)), \(one(x.v))\(s.back(x.i).lowerBound == 0 ? " so far" : "")").foregroundStyle(.white) }
+            else { HStack(spacing: 16) { ForEach([("Low", 0.0), ("Medium", 1), ("High", 2)], id: \.0) { n, v in HStack(spacing: 6) { Circle().fill(Self.tint(v).color).frame(width: 9, height: 9); Text(n) } } } }
+        }
+        .font(.g(15)).foregroundStyle(C.grey).monospacedDigit().lineLimit(1).frame(height: 20).dynamicTypeSize(...DynamicTypeSize.large)
+        Columns(bars: b, count: s.count, top: 3, grid: [0, 1, 2, 3].map { (Double($0), "\($0)") }, ticks: s.ticks, at: $at).padding(.top, 20)
+            .accessibilityElement().accessibilityLabel("\(title(t, s)). Average \(one(t?.average)) of 3.")
+            .onChange(of: range) { at = nil }
+        RangePicker(days: Binding(get: { count }, set: { range = $0 }), year: false).padding(.top, 12)
+        Three([(done ? one(t?.average) : "–", "Average"), (done ? one(t?.before) : "–", "\(s.word.capitalized) before"), (done ? t.map { "\(Int(($0.measured * 100).rounded()))%" } ?? "–" : "–", "Of waking time measured")]).padding(.top, 20)
     }
 }
 

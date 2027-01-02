@@ -180,7 +180,7 @@ struct RootView: View {
             }
             // `--demo-pack 64`: a battery pack on the strap, that full.
             if let b = Debug.arg("--demo-pack").flatMap(Double.init) { model.live.packSocPct = b }
-            if CommandLine.arguments.contains("--demo-log") || CommandLine.arguments.contains("--demo-habit") { Debug.log(model) }
+            if CommandLine.arguments.contains("--demo-log") || CommandLine.arguments.contains("--demo-habit") { Debug.log(model, store) }
             // `--take-off "Sauna,Night shift"` and `--put-back …`: the list of things to log, without tapping.
             for t in (Debug.arg("--take-off") ?? "").split(separator: ",") { Tags.shared.remove(String(t)) }
             for t in (Debug.arg("--put-back") ?? "").split(separator: ",") { Tags.shared.back(String(t)) }
@@ -248,7 +248,7 @@ struct RootView: View {
     private var today: some View {
         NavigationStack(path: $path) {
             DayView(offset: 0, path: $path, openSleep: { withAnimation(.snappy(duration: 0.35)) { tab = .sleep } },
-                    openBody: { withAnimation(.snappy(duration: 0.35)) { tab = .body } }, openTraining: { withAnimation(.snappy(duration: 0.35)) { tab = .training } })
+                    openBody: { withAnimation(.snappy(duration: 0.35)) { tab = .body } })
                 .navigationDestination(for: Route.self) { go($0, $path) }
         }
     }
@@ -268,6 +268,7 @@ struct RootView: View {
         case .history: HistoryView(path: path)
         case .day(let o): DayView(offset: o, fromHistory: true, path: path)
         case .recovery(let o): RecoveryView(offset: o)
+        case .strain(let o): StrainView(offset: o, back: tab == .training ? "Training" : nil, path: path)
         case .sleep(let o): SleepView(offset: o, back: store.day(o)?.short ?? "Back", openDebt: { path.wrappedValue.append(.debt) })
         case .settings: SettingsView(path: path)
         case .strap: StrapView(path: path)
@@ -282,6 +283,7 @@ struct RootView: View {
         case .server: ServerView()
         case .health: HealthView()
         case .journal: LogView(path: path)
+        case .logged(let t): LoggedView(tag: t)
         case .habits: TagsView()
         case .answers: JournalView()
         case .chats: ChatsView()
@@ -665,7 +667,7 @@ enum Debug {
         let now = Int(Date().timeIntervalSince1970), from = now - 22 * 86_400
         // `--demo-stress`: three tense hours after every coffee of `--demo-log`, so the log has a stress effect to show.
         let tense = CommandLine.arguments.contains("--demo-stress")
-        if tense { log(model) }
+        if tense { log(model, store) }
         let coffee = tense ? Moments.shared.entries(model).filter { $0.tag == "Coffee" }.map { Int($0.at.timeIntervalSince1970) } : []
         var hr: [HRSample] = []
         for t in stride(from: from, to: now, by: 10) {
@@ -886,11 +888,19 @@ enum Debug {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).forEach(walk)
     }
     /// `--demo-log` fills the log with coffee most afternoons and alcohol some evenings of the last five weeks.
-    @MainActor static func log(_ m: AppModel) {
+    @MainActor static func log(_ m: AppModel, _ store: DayStore) {
         // `--demo-habit`: a big meal at lunch on each of the last six days, but not today, for the evening reminder.
         if CommandLine.arguments.contains("--demo-habit"), !Moments.shared.entries(m).contains(where: { $0.tag == "Big meal" && !Calendar.current.isDateInToday($0.at) }) {
             let day = Calendar.current.startOfDay(for: Date())
             for o in 1...6 { Moments.shared.log("Big meal", at: day.addingTimeInterval(Double(-o) * 86_400 + 12.5 * 3600 + Double(o * 4) * 60), m) }
+        }
+        // `--demo-effects`: alcohol before the worst nights and a sauna before the best, so the log has clear effects to show.
+        if CommandLine.arguments.contains("--demo-effects"), !Moments.shared.entries(m).contains(where: { $0.tag == "Reading" }) {
+            let n = store.days.dropFirst().prefix(60).filter { $0.sleepScore != nil && $0.night != nil }.sorted { $0.sleepScore! < $1.sleepScore! }
+            for (i, d) in n.enumerated() {
+                let tag = i < 8 ? "Alcohol" : i >= n.count - 7 ? "Sauna" : i % 4 == 0 ? "Reading" : ""
+                if !tag.isEmpty { Moments.shared.log(tag, at: Date(timeIntervalSince1970: Double(d.night!.start) - 7200), m) }
+            }
         }
         guard !Moments.shared.entries(m).contains(where: { !Calendar.current.isDateInToday($0.at) }) else { return }
         let day = Calendar.current.startOfDay(for: Date())
@@ -942,6 +952,7 @@ enum Debug {
             case "history": return .history
             case "day": return .day(n)
             case "recovery": return .recovery(n)
+            case "strain": return .strain(n)
             case "sleep": return .sleep(n)
             case "settings": return .settings
             case "strap": return .strap
@@ -951,6 +962,7 @@ enum Debug {
             case "ai": return .ai
             case "health": return .health
             case "journal": return .journal
+            case "logged": return p.count > 1 ? .logged(String(p[1])) : nil
             case "server": return .server
             case "week": return .week(n)
             case "month": return .month(n)

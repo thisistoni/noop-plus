@@ -119,6 +119,15 @@ struct Awake {
         return out
     }
 
+    /// Half hours of a day awake and not in a workout, up to midnight: what its stress could have been read in.
+    func wakingSlots(_ d: Day) -> Int {
+        guard let n = d.night else { return 0 }
+        let day = Int(Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(n.end))).timeIntervalSince1970)
+        let to = min(day + 86_400, self.day(d.offset - 1)?.night.map(\.start) ?? n.end + 16 * 3600)
+        let out = d.naps.map { ($0.start, $0.end) } + workouts.filter { $0.row.endTs > n.end && $0.row.startTs < to }.map { ($0.row.startTs, $0.row.endTs) }
+        return (0..<48).filter { i in let m = day + i * 1800 + 900; return m >= n.end && m < to && !out.contains { $0.0 <= m && m < $0.1 } }.count
+    }
+
     /// Stress in each half hour of earlier days (`Awake.levels`), for the log. Worked out once and kept, newest first, at
     /// most `most` new days each time; `owed`: the days still to read. Each is kept with what it was worked out from (its
     /// heart rate, the night after, naps and workouts), so history that arrives late or a workout saved later reads it again.

@@ -16,21 +16,19 @@ Everything that's planned, unproven or known to be off. Finished things leave th
 ## Ideas for next
 
 - The log: heart rate in the hour after is compared with the 20 minutes before, so something always done at the same time of day, like coffee on getting up, can take credit for what the body does then anyway. Compare with the same hour on days without it
-
-- From the look through the whole app in January, next to WHOOP, Oura, Bevel, Garmin and others. Larger changes, waiting for a decision:
-  - Strain gets its own page for a day: the target, effort through the day, workouts and the rest of the day, minutes in each zone, the trend. The strain ring opens it, as the other two rings open theirs
-  - Today in this order: the rings and the advice, the plan for training and bed, live pulse and stress, the log, then the day's activities with Start and Add, steps and heart rate
-  - Sleep: the night's heart rate under the stages on the same time line, with the lowest point marked
-  - "Your log": a short list of what goes with better or worse nights, each with its own unit and "No clear pattern" where there is none, the map of squares one tap deeper
-  - Stress over a week and a month, with how much of each day was measured
-  - Sharing at the same place on every page, and for a week
-- Workouts are listed on the day by a window that starts at 22:00 the evening before, so one late in the evening may show on the wrong day. Check and decide on one rule
+- A week as a picture to share
 - The month on its first days says it has changed against the month before from a day or two. Show only what's there until there are enough days, in the PDF too
 
 ## Built, but not yet proven on a real strap and iPhone
 
 New on 2 Jan:
 
+- [ ] Strain has its own page for a day, opened by its ring on Today and from Training: how it built up with the workouts marked, effort from workouts and from the rest of the day, minutes in each zone, and the trend. What's left to the target comes with how long an easy or steady session would take. Worked out from the same heart rate as the score; where the two differ by more than 1.5 the page leaves the curve out
+- [ ] Today goes from what matters to what's detail: scores, advice, plan, right now, log, the day in order with "Start a workout" and "Add a workout", steps, heart rate. The calendar and the share icon are in the header
+- [ ] The day's list and the Strain page count workouts from midnight to midnight. The marks over the heart rate chart still follow its own 24 hours, so a late workout can show there on the day after
+- [ ] Sleep shows the night's heart rate under the stages on the same time line, with its lowest point
+- [ ] The log is one list for one reading at a time: what each thing does to the sleep score, recovery, its two readings, stress or heart rate, with the nights it rests on and dots to the left or right. A tap on the title picks the reading. The map of days and the rest are a page deeper
+- [ ] Stress over a week and a month with each day's average, the stretch before, and how much of the waking time was measured. The first opening reads two months of heart rate; see how long that takes on the phone
 - [ ] The fall in heart rate in the first minute after a workout is the fall itself. It showed the fall as the heart rate reached and the other way round ("fell by 146, to 24 bpm" for a fall of 24). Proven in the engine's tests; look at a real workout
 - [ ] Recovery's "What moved it" shows the night's own readings next to the usual ones, before only behind the info button
 - [ ] Today lists the day's workouts, naps and log in the order they happened, each workout with its strain. Once bedtime has passed, the plan says how much sleep is left until the alarm or the usual time to get up

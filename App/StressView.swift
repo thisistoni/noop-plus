@@ -11,6 +11,8 @@ struct StressView: View {
     @State private var at: Int?
     @State private var sheet: How?
     @State private var earlier: [(weekday: Int, day: String)]?
+    @State private var over: [Int: StressTrend.Day] = [:]
+    @State private var allIn = false
     private var past: Bool { a?.past == true }          // just up, there's nothing yet, so it shows the day before
     private static let rows = 18
 
@@ -24,6 +26,7 @@ struct StressView: View {
                 times(a, b)
                 Row("Breathe", opens: true) { path.append(.breathe) }.padding(.top, 20)
             } else if a != nil { PageTitle("No stress reading yet today.", "Wear your strap for an hour or two while you’re awake.") }
+            if a != nil, store.oldest >= 2, !allIn || !over.isEmpty { StressOverTime(days: over, done: allIn) }
         }
         .formulaSheet($sheet)
         .task(id: "\(store.version)\(phase)\(store.loaded)") {
@@ -34,10 +37,25 @@ struct StressView: View {
             #if DEBUG
             if CommandLine.arguments.contains("--stress-new") { earlier = [] }     // as in the first days
             #endif
+            await readBack()
         }
         #if DEBUG
         .onAppear { if let p = Debug.arg("--pick").flatMap(Int.init) { at = p } }
         #endif
+    }
+
+    /// The two months behind, a few days at a time: each is worked out once and kept (`stressLevels`).
+    private func readBack() async {
+        let all = store.days.dropFirst().prefix(59), keys = Set(all.map(\.key)), by = Dictionary(all.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        while !Task.isCancelled {
+            let s = await store.stressLevels(keys, most: 8)
+            guard !Task.isCancelled else { return }
+            var o: [Int: StressTrend.Day] = [:]
+            for (k, d) in by where d.night != nil { if let l = s.days[k] { o[d.offset] = .init(levels: l, awake: store.wakingSlots(d)) } else if s.owed == 0 { o[d.offset] = .init(levels: [], awake: store.wakingSlots(d)) } }
+            if let a, !a.past { o[0] = .init(levels: a.levels(store.happened(from: a.day, to: a.day + 86_400)), awake: 0) }
+            over = o; allIn = s.owed == 0
+            if allIn { return }
+        }
     }
 
     private func word(_ l: Double) -> String { l < 1 ? "Low" : l < 2 ? "Medium" : "High" }

@@ -4,10 +4,12 @@ struct RecoveryView: View {
     let offset: Int
     @EnvironmentObject private var store: DayStore
     @State private var sheet: How?
+    @State private var poster: Poster?
     @ObservedObject private var insights = Insights.shared
 
     var body: some View {
-        Page { BackHeader(store.day(offset)?.short ?? "Back") } content: {
+        let pic = store.day(offset).flatMap { Poster.day($0, store) }
+        Page { HStack { BackButton(store.day(offset)?.short ?? "Back"); Spacer(); if let pic { ShareIcon { poster = pic } } } } content: {
             if let d = store.day(offset), let r = d.recovery {
                 Hero(value: r, name: "Recovery", line: line(d, r), col: .recovery(r), info: d.terms.isEmpty ? nil : { sheet = .recovery(d) })
                 if !d.terms.isEmpty {
@@ -21,7 +23,7 @@ struct RecoveryView: View {
                 TrendSection(score: .recovery, offset: offset)
             }
         }
-        .formulaSheet($sheet)
+        .formulaSheet($sheet).posterSheet($poster)
         .task(id: "\(offset) \(store.version)") { if let d = store.day(offset) { await store.lookWhy(d) } }
     }
     private func line(_ d: Day, _ r: Int) -> String {
